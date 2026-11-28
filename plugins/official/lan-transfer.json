@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "official.lan-transfer",
+  "name": "局域网传输",
+  "version": "1.2.0",
+  "description": "先生成二维码，再在电脑上随时添加或移除共享文件。手机仅能下载当前共享清单，也可向电脑指定目录上传；关闭窗口或 30 分钟后停止。",
+  "author": "FileManager",
+  "category": "文件传输",
+  "permissions": [
+    "context:metadata",
+    "lan:transfer"
+  ],
+  "placements": [
+    "tools",
+    "context"
+  ],
+  "inputs": [],
+  "host_tool": "lan-transfer"
+}
