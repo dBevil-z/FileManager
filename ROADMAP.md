@@ -47,7 +47,8 @@ The current SDK intentionally exposes scoped file operations rather than arbitra
 
 Prefer plugins where the capability model fits:
 
-- [ ] Archive workflows: ZIP/TAR/7z, safe path/link handling, conflict review, jobs, cancellation, and undo.
+- [x] ZIP/TAR/TAR.GZ compression and extraction: context menu, safe path/link handling, numbered names, background jobs, cancellation, and undo.
+- [ ] 7z and additional formats, encrypted archives, extraction conflict review and merging.
 - [ ] Directory comparison and synchronization with a change preview and explicit direction.
 - [ ] Saved searches and smart folders based on type, size, time, and tags, refreshed on demand.
 - [ ] Batch image conversion, PDF tools, filename cleanup, and checksum-list verification.

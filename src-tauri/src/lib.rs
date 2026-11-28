@@ -164,6 +164,7 @@ pub fn run() {
         .on_window_event(|w,event| {
             if let tauri::WindowEvent::CloseRequested{api,..}=event {
                 if w.label()=="main" {
+                    let _=filemanager_core::lan::stop_all(w.state::<Core>().inner());
                     let background=w.app_handle().tray_by_id("filemanager").is_some() && w.state::<NativeState>().settings.lock().is_ok_and(|s|s["showTray"]!=false);
                     if background {api.prevent_close();let _=w.hide();}else{w.app_handle().exit(0);}
                 } else if w.label()=="shelf" {api.prevent_close();let _=w.hide();}

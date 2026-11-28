@@ -231,6 +231,15 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
+              <h3>0.2.6 · FileManager</h3>
+              <ul>
+                <li>
+                  {t("右键压缩或解压 ZIP、TAR、TAR.GZ，支持后台取消与撤销。")}
+                </li>
+                <li>
+                  {t("局域网传输插件支持扫码双向传文件，共享清单可随时增删。")}
+                </li>
+              </ul>
               <h3>0.2.5 · FileManager</h3>
               <ul>
                 <li>

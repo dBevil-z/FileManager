@@ -38,6 +38,8 @@ import {
   X,
   LayoutGrid,
   FolderOpen,
+  FileArchive,
+  PackageOpen,
 } from "lucide-react";
 import { request, desktop, native } from "../api";
 import { useApp } from "../context";
@@ -52,6 +54,7 @@ import {
   shortDate,
 } from "../lib/files";
 import { FileIcon, SymbolGrid } from "./FileIcon";
+import { ArchiveDialog, canExtract } from "./ArchiveDialog";
 import {
   Badge,
   Button,
@@ -530,6 +533,37 @@ export function FileBrowser({
                 app.notify(String(e), true),
               ),
           },
+          { separator: true, label: "" },
+          {
+            label: t("压缩…"),
+            icon: <FileArchive size={15} />,
+            action: () =>
+              app.showModal(
+                <ArchiveDialog
+                  mode="compress"
+                  entries={items}
+                  directory={path}
+                  close={() => app.showModal(null)}
+                />,
+              ),
+          },
+          ...(items.length === 1 && canExtract(target)
+            ? [
+                {
+                  label: t("解压…"),
+                  icon: <PackageOpen size={15} />,
+                  action: () =>
+                    app.showModal(
+                      <ArchiveDialog
+                        mode="extract"
+                        entries={items}
+                        directory={path}
+                        close={() => app.showModal(null)}
+                      />,
+                    ),
+                },
+              ]
+            : []),
           { separator: true, label: "" },
           {
             label: t("复制"),

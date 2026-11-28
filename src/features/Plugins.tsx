@@ -15,6 +15,7 @@ import {
   Copy,
   ExternalLink,
   CheckCircle2,
+  Wifi,
 } from "lucide-react";
 import { t } from "../i18n";
 import { desktop, errorText, request } from "../api";
@@ -34,6 +35,7 @@ import {
 } from "../components/ui";
 import { formatBytes } from "../lib/files";
 export type PluginManifest = {
+  host_tool?: "lan-transfer";
   schema_version: number;
   id: string;
   name: string;
@@ -94,12 +96,18 @@ export const permissions: Record<
     name: "扫描指定目录",
     description: "递归统计当前或选中目录；不跟随符号链接，不跨文件系统。",
   },
+  "lan:transfer": {
+    name: "局域网收发文件",
+    description:
+      "手动开启临时局域网服务，仅共享电脑上手动添加的文件；可随时增删，并向指定目录接收文件。关闭或到期后停止。",
+  },
 };
 const icons: Record<string, typeof Puzzle> = {
   "official.checksums": Hash,
   "official.inventory": FileText,
   "official.text-inspector": ScanText,
   "official.space-analyzer": FolderTree,
+  "official.lan-transfer": Wifi,
 };
 export function PluginsPage() {
   const app = useApp();
@@ -414,7 +422,9 @@ function InstallReview({
       </div>
       <p className="muted">
         {t(
-          "插件无法直接访问网络、启动进程或修改文件。报告仅在你点击导出后保存。每次运行限时 30 秒，JavaScript 堆限额 32 MiB。",
+          info.manifest.host_tool === "lan-transfer"
+            ? "此工具由宿主管理临时传输服务，仅在你点击开始后开启。脚本不获得网络访问能力。"
+            : "插件无法直接访问网络、启动进程或修改文件。报告仅在你点击导出后保存。每次运行限时 30 秒，JavaScript 堆限额 32 MiB。",
         )}
       </p>
       <details className="plugin-integrity">

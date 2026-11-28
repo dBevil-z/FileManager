@@ -12,8 +12,10 @@ if m.get('schema_version')!=1 or not re.fullmatch(r'[a-z0-9][a-z0-9.-]{2,79}',m.
     parser.error('Expected API v1 and a valid plugin id')
 if len(manifest)>16384 or len(script)>128*1024:
     parser.error('manifest.json must be <=16 KiB; main.js <=128 KiB')
-if not set(m.get('permissions',[])) <= {'context:metadata','files:read','directories:scan'} or 'context:metadata' not in m.get('permissions',[]):
+if not set(m.get('permissions',[])) <= {'context:metadata','files:read','directories:scan','lan:transfer'} or 'context:metadata' not in m.get('permissions',[]):
     parser.error('Unknown permissions, or missing context:metadata')
+if m.get('host_tool') not in (None,'lan-transfer') or (m.get('host_tool')=='lan-transfer') != ('lan:transfer' in m.get('permissions',[])):
+    parser.error('lan-transfer host tool requires lan:transfer permission')
 script.decode('utf-8')
 output=args.output or pathlib.Path(f"{m['id']}-{m['version']}.fmp")
 if output.exists():

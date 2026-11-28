@@ -1,7 +1,7 @@
 use crate::{Core, Result, err};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Component, Path, PathBuf},
 };
@@ -131,18 +131,40 @@ pub fn unique_avoiding(path: &Path, reserved: impl Fn(&Path) -> bool) -> PathBuf
     let stem = path.file_stem().unwrap_or_default();
     let ext = path.extension();
     for n in 2u64.. {
-        let mut name = stem.to_os_string();
-        name.push(format!(" {n}"));
-        if let Some(ext) = ext {
-            name.push(".");
-            name.push(ext);
-        }
+        let name = numbered_name(stem, ext, n);
         let candidate = parent.join(name);
         if !existing(&candidate) && !reserved(&candidate) {
             return candidate;
         }
     }
     unreachable!()
+}
+pub(crate) fn numbered_name(stem: &OsStr, extension: Option<&OsStr>, number: u64) -> OsString {
+    fn clip(bytes: &[u8], limit: usize) -> &[u8] {
+        let mut end = bytes.len().min(limit);
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+        }
+        &bytes[..end]
+    }
+    let suffix = format!(" {number}");
+    let raw = stem.as_bytes();
+    let reserve = std::str::from_utf8(raw)
+        .ok()
+        .and_then(|s| s.chars().next())
+        .map(char::len_utf8)
+        .unwrap_or(usize::from(!raw.is_empty()));
+    let ext = extension.map(|ext| clip(ext.as_bytes(), 255 - suffix.len() - reserve - 1));
+    let budget = 255 - suffix.len() - ext.map_or(0, |ext| ext.len() + 1);
+    let mut name = OsString::from_vec(clip(raw, budget).to_vec());
+    name.push(suffix);
+    if let Some(ext) = ext {
+        name.push(".");
+        name.push(OsStr::from_bytes(ext));
+    }
+    name
 }
 pub fn percent_encode(bytes: &[u8]) -> String {
     bytes

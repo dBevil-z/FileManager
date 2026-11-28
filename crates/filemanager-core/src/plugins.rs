@@ -16,7 +16,12 @@ use std::{
 const MAX_PACKAGE: u64 = 512 * 1024;
 const MAX_SOURCE: usize = 128 * 1024;
 const API: u32 = 1;
-const PERMISSIONS: &[&str] = &["context:metadata", "files:read", "directories:scan"];
+const PERMISSIONS: &[&str] = &[
+    "context:metadata",
+    "files:read",
+    "directories:scan",
+    "lan:transfer",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +37,8 @@ pub struct Manifest {
     pub placements: Vec<String>,
     #[serde(default)]
     pub inputs: Vec<Input>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_tool: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,6 +102,11 @@ fn package(manifest: &str, script: &str) -> Result<Package> {
         || m.permissions
             .iter()
             .any(|p| !PERMISSIONS.contains(&p.as_str()))
+        || m.host_tool
+            .as_deref()
+            .is_some_and(|tool| tool != "lan-transfer")
+        || (m.host_tool.as_deref() == Some("lan-transfer"))
+            != m.permissions.iter().any(|p| p == "lan:transfer")
     {
         return Err("插件清单版本、名称、权限或入口无效".into());
     }
@@ -139,6 +151,10 @@ fn bundled() -> Result<Vec<Package>> {
         (
             include_str!("../../../plugins/official/space-analyzer.json"),
             include_str!("../../../plugins/official/space-analyzer.js"),
+        ),
+        (
+            include_str!("../../../plugins/official/lan-transfer.json"),
+            include_str!("../../../plugins/official/lan-transfer.js"),
         ),
     ]
     .into_iter()
@@ -298,6 +314,7 @@ pub fn install(core: &Core, args: &Value) -> Result<Value> {
                 manifest: p.manifest.clone(),
             },
         );
+        crate::lan::stop_plugin(core, &p.manifest.id)?;
         core.put_value("plugins", &json!(saved), None)?;
         Ok(json!({"ok":true,"id":p.manifest.id}))
     })();
@@ -308,6 +325,9 @@ pub fn manage(core: &Core, args: &Value) -> Result<Value> {
     let id = str_arg(args, "id")?;
     let mut saved = records(core)?;
     let r = saved.get(id).ok_or("插件未安装")?.clone();
+    if args["action"] == "remove" || (args["action"] == "enable" && args["enabled"] != true) {
+        crate::lan::stop_plugin(core, id)?;
+    }
     if args["action"] == "remove" {
         saved.remove(id);
         core.put_value("plugins", &json!(saved), None)?;
@@ -526,6 +546,9 @@ pub fn run(core: &Core, args: &Value) -> Result<Value> {
         return Err("插件已停用".into());
     }
     let p = installed(core, id, r)?;
+    if p.manifest.host_tool.is_some() {
+        return Err("此插件通过专用工具界面运行".into());
+    }
     let cwd = Scope::new(&paths::decode(core, str_arg(args, "directory")?)?, false)?;
     if !cwd.root.is_dir() {
         return Err("当前目录无效".into());
@@ -629,6 +652,20 @@ pub fn run(core: &Core, args: &Value) -> Result<Value> {
     Ok(
         json!({"output":result,"elapsed_ms":start.elapsed().as_millis(),"plugin":p.manifest,"runtime":"QuickJS · 32 MiB"}),
     )
+}
+pub(crate) fn authorize_tool(core: &Core, id: &str, tool: &str) -> Result<()> {
+    let saved = records(core)?;
+    let record = saved.get(id).ok_or("插件未安装")?;
+    if !record.enabled {
+        return Err("插件已停用".into());
+    }
+    let package = installed(core, id, record)?;
+    if package.manifest.host_tool.as_deref() != Some(tool)
+        || !record.grants.iter().any(|p| p == "lan:transfer")
+    {
+        return Err("插件未获得局域网传输权限".into());
+    }
+    Ok(())
 }
 fn validate_output(value: &Value) -> Result<()> {
     if value["title"].as_str().is_none_or(|s| s.len() > 200) {

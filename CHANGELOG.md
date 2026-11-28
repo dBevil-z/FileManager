@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.2.6 — Archives and LAN sharing · 2026-11-28
+
+- Right-click ZIP/TAR/TAR.GZ compression and ZIP/TAR/TAR.GZ/TGZ extraction, with destination selection, background cancellation, keep-both naming, and undo.
+- Installable LAN Transfer host-tool plugin 1.2.0 with QR connection, multi-file ZIP downloads and uploads into a chosen receive folder.
+- Generate the QR first, then add, remove or clear shared files on the desktop at any time. Connected devices automatically sync the current list without rescanning.
+- Only explicitly shared files can be downloaded. Removing a file revokes its old download links and related ZIPs.
+- Sessions stop after 30 minutes, when the panel or main window closes, or when the plugin is disabled, removed or updated. Received files are staged before publication, keep existing files and support undo.
+
 ## 0.2.5 — Drop Shelf and file picker refinements · 2026-11-15
 
 - Resize the Drop Shelf window and restore its size when it reopens after idle cleanup within the same session.

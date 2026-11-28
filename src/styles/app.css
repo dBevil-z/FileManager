@@ -1169,6 +1169,8 @@
   position: fixed;
   z-index: 100;
   min-width: 205px;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--line-strong);
   border-radius: 8px;
@@ -1207,6 +1209,172 @@
   border: 0;
   border-top: 1px solid var(--line);
   margin: 4px;
+}
+.lan-intro {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.lan-share-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.lan-share-info > svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.lan-share-info p {
+  margin: 8px 0 0;
+  line-height: 1.7;
+}
+.lan-intro > svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.lan-transfer .field {
+  margin-bottom: 20px;
+}
+.lan-file-heading,
+.lan-file-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lan-file-list {
+  max-height: 150px;
+  overflow: auto;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.lan-file-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.lan-session {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  align-items: center;
+  gap: 26px;
+}
+.lan-qr {
+  padding: 8px;
+  background: white;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.lan-qr.inactive {
+  opacity: 0.3;
+}
+.lan-qr img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+}
+.lan-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.lan-state.active {
+  color: var(--accent);
+}
+.lan-session-copy h3 {
+  margin-top: 14px;
+}
+.lan-session-copy p {
+  line-height: 1.8;
+}
+.lan-address {
+  display: block;
+  margin: 12px 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.lan-destination-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 18px 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.lan-destination-summary svg {
+  flex-shrink: 0;
+}
+.lan-log-heading {
+  margin-top: 20px;
+}
+.lan-transfers {
+  max-height: 200px;
+  overflow: auto;
+}
+.lan-transfer-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+.lan-transfer-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.lan-transfer-row strong,
+.lan-transfer-row small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.lan-transfer-row small {
+  margin-top: 5px;
+  color: var(--muted);
+}
+.lan-transfer-row progress {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--accent);
+}
+@media (max-width: 640px) {
+  .lan-session {
+    grid-template-columns: 1fr;
+  }
+  .lan-qr {
+    width: 240px;
+    justify-self: center;
+  }
+}
+.archive-form {
+  display: grid;
+  gap: 16px;
+}
+.archive-form p {
+  margin: 0;
+}
+.archive-selection {
+  overflow-wrap: anywhere;
+}
+.archive-destination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.archive-destination input {
+  flex: 1;
+  min-width: 160px;
 }
 .modal-backdrop {
   position: fixed;
@@ -4644,4 +4812,26 @@ html[data-shelf="true"] .modal.file-picker {
   .remote-selectable {
     min-width: 580px;
   }
+}
+
+.lan-shared-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+}
+.lan-shared-heading h3 {
+  margin: 0;
+}
+.lan-shared-heading > div {
+  display: flex;
+  gap: 6px;
+}
+.lan-file-list small {
+  display: block;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -1,9 +1,11 @@
 pub mod agents;
+pub mod archives;
 pub mod catalog;
 pub mod clean;
 mod file_copy;
 pub mod files;
 pub mod jobs;
+pub mod lan;
 pub mod mcp;
 pub mod media;
 pub mod operations;
@@ -48,6 +50,7 @@ pub struct Core {
     pub(crate) media: Arc<Mutex<std::collections::HashMap<String, PathBuf>>>,
     pub(crate) preview_gate: Arc<Mutex<()>>,
     remote: Arc<remote::State>,
+    pub(crate) lan: Arc<lan::State>,
 }
 
 impl Core {
@@ -57,6 +60,9 @@ impl Core {
         // admission is one operation, including submissions from Shelf/native callers.
         let mut closed = self.job_admission.lock().map_err(err)?;
         let jobs = self.jobs.lock().map_err(err)?;
+        if self.lan.has_active()? {
+            return Err("请先停止局域网传输，再重启".into());
+        }
         for job in jobs.values() {
             let state = job.state.lock().map_err(err)?;
             if matches!(state["status"].as_str(), Some("queued" | "running")) {
@@ -91,6 +97,7 @@ impl Core {
             media: Arc::new(Mutex::new(std::collections::HashMap::new())),
             preview_gate: Arc::new(Mutex::new(())),
             remote: Arc::new(remote::State::default()),
+            lan: Arc::new(lan::State::default()),
         };
         core.connection()?;
         Ok(core)
@@ -102,6 +109,9 @@ impl Core {
         let mutating = matches!(
             op,
             "operate"
+                | "lan_start"
+                | "archive_compress"
+                | "archive_extract"
                 | "undo"
                 | "defer_undo"
                 | "create_folder"
@@ -126,6 +136,12 @@ impl Core {
         jobs::checkpoint()?;
         jobs::mark_running();
         match op {
+            "lan_interfaces" => lan::interfaces(),
+            "lan_start" => lan::start(self, &args),
+            "lan_status" => lan::status(self, &args),
+            "lan_share" => lan::share(self, &args),
+            "lan_stop" => lan::stop(self, &args),
+            "lan_stop_all" => lan::stop_all(self),
             "remote_profiles" => remote::profiles(self),
             "remote_save" => remote::save(self, &args),
             "remote_remove" => remote::remove(self, &args),
@@ -204,6 +220,8 @@ impl Core {
                 )
             }
             "operate" => operations::operate(self, &args),
+            "archive_compress" => archives::compress(self, &args),
+            "archive_extract" => archives::extract(self, &args),
             "create_folder" => operations::create_folder(self, &args),
             "rename_plan" => operations::rename_plan(self, &args),
             "rename_apply" => operations::rename_apply(self, &args),

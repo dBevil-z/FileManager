@@ -35,6 +35,10 @@
 | 桌面集成   | Drop Shelf、托盘、可选登录启动、CLI/深层链接，以及 KDE KRunner/D-Bus。                                                               |
 | 扩展能力   | 插件安装审核、启停、更新、卸载；从插件中心或文件右键菜单运行工具。                                                                   |
 
+右键支持 ZIP、TAR、TAR.GZ 压缩，以及 ZIP、TAR、TAR.GZ/TGZ 解压；可选择保存位置、取消后台任务和撤销结果。同名输出自动编号。
+
+“插件中心 → 局域网传输”提供局域网扫码双向传文件，也可从选中文件的右键插件菜单打开。电脑先生成二维码，再随时添加或移除共享文件；手机浏览器自动同步清单并选择下载，也可上传到电脑。手机仅能访问当前共享文件，无需重新扫码或安装应用。详见[使用说明](docs/lan-transfer.md)。
+
 具体实现、验证证据与平台差异见[功能对照](docs/features.zh-CN.md)。
 
 ### 继续上次浏览
@@ -51,7 +55,7 @@
 
 ### 需要时才运行的插件
 
-插件中心自带本地目录。每次调用创建新的 QuickJS 运行时，结果使用应用统一界面呈现；已安装插件不会常驻额外网页窗口。
+插件中心自带本地目录。脚本工具每次调用创建新的 QuickJS 运行时，结果使用应用统一界面呈现。局域网传输插件打开宿主管理的传输面板。
 
 ![插件中心、权限说明与安装入口](docs/screenshots/filemanager-plugins.png)
 
@@ -61,6 +65,7 @@
 | 文件清单导出 | 将所选项目或目录清单导出为 CSV、Markdown、JSON。           |
 | 文本健康检查 | 检查 UTF-8 文本、换行、BOM、行尾空格和超长行。             |
 | 目录空间分析 | 统计逻辑文件大小并列出最大文件，不跟随链接、不跨文件系统。 |
+| 局域网传输   | 扫码下载共享文件、多选打包 ZIP，或向电脑接收目录上传。 |
 
 签名联网市场和可下载主题包在[后续计划](ROADMAP.zh-CN.md)中。当前本地目录与 `.fmp` 插件安装不依赖联网市场。
 
@@ -72,8 +77,8 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.5_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.5_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.6_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.6_amd64.AppImage --appimage-extract-and-run`。
 - 在 **设置 / 关于 → 软件更新** 中检查稳定版本，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
@@ -104,11 +109,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.5_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.6_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.2.5_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.5_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.6_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.6_amd64.AppImage
 ```
 
 本地源码构建使用 `--no-sign`，无需维护者私钥；正式发行版由发布工作流签名。

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FileManager · 局域网传输</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="mark">F</span>
+        <div>
+          <p class="eyebrow">FILEMANAGER · LOCAL TRANSFER</p>
+          <h1>局域网传输</h1>
+        </div>
+      </header>
+      <p class="intro">同一网络，轻松互传。文件直接在设备之间传输。</p>
+      <p id="notice" role="status">正在连接电脑…</p>
+      <section class="shared-files">
+        <div class="section-title">
+          <h2>电脑共享的文件</h2>
+          <button id="refresh" type="button">刷新</button>
+        </div>
+        <p>仅显示电脑手动添加的共享文件，清单自动更新。</p>
+        <p id="share-status" role="status"></p>
+        <div class="download-selection">
+          <button id="select-all" type="button">全选共享文件</button
+          ><button id="download-selected" type="button" disabled>
+            下载所选 (0)</button
+          ><button id="clear-selection" type="button">清空选择</button>
+        </div>
+        <details class="selected-details">
+          <summary>已选文件（<span id="selected-count">0</span>）</summary>
+          <ul id="selected-items"></ul>
+        </details>
+        <div id="files" aria-busy="false"></div>
+        <p class="download-hint">
+          多选文件会打包为一个 ZIP 下载。电脑移除文件后，旧下载链接立即失效。
+        </p>
+      </section>
+      <section>
+        <div class="section-title">
+          <h2>发送到电脑</h2>
+          <span>单文件 ≤ 20 GiB</span>
+        </div>
+        <p>保存到电脑指定的接收目录，同名文件自动编号。</p>
+        <label class="choose" for="upload"
+          >选择文件发送<input id="upload" type="file" multiple
+        /></label>
+        <button id="cancel" type="button" hidden>取消当前发送</button>
+        <progress id="progress" max="100" value="0" hidden></progress>
+        <p id="upload-status" role="status"></p>
+      </section>
+      <footer>
+        关闭电脑上的传输窗口或到期后，链接会失效。<br />请保持两台设备连接同一
+        Wi-Fi 或局域网。
+      </footer>
+    </main>
+  </body>
+</html>

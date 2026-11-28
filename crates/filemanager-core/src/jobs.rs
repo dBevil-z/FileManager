@@ -79,6 +79,8 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
     if !matches!(
         op,
         "operate"
+            | "archive_compress"
+            | "archive_extract"
             | "tidy_apply"
             | "clean_scan"
             | "clean_apply"

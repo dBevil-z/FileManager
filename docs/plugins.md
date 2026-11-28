@@ -2,7 +2,9 @@
 
 [English](plugins.md) · [简体中文](plugins.zh-CN.md)
 
-Plugins are UTF-8 JavaScript tools executed by the Rust host in a fresh QuickJS runtime. They do not require Node.js, a browser, npm, or an application rebuild. Four included plugins use the same public installation/execution path as locally imported tools. A signed online marketplace is a later [roadmap](../ROADMAP.md) item.
+Script plugins execute in fresh QuickJS runtimes without Node.js or npm. The bundled catalog contains four script tools and a LAN Transfer host tool, all using the reviewed installation path. A signed online marketplace is a later [roadmap](../ROADMAP.md) item.
+
+`host_tool: "lan-transfer"` plus `lan:transfer` opens a host-managed transfer panel. The script is not executed and receives no network API. Generate the QR first, then add/remove shared files on the desktop throughout the same session. Connected devices see only that list; plugin 1.2.0 removes directory-browsing permission and no HTTP route browses the host filesystem or changes sharing. Uploads stay in the chosen receive folder and are not automatically shared. Closing the panel/main window, disabling/removing/updating the plugin or the 30-minute expiry stops access. Optional fields remain omitted from legacy serialization, preserving installed content digests. See [LAN transfer](lan-transfer.md).
 
 ## Start with the template
 

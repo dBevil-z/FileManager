@@ -47,7 +47,7 @@ fn bundled_plugins_install_run_disable_and_remove_without_touching_sources() {
     let f = c.home_dir.join("hello.txt");
     fs::write(&f, "abc\n").unwrap();
     let all = call(&c, "plugins_list", json!({})).unwrap();
-    assert_eq!(all["plugins"].as_array().unwrap().len(), 4);
+    assert_eq!(all["plugins"].as_array().unwrap().len(), 5);
     assert_eq!(all["remote_enabled"], false);
     for (id, expected) in [
         ("official.checksums", "文件校验"),
@@ -136,6 +136,46 @@ fn installation_requires_exact_review_and_content_integrity() {
         )
         .unwrap_err()
         .contains("改变")
+    );
+}
+
+#[test]
+fn lan_transfer_permission_supports_explicit_sharing_without_browsing() {
+    let (t, c) = setup();
+    let package = t.path().join("legacy-lan.fmp");
+    let mut m = manifest("example.legacy-lan", &["context:metadata", "lan:transfer"]);
+    m["host_tool"] = json!("lan-transfer");
+    pack(&package, &m, "function main(){return {title:'legacy'};}");
+    install(&c, json!({"path":package}));
+    let session=call(&c,"lan_start",json!({"plugin":"example.legacy-lan","bind":"127.0.0.1","paths":[],"destination":c.home_dir})).unwrap();
+    assert_eq!(
+        call(&c, "lan_status", json!({"id":session["id"]})).unwrap()["files"],
+        json!([])
+    );
+    call(&c, "lan_stop", json!({"id":session["id"]})).unwrap();
+}
+
+#[test]
+fn reinstalling_a_plugin_stops_its_previous_sharing_sessions() {
+    let (t, c) = setup();
+    let path = t.path().join("lan.fmp");
+    let mut m = manifest("example.lan", &["context:metadata", "lan:transfer"]);
+    m["host_tool"] = json!("lan-transfer");
+    pack(&path, &m, "function main(){return {title:'tool'};}");
+    install(&c, json!({"path":path}));
+    let session = call(
+        &c,
+        "lan_start",
+        json!({"plugin":"example.lan","bind":"127.0.0.1","destination":c.home_dir}),
+    )
+    .unwrap();
+    m["version"] = json!("2.0.0");
+    m["permissions"] = json!(["context:metadata", "lan:transfer"]);
+    pack(&path, &m, "function main(){return {title:'updated'};}");
+    install(&c, json!({"path":path}));
+    assert_eq!(
+        call(&c, "lan_status", json!({"id":session["id"]})).unwrap()["active"],
+        false
     );
 }
 #[test]

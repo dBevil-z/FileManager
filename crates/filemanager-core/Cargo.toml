@@ -1,6 +1,6 @@
 [package]
 name = "filemanager-core"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 rust-version = "1.91"
 repository = "https://github.com/dBevil-z/FileManager"
@@ -24,6 +24,11 @@ toml_edit = "0.22"
 tiny_http = "0.12"
 url = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 kamadak-exif = "0.6"
 resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 rquickjs = { version = "0.14", default-features = false }
@@ -42,5 +47,5 @@ secret-service = { version = "=5.1.0", default-features = false, features = ["rt
 ssh2 = "0.9.7"
 suppaftp = { version = "10.0.2", default-features = false, features = ["tokio-rustls-ring", "no-log"] }
 tempfile = "3"
-tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["io-util", "net", "rt-multi-thread", "time", "fs", "sync", "macros"] }
 zeroize = { version = "1", features = ["derive"] }

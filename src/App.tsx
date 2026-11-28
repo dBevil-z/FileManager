@@ -80,6 +80,7 @@ import {
 } from "./features/Plugins";
 import { AboutPage } from "./features/About";
 import { RemoteStoragePage } from "./features/RemoteStorage";
+import { LanTransfer } from "./features/LanTransfer";
 import { tabsReducer, restoreTabs } from "./lib/tabs";
 import { clearPreviewCache } from "./lib/previews";
 import { applySkin } from "./lib/themes";
@@ -936,6 +937,27 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         notify(t("插件未安装或已停用"), true);
         return;
       }
+      if (plugin.manifest.host_tool === "lan-transfer") {
+        setModal(
+          <LanTransfer
+            plugin={id}
+            directory={
+              directory ||
+              (page.type === "folder" && activePane === 1 && dual
+                ? rightPath
+                : lastFolder.current)
+            }
+            selection={
+              selected ||
+              (page.type === "folder"
+                ? selection.map((entry) => entry.path)
+                : [])
+            }
+            close={() => setModal(null)}
+          />,
+        );
+        return;
+      }
       setModal(
         <PluginRunner
           plugin={plugin}
@@ -1411,6 +1433,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                         {(
                           {
                             operate: t("文件操作"),
+                            archive_compress: t("压缩文件"),
+                            archive_extract: t("解压文件"),
                             clean_scan: t("扫描存储"),
                             tidy_apply: t("整理文件"),
                             packages: t("读取软件包"),
