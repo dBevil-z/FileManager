@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.2.7 — Everyday file workflows · 2026-11-29
+
+Advanced Search, Shelf multi-selection, archive browsing, saved layouts, Task Center, directory synchronization and batch tools. [Full release notes](docs/releases/v0.2.7.md)
+
 ## 0.2.6 — Archives and LAN sharing · 2026-11-28
 
 - Right-click ZIP/TAR/TAR.GZ compression and ZIP/TAR/TAR.GZ/TGZ extraction, with destination selection, background cancellation, keep-both naming, and undo.

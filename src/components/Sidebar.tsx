@@ -18,6 +18,7 @@ import {
   Image,
   Layers,
   LayoutGrid,
+  ListChecks,
   Monitor,
   MoreHorizontal,
   Music2,
@@ -122,6 +123,15 @@ export function Sidebar({
         <kbd>Ctrl K</kbd>
       </button>
       <div className="sidebar-scroll" ref={scrollRef}>
+        {heading(t("搜索"), "search", () => app.switchMenu({ type: "search" }))}
+        {!groups.search && (
+          <>
+            {item({ type: "search" }, t("高级搜索"), Search)}
+            {app.catalog.searches.map((search) =>
+              item({ type: "search", id: search.id }, search.name, Search),
+            )}
+          </>
+        )}
         {heading(t("位置"), "places")}
         {!groups.places &&
           app.boot.places
@@ -289,6 +299,7 @@ export function Sidebar({
             ),
           )}
         <div className="sidebar-bottom-space" />
+        {item({ type: "tasks" }, t("任务中心"), ListChecks)}
         {item({ type: "trash" }, t("回收站"), Trash2)}
       </div>
       <div className="sidebar-footer">

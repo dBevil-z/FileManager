@@ -54,6 +54,8 @@ import {
   shortDate,
 } from "../lib/files";
 import { FileIcon, SymbolGrid } from "./FileIcon";
+import { BatchToolsDialog } from "./BatchToolsDialog";
+import { TidyRules } from "./TidyRules";
 import { ArchiveDialog, canExtract } from "./ArchiveDialog";
 import {
   Badge,
@@ -598,6 +600,34 @@ export function FileBrowser({
                 <Share entry={target} close={() => app.showModal(null)} />,
               ),
           },
+          ...(items.length &&
+          items.every(
+            (entry) =>
+              !entry.is_dir &&
+              !entry.is_symlink &&
+              entry.kind === items[0].kind,
+          ) &&
+          ["image", "pdf"].includes(items[0].kind)
+            ? [
+                {
+                  label: t(
+                    items[0].kind === "image"
+                      ? "转换图片…"
+                      : items.length > 1
+                        ? "合并 PDF…"
+                        : "拆分 PDF…",
+                  ),
+                  action: () =>
+                    app.showModal(
+                      <BatchToolsDialog
+                        entries={items}
+                        directory={path}
+                        close={() => app.showModal(null)}
+                      />,
+                    ),
+                },
+              ]
+            : []),
           {
             label: t("制作副本"),
             action: () => void app.operate("duplicate", paths),
@@ -1610,6 +1640,30 @@ function DirectoryColumn({
     </ColumnRows>
   );
 }
+const renamePresets = [
+  {
+    id: "trim-space",
+    name: "移除首尾空格",
+    pattern: String.raw`^\s+|\s+$`,
+    replacement: "",
+    keepExtension: true,
+  },
+  {
+    id: "space-to-hyphen",
+    name: "空格转连字符",
+    pattern: String.raw`\s+`,
+    replacement: "-",
+    keepExtension: true,
+  },
+  {
+    id: "remove-copy",
+    name: "移除副本编号",
+    pattern: String.raw`\s*\(\d+\)$`,
+    replacement: "",
+    keepExtension: true,
+  },
+];
+
 function BatchRename({
   entries,
   close,
@@ -1628,7 +1682,7 @@ function BatchRename({
     paths: entries.map((e) => e.path),
     mode,
     find: from,
-    text: mode === "replace" ? to : text,
+    text: ["replace", "regex"].includes(mode) ? to : text,
     start,
     keep_extension: keep,
   };
@@ -1655,7 +1709,7 @@ function BatchRename({
           <Button onClick={close}>{t("取消")}</Button>
           <Button
             tone="primary"
-            disabled={!plan.data?.valid}
+            disabled={plan.loading || !!plan.error || !plan.data?.valid}
             onClick={async () => {
               try {
                 await request("rename_apply", { items: plan.data?.items });
@@ -1674,11 +1728,12 @@ function BatchRename({
       <div className="form-row">
         <Select value={mode} onChange={(e) => setMode(e.target.value)}>
           <option value="replace">{t("替换文字")}</option>
+          <option value="regex">{t("正则替换")}</option>
           <option value="prefix">{t("添加前缀")}</option>
           <option value="suffix">{t("添加后缀")}</option>
           <option value="number">{t("编号")}</option>
         </Select>
-        {mode === "replace" ? (
+        {["replace", "regex"].includes(mode) ? (
           <>
             <input
               placeholder={t("查找")}
@@ -1706,6 +1761,87 @@ function BatchRename({
           />
         )}
       </div>
+      {mode === "regex" && (
+        <div className="workflow-actions">
+          <Select
+            aria-label={t("选择重命名预设")}
+            value=""
+            onChange={(event) => {
+              const preset = [
+                ...renamePresets,
+                ...app.catalog.renamePresets,
+              ].find((item) => item.id === event.target.value);
+              if (preset) {
+                setFrom(preset.pattern);
+                setTo(preset.replacement);
+                setKeep(preset.keepExtension);
+              }
+            }}
+          >
+            <option value="">{t("选择重命名预设")}</option>
+            {[...renamePresets, ...app.catalog.renamePresets].map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {renamePresets.includes(preset) ? t(preset.name) : preset.name}
+              </option>
+            ))}
+          </Select>
+          <Button
+            disabled={
+              !from ||
+              plan.loading ||
+              !!plan.error ||
+              app.catalog.renamePresets.length >= 30
+            }
+            onClick={async () => {
+              const name = (await app.prompt(t("重命名预设名称")))?.trim();
+              if (!name) return;
+              await app.updateCatalog((catalog) => ({
+                ...catalog,
+                renamePresets: [
+                  ...catalog.renamePresets,
+                  {
+                    id: crypto.randomUUID(),
+                    name,
+                    pattern: from,
+                    replacement: to,
+                    keepExtension: keep,
+                  },
+                ],
+              }));
+            }}
+          >
+            {t("保存预设")}
+          </Button>
+          {!!app.catalog.renamePresets.length && (
+            <Select
+              aria-label={t("删除重命名预设")}
+              value=""
+              onChange={async (event) => {
+                const preset = app.catalog.renamePresets.find(
+                  (item) => item.id === event.target.value,
+                );
+                if (
+                  preset &&
+                  (await app.confirm(t("删除重命名预设"), preset.name))
+                )
+                  await app.updateCatalog((catalog) => ({
+                    ...catalog,
+                    renamePresets: catalog.renamePresets.filter(
+                      (item) => item.id !== preset.id,
+                    ),
+                  }));
+              }}
+            >
+              <option value="">{t("删除重命名预设")}</option>
+              {app.catalog.renamePresets.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.name}
+                </option>
+              ))}
+            </Select>
+          )}
+        </div>
+      )}
       <label className="check-label">
         <input
           type="checkbox"
@@ -1884,6 +2020,34 @@ function Insights({ path }: { path: string }) {
         ))}
       </div>
       <div className="insights-options">
+        <Button
+          onClick={() =>
+            app.showModal(
+              <TidyRules
+                root={path}
+                close={() => app.showModal(null)}
+                preview={async (rules) => {
+                  const plan = await request<{
+                    items: any[];
+                    skipped: unknown[];
+                  }>("tidy_plan", {
+                    path,
+                    rules_only: true,
+                    rules,
+                  });
+                  app.showModal(
+                    <TidyReview
+                      plan={plan}
+                      close={() => app.showModal(null)}
+                    />,
+                  );
+                }}
+              />,
+            )
+          }
+        >
+          {t("下载整理规则")}
+        </Button>
         {(
           [
             ["duplicates", "找重复文件"],
@@ -1950,7 +2114,13 @@ function TidyReview({
         </>
       }
     >
-      <p className="muted">{t("按种类移动到子文件夹。完成后可以整体撤销。")}</p>
+      <p className="muted">
+        {t(
+          items.some((item) => item.rule)
+            ? "确认每个文件的目标目录。完成后可以整体撤销。"
+            : "按种类移动到子文件夹。完成后可以整体撤销。",
+        )}
+      </p>
       <div className="insights-options">
         {[...new Set(items.map((item) => String(item.category)))].map(
           (category) => {
@@ -1996,8 +2166,17 @@ function TidyReview({
             <span>{v.entry.name}</span>
             <ChevronRight size={14} />
             <Badge>
-              {v.action === "trash" ? t("移到回收站") : t(v.category)}
+              {v.action === "trash"
+                ? t("移到回收站")
+                : v.rule
+                  ? v.category
+                  : t(v.category)}
             </Badge>
+            {v.action !== "trash" && (
+              <small className="tidy-target" title={v.destination}>
+                {v.destination}
+              </small>
+            )}
           </label>
         ))}
       </div>

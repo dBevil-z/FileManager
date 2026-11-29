@@ -79,6 +79,8 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
     if !matches!(
         op,
         "operate"
+            | "batch_tools"
+            | "archive_inspect"
             | "archive_compress"
             | "archive_extract"
             | "tidy_apply"
@@ -90,19 +92,51 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
             | "agent_usage"
             | "agent_projects"
             | "search"
+            | "compare_preview"
+            | "compare_apply"
             | "plugin_run"
             | "remote_upload"
             | "remote_download"
             | "remote_transfer"
             | "remote_sync_preview"
+            | "remote_sync_apply"
+            | "remote_transfer_retry"
     ) {
         return Err("此操作不支持后台队列".into());
+    }
+    let parameters = &args["args"];
+    let mut details = serde_json::Map::new();
+    for key in [
+        "path",
+        "destination",
+        "local_dir",
+        "left",
+        "right",
+        "direction",
+        "name",
+    ] {
+        if let Some(value) = parameters[key].as_str().filter(|value| value.len() <= 4096) {
+            details.insert(key.into(), json!(value));
+        }
+    }
+    if let Some(paths) = parameters["local_paths"]
+        .as_array()
+        .or_else(|| parameters["paths"].as_array())
+    {
+        if let Some(first) = paths
+            .first()
+            .and_then(Value::as_str)
+            .filter(|path| path.len() <= 4096)
+        {
+            details.insert("first_path".into(), json!(first));
+        }
+        details.insert("selection_count".into(), json!(paths.len()));
     }
     let id = uuid::Uuid::new_v4().to_string();
     let job = Arc::new(Job {
         cancelled: AtomicBool::new(false),
         state: Mutex::new(
-            json!({"id":id,"op":op,"created":chrono::Utc::now().timestamp_millis(),"status":"queued","completed":0,"total":0,"bytes":0,"current":""}),
+            json!({"id":id,"op":op,"created":chrono::Utc::now().timestamp_millis(),"status":"queued","completed":0,"total":0,"bytes":0,"current":"","details":details}),
         ),
     });
     {
@@ -118,12 +152,19 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         if pending >= 32 {
             return Err("后台队列已满，请等待部分任务完成".into());
         }
-        if jobs.len() > 100 {
-            jobs.retain(|_, v| {
-                v.state
-                    .lock()
-                    .is_ok_and(|s| matches!(s["status"].as_str(), Some("queued" | "running")))
-            });
+        if jobs.len() >= 100
+            && let Some(oldest) = jobs
+                .iter()
+                .filter_map(|(id, job)| {
+                    job.state
+                        .lock()
+                        .ok()
+                        .and_then(|s| s["finished_at"].as_i64().map(|time| (id, time)))
+                })
+                .min_by_key(|(_, time)| *time)
+                .map(|(id, _)| id.clone())
+        {
+            jobs.remove(&oldest);
         }
         jobs.insert(id.clone(), job.clone());
     }
@@ -171,7 +212,11 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
                 s["error"] = json!("任务异常中止，请检查操作历史")
             }
         }
-        if op == "remote_transfer" && s["result"]["total"].is_u64() {
+        if matches!(
+            op.as_str(),
+            "remote_transfer" | "remote_sync_apply" | "remote_transfer_retry"
+        ) && s["result"]["total"].is_u64()
+        {
             let summary = s["result"].clone();
             s["total"] = summary["total"].clone();
             s["completed"] = json!(
@@ -187,6 +232,16 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
             {
                 s["status"] = json!("failed");
                 s["error"] = json!("部分项目传输失败，请查看逐项结果");
+            }
+        }
+        if op == "batch_tools" {
+            let succeeded = s["result"]["count"].as_u64().unwrap_or(0);
+            let failed = s["result"]["failures"].as_array().map_or(0, Vec::len) as u64;
+            if failed > 0 {
+                s["completed"] = json!(succeeded);
+                s["total"] = json!(succeeded + failed);
+                s["status"] = json!("failed");
+                s["error"] = json!("部分文件处理失败，请查看任务详情");
             }
         }
         s["finished_at"] = json!(chrono::Utc::now().timestamp_millis());

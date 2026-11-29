@@ -244,6 +244,12 @@ export function isPage(value: unknown, depth = 0): value is Page {
         !String(v.path).includes("\0") &&
         Boolean(pathBytes(v.path as string)?.startsWith("/"))
       );
+    case "search":
+      return (
+        (v.id === undefined || text("id")) &&
+        (v.query === undefined || text("query")) &&
+        (v.workspace === undefined || text("workspace"))
+      );
     case "workspace":
       return text("id");
     case "bookmarks":
@@ -263,6 +269,7 @@ export function isPage(value: unknown, depth = 0): value is Page {
       );
     default:
       return [
+        "tasks",
         "packages",
         "plugins",
         "remote",

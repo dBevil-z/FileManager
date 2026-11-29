@@ -4835,3 +4835,107 @@ html[data-shelf="true"] .modal.file-picker {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.workflow-page {
+  padding: 24px;
+  min-width: 0;
+}
+.workflow-header,
+.workflow-actions,
+.workflow-inline,
+.workflow-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.workflow-header {
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.workflow-header h1 {
+  margin: 0;
+}
+.workflow-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 10px 14px;
+  align-items: end;
+}
+.workflow-actions {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.workflow-inline > input {
+  min-width: 0;
+  flex: 1;
+}
+.workflow-list {
+  display: grid;
+  gap: 6px;
+}
+.workflow-row {
+  justify-content: space-between;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.workflow-row > :first-child {
+  min-width: 0;
+  flex: 1;
+}
+.workflow-row .job-link {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: start;
+}
+.workflow-row .job-link > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workflow-row .job-link small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.archive-members {
+  max-height: 260px;
+  overflow: auto;
+}
+.archive-members .workflow-row span {
+  overflow-wrap: anywhere;
+}
+.shelf-holding .holding-item input {
+  margin: 0;
+  min-width: 12px;
+}
+
+.task-details {
+  padding: 8px 12px 12px;
+  overflow-wrap: anywhere;
+}
+.task-details p {
+  margin: 5px 0;
+}
+.task-details .workflow-inline {
+  flex-wrap: wrap;
+}
+
+.tidy-rule-meta {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-left: 20px;
+}
+.tidy-rule-edit {
+  margin-top: 14px;
+}
+
+.tidy-target {
+  overflow-wrap: anywhere;
+  max-width: 48%;
+  color: var(--text-2);
+}

@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod archives;
+mod batch_tools;
 pub mod catalog;
 pub mod clean;
 mod file_copy;
@@ -110,6 +111,8 @@ impl Core {
             op,
             "operate"
                 | "lan_start"
+                | "batch_tools"
+                | "compare_apply"
                 | "archive_compress"
                 | "archive_extract"
                 | "undo"
@@ -138,6 +141,7 @@ impl Core {
         match op {
             "lan_interfaces" => lan::interfaces(),
             "lan_start" => lan::start(self, &args),
+            "lan_active_session" => lan::active_session(self),
             "lan_status" => lan::status(self, &args),
             "lan_share" => lan::share(self, &args),
             "lan_stop" => lan::stop(self, &args),
@@ -154,6 +158,10 @@ impl Core {
             "remote_list_close" => remote::list_close(self, &args),
             "remote_transfer" => remote::transfer(self, &args),
             "remote_transfer_report" => remote::transfer_report(self, &args),
+            "remote_transfer_retry" => remote::transfer_retry(self, &args),
+            "compare_preview" => remote::compare_preview(self, &args),
+            "compare_apply" => remote::compare_apply(self, &args),
+            "remote_sync_apply" => remote::sync_apply(self, &args),
             "remote_sync_preview" => remote::sync_preview(self, &args),
             "remote_sync_page" => remote::sync_page(self, &args),
             "remote_sync_close" => remote::sync_close(self, &args),
@@ -199,6 +207,11 @@ impl Core {
                 Ok(json!({"stamp":format!("{}:{}:{}:{}",m.dev(),m.ino(),m.mtime(),m.mtime_nsec())}))
             }
             "list_directory" => files::list(self, &args),
+            "reveal_info" => {
+                let path = paths::decode(self, str_arg(&args, "path")?)?;
+                let parent = path.parent().unwrap_or(path.as_path());
+                Ok(json!({"parent":paths::encode(parent),"entry":files::entry(&path)?}))
+            }
             "file_info" => files::info(self, &args),
             "folder_info" => files::folder_info(self, &args),
             "folder_size" => files::folder_size(self, &args),
@@ -220,6 +233,8 @@ impl Core {
                 )
             }
             "operate" => operations::operate(self, &args),
+            "batch_tools" => batch_tools::run(self, &args),
+            "archive_inspect" => archives::inspect(self, &args),
             "archive_compress" => archives::compress(self, &args),
             "archive_extract" => archives::extract(self, &args),
             "create_folder" => operations::create_folder(self, &args),

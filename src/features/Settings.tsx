@@ -292,7 +292,9 @@ export function SettingsPage() {
         </Row>
         <Row
           title={t("Drop Shelf 全局快捷键")}
-          description={t("默认避开 KDE 的 Alt Space。")}
+          description={t(
+            "默认避开 KDE 的 Alt Space。Wayland 下在 FileManager 获得焦点时可用。",
+          )}
         >
           <button className="shortcut-key" onClick={() => setEditing("shelf")}>
             {s.shelfShortcut}

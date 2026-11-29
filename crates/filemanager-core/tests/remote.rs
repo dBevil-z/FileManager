@@ -638,6 +638,22 @@ fn batch_upload_reports_conflicts_and_continues_with_later_files() {
         assert_eq!(bytes, b"new content");
         put.respond(Response::empty(200).with_header(header("ETag", "\"new\"")))
             .unwrap();
+        let retry = next_request(&server);
+        assert_eq!(
+            (retry.method(), retry.url()),
+            (&Method::Head, "/fixture-bucket/test/exists.txt")
+        );
+        retry.respond(Response::empty(404)).unwrap();
+        let mut put = next_request(&server);
+        assert_eq!(
+            (put.method(), put.url()),
+            (&Method::Put, "/fixture-bucket/test/exists.txt")
+        );
+        let mut bytes = vec![];
+        put.as_reader().read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"must not overwrite");
+        put.respond(Response::empty(200).with_header(header("ETag", "\"retried\"")))
+            .unwrap();
     });
     let started=request(&app,"job_start",json!({"op":"remote_transfer","args":{"id":profile["id"],"revision":1,"direction":"upload","path":"","local_paths":[old,fresh]}})).unwrap();
     let job = finish_job(&app, &started["id"]);
@@ -660,6 +676,15 @@ fn batch_upload_reports_conflicts_and_continues_with_later_files() {
     .unwrap();
     assert_eq!(report["count"], 1);
     assert_eq!(report["items"][0]["path"], "exists.txt");
+    assert_eq!(summary["retryable"], 1);
+    let retry = request(
+        &app,
+        "remote_transfer_retry",
+        json!({"id":profile["id"],"report_id":summary["report_id"]}),
+    )
+    .unwrap();
+    assert_eq!(retry["total"], 1);
+    assert_eq!(retry["completed"], 1);
     worker.join().unwrap();
     assert_eq!(fs::read(old).unwrap(), b"must not overwrite");
 }
@@ -784,4 +809,115 @@ fn cancelled_batch_retains_completed_files_and_reports_every_unprocessed_item() 
     assert_eq!(fs::read(output.join("first.txt")).unwrap(), b"keep");
     assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
     worker.join().unwrap();
+}
+
+#[test]
+fn sync_apply_rechecks_the_plan_and_uploads_only_the_selected_missing_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let local = temp.path().join("local");
+    fs::create_dir(&local).unwrap();
+    fs::write(local.join("a.txt"), b"selected").unwrap();
+    fs::write(local.join("b.txt"), b"unselected").unwrap();
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let profile = request(
+        &app,
+        "remote_save",
+        json!({
+            "config":s3(&format!("http://{}",server.server_addr())),
+            "secret":{"value":"fixture-secret"},
+        }),
+    )
+    .unwrap();
+    let worker = thread::spawn(move || {
+        for _ in 0..2 {
+            let listing = next_request(&server);
+            assert_eq!(*listing.method(), Method::Get);
+            assert!(listing.url().contains("list-type=2"));
+            listing
+                .respond(Response::from_string(
+                    "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+                ))
+                .unwrap();
+        }
+        let exists = next_request(&server);
+        assert_eq!(
+            (exists.method(), exists.url()),
+            (&Method::Head, "/fixture-bucket/test/a.txt")
+        );
+        exists.respond(Response::empty(404)).unwrap();
+        let mut put = next_request(&server);
+        assert_eq!(
+            (put.method(), put.url()),
+            (&Method::Put, "/fixture-bucket/test/a.txt")
+        );
+        let mut body = vec![];
+        put.as_reader().read_to_end(&mut body).unwrap();
+        assert_eq!(body, b"selected");
+        put.respond(Response::empty(200).with_header(header("ETag", "\"selected\"")))
+            .unwrap();
+    });
+    let preview = request(
+        &app,
+        "remote_sync_preview",
+        json!({
+            "id":profile["id"], "revision":1, "path":"", "direction":"upload", "local_dir":local,
+        }),
+    )
+    .unwrap();
+    let applied = request(
+        &app,
+        "remote_sync_apply",
+        json!({
+            "id":profile["id"], "revision":1, "plan_id":preview["plan_id"], "selected":["a.txt"],
+        }),
+    )
+    .unwrap();
+    assert_eq!(applied["completed"], 1);
+    assert_eq!(applied["failed"], 0);
+    worker.join().unwrap();
+}
+
+#[test]
+fn sync_apply_refuses_a_download_folder_recreated_after_preview() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let local = temp.path().join("local");
+    fs::create_dir(&local).unwrap();
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let profile = request(
+        &app,
+        "remote_save",
+        json!({
+            "config":s3(&format!("http://{}",server.server_addr())),
+            "secret":{"value":"fixture-secret"},
+        }),
+    )
+    .unwrap();
+    let worker = thread::spawn(move || {
+        let listing = next_request(&server);
+        assert!(listing.url().contains("list-type=2"));
+        listing.respond(Response::from_string("<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>test/a.txt</Key><Size>1</Size><LastModified>1970-01-01T00:00:00Z</LastModified></Contents></ListBucketResult>")).unwrap();
+    });
+    let preview = request(
+        &app,
+        "remote_sync_preview",
+        json!({
+            "id":profile["id"], "revision":1, "path":"", "direction":"download", "local_dir":local,
+        }),
+    )
+    .unwrap();
+    worker.join().unwrap();
+    fs::rename(&local, temp.path().join("previous")).unwrap();
+    fs::create_dir(&local).unwrap();
+    let error = request(
+        &app,
+        "remote_sync_apply",
+        json!({
+            "id":profile["id"], "revision":1, "plan_id":preview["plan_id"], "selected":["a.txt"],
+        }),
+    )
+    .unwrap_err();
+    assert!(error.contains("目录已改变"));
+    assert!(!local.join("a.txt").exists());
 }

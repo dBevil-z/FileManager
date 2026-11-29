@@ -237,6 +237,13 @@ pub async fn action(
                 .await
                 .map_err(err)?
         }
+        "shelf_shortcut_local" => Ok(json!(
+            app.state::<NativeState>()
+                .registered_shortcut
+                .lock()
+                .map_err(err)?
+                .is_none()
+        )),
         "shelf_toggle" => {
             let handle = app.clone();
             on_main(&app, move || {
@@ -295,6 +302,9 @@ pub async fn action(
 fn configure_shortcut(app: &tauri::AppHandle, settings: &Value) -> Result<()> {
     let state = app.state::<NativeState>();
     let mut registered = state.registered_shortcut.lock().map_err(err)?;
+    if gdk::Display::default().is_some_and(|display| display.type_().name().contains("Wayland")) {
+        return Ok(());
+    }
     let shortcut = settings["shelfShortcut"]
         .as_str()
         .unwrap_or("Control+Alt+Space");

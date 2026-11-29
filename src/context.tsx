@@ -7,6 +7,7 @@ import type {
   Job,
   Page,
   Settings,
+  WorkspaceLayout,
   OperationResult,
 } from "./types";
 export type AppContextValue = {
@@ -21,6 +22,9 @@ export type AppContextValue = {
   plugins: PluginItem[];
   jobs: Job[];
   runPlugin: (id: string, selection?: string[], directory?: string) => void;
+  captureLayout?: () => WorkspaceLayout;
+  restoreLayout?: (layout: WorkspaceLayout) => Promise<void>;
+  revealFile?: (path: string) => Promise<void>;
   openTab: (path: string) => void;
   navigate: (page: Page) => void;
   updateCatalog: (change: (value: Catalog) => Catalog) => Promise<void>;

@@ -27,7 +27,14 @@ export type Directory = {
 };
 export type Revision<T> = { data: T | null; revision: number };
 export type Place = { id: string; name: string; path: string };
+export type WorkspaceLayout = {
+  tabs: string[];
+  active: number;
+  rightPath: string | null;
+  split: number;
+};
 export type Workspace = {
+  layout?: WorkspaceLayout;
   id: string;
   name: string;
   description: string;
@@ -58,7 +65,40 @@ export type Collection = {
   icon: string;
   color: string;
 };
+export type SearchFilters = {
+  query: string;
+  kind: string;
+  extension: string;
+  min: string;
+  max: string;
+  days: string;
+  textMode: boolean;
+};
+export type SavedSearch = {
+  id: string;
+  name: string;
+  filters: SearchFilters;
+  scope: { folder?: string; workspace?: string };
+};
+export type TidyRule = {
+  id: string;
+  name: string;
+  contains: string;
+  extension: string;
+  destination: string;
+  enabled: boolean;
+};
+export type RenamePreset = {
+  id: string;
+  name: string;
+  pattern: string;
+  replacement: string;
+  keepExtension: boolean;
+};
 export type Catalog = {
+  tidyRules: TidyRule[];
+  renamePresets: RenamePreset[];
+  searches: SavedSearch[];
   workspaces: Workspace[];
   bookmarks: Bookmark[];
   collections: Collection[];
@@ -96,6 +136,8 @@ export type Settings = {
 };
 export type Page =
   | { type: "folder"; path: string }
+  | { type: "search"; id?: string; query?: string; workspace?: string }
+  | { type: "tasks" }
   | { type: "workspace"; id: string }
   | { type: "bookmarks"; id?: string; tag?: string; favourites?: boolean }
   | { type: "clean"; scope?: string; category?: string }
@@ -140,6 +182,20 @@ export type Job = {
   error?: string;
   result?: unknown;
   result_expired?: boolean;
+  created?: number;
+  details?: Partial<
+    Record<
+      | "first_path"
+      | "path"
+      | "destination"
+      | "local_dir"
+      | "left"
+      | "right"
+      | "direction"
+      | "name",
+      string
+    >
+  > & { selection_count?: number };
 };
 export type HistoryItem = {
   id: string;
@@ -148,6 +204,9 @@ export type HistoryItem = {
   created: number;
 };
 export const emptyCatalog: Catalog = {
+  tidyRules: [],
+  renamePresets: [],
+  searches: [],
   workspaces: [],
   bookmarks: [],
   collections: [],

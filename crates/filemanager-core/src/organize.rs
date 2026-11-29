@@ -3,10 +3,12 @@ use crate::{
     operations::{self, Fingerprint, Journal, UndoStep},
     paths, str_arg,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     fs,
-    path::Path,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 pub fn category(kind: &str, name: &str) -> &'static str {
@@ -25,15 +27,80 @@ pub fn category(kind: &str, name: &str) -> &'static str {
         }
     }
 }
+#[derive(Deserialize)]
+struct Rule {
+    name: String,
+    contains: String,
+    extension: String,
+    destination: String,
+    enabled: bool,
+}
+
+fn directory_identity(path: &Path) -> Result<(u64, u64)> {
+    let metadata = fs::symlink_metadata(path).map_err(err)?;
+    if !metadata.is_dir() {
+        return Err("整理规则的目标目录已改变，请重新预览".into());
+    }
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+fn rule_target(core: &Core, row: &Value) -> Result<PathBuf> {
+    let path = paths::decode(core, str_arg(row, "destination")?)?;
+    let canonical = path.canonicalize().map_err(err)?;
+    if canonical != path
+        || canonical.starts_with(core.data_dir.canonicalize().map_err(err)?)
+        || row["target_identity"] != json!(directory_identity(&canonical)?)
+    {
+        return Err("整理规则的目标目录已改变，请重新预览".into());
+    }
+    Ok(canonical)
+}
+
 pub fn plan(core: &Core, args: &Value) -> Result<Value> {
     let root = paths::decode(core, str_arg(args, "path")?)?;
+    let rules_only = args["rules_only"] == true;
+    let rules: Vec<Rule> = args
+        .get("rules")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(err)?
+        .unwrap_or_default();
+    if rules.len() > 50 {
+        return Err("最多保存 50 条整理规则".into());
+    }
+    let canonical_root = root.canonicalize().map_err(err)?;
+    let state_root = core.data_dir.canonicalize().map_err(err)?;
+    let rules = rules
+        .into_iter()
+        .filter(|rule| rule.enabled)
+        .map(|rule| {
+            let name = rule.name.trim().to_owned();
+            let contains = rule.contains.trim().to_lowercase();
+            let extension = rule.extension.trim().trim_start_matches('.').to_lowercase();
+            if name.is_empty() || (contains.is_empty() && extension.is_empty()) {
+                return Err("整理规则需要名称和文件匹配条件".to_owned());
+            }
+            let destination = paths::decode(core, &rule.destination)?
+                .canonicalize()
+                .map_err(err)?;
+            if !destination.is_dir() || destination == canonical_root {
+                return Err("整理规则的目标必须是不同的现有目录".to_owned());
+            }
+            if destination.starts_with(&state_root) {
+                return Err("不能将文件整理到应用数据目录".into());
+            }
+            let identity = directory_identity(&destination)?;
+            Ok((name, contains, extension, destination, identity))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut items = Vec::new();
     let mut skipped = Vec::new();
     for item in fs::read_dir(&root).map_err(err)? {
         jobs::checkpoint()?;
         let item = item.map_err(err)?;
         let e = files::entry(&item.path())?;
-        if e.is_dir || e.hidden || e.is_symlink {
+        if e.is_dir || e.hidden || e.is_symlink || !item.file_type().map_err(err)?.is_file() {
             continue;
         }
         let name = e.name.to_lowercase();
@@ -56,8 +123,19 @@ pub fn plan(core: &Core, args: &Value) -> Result<Value> {
                 .push(json!({"entry":e,"reason":if recent{"最近两分钟修改"}else{"下载尚未完成"}}));
             continue;
         }
-        let group = category(&e.kind, &e.name);
-        let target = if group == "截图" {
+        let rule = rules.iter().find(|(_, contains, extension, _, _)| {
+            (contains.is_empty() || name.contains(contains))
+                && (extension.is_empty() || e.extension == *extension)
+        });
+        if rules_only && rule.is_none() {
+            continue;
+        }
+        let group = rule
+            .map(|(name, ..)| name.as_str())
+            .unwrap_or_else(|| category(&e.kind, &e.name));
+        let target = if let Some((_, _, _, destination, _)) = rule {
+            destination.clone()
+        } else if group == "截图" {
             args["screenshots"]
                 .as_str()
                 .map(|p| paths::decode(core, p))
@@ -66,7 +144,7 @@ pub fn plan(core: &Core, args: &Value) -> Result<Value> {
         } else {
             root.join(group)
         };
-        items.push(json!({"entry":e,"category":group,"destination":paths::encode(&target),"fingerprint":operations::fingerprint(&item.path())?,"selected":true,"action":if group=="安装包"&&args["trash_installers"]==true{"trash"}else{"move"}}));
+        items.push(json!({"entry":e,"category":group,"destination":paths::encode(&target),"fingerprint":operations::fingerprint(&item.path())?,"selected":true,"rule":rule.is_some(),"target_identity":rule.map(|(_,_,_,_,identity)|identity),"action":if rule.is_none()&&group=="安装包"&&args["trash_installers"]==true{"trash"}else{"move"}}));
     }
     items.sort_by(|a, b| {
         a["entry"]["name"]
@@ -87,10 +165,12 @@ pub fn apply(core: &Core, args: &Value) -> Result<Value> {
             return Err(format!("{} 已改变，请重新生成整理计划", source.display()));
         }
         paths::protect(core, &source)?;
+        if v["rule"] == true {
+            rule_target(core, v)?;
+        }
     }
     let journal = Journal::begin(core, "整理文件")?;
     let mut steps = Vec::new();
-    let mut folders = std::collections::HashSet::new();
     for (index, v) in chosen.iter().enumerate() {
         jobs::checkpoint()?;
         let source = paths::decode(core, str_arg(&v["entry"], "path")?)?;
@@ -107,7 +187,16 @@ pub fn apply(core: &Core, args: &Value) -> Result<Value> {
             crate::trash::apply(core, &item)?;
             continue;
         }
-        let dest = paths::decode(core, str_arg(v, "destination")?)?;
+        let dest = if v["rule"] == true {
+            let expected: Fingerprint =
+                serde_json::from_value(v["fingerprint"].clone()).map_err(err)?;
+            if operations::fingerprint(&source)? != expected {
+                return Err("源文件已改变，请重新生成整理计划".into());
+            }
+            rule_target(core, v)?
+        } else {
+            paths::decode(core, str_arg(v, "destination")?)?
+        };
         if fs::canonicalize(&dest)
             .ok()
             .is_some_and(|d| d.starts_with(&source))
@@ -116,9 +205,7 @@ pub fn apply(core: &Core, args: &Value) -> Result<Value> {
         }
         if !dest.exists() {
             fs::create_dir(&dest).map_err(err)?;
-            folders.insert(dest.clone());
             let m = fs::metadata(&dest).map_err(err)?;
-            use std::os::unix::fs::MetadataExt;
             steps.push(UndoStep::EmptyDir {
                 path: paths::encode(&dest),
                 inode: m.ino(),

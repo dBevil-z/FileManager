@@ -23,6 +23,9 @@ export type TransferSummary = {
   failed: number;
   pending: number;
   bytes: number;
+  retryable?: number;
+  connection_id?: string;
+  bucket?: string;
 };
 type TransferItem = {
   path: string;
@@ -48,6 +51,8 @@ export function TransferReport({
   reportId: string;
   close: () => void;
 }) {
+  const app = useApp();
+  const [retrying, setRetrying] = useState(false);
   const [offset, setOffset] = useState(0);
   const [failedOnly, setFailedOnly] = useState(false);
   const data = useAsync(
@@ -66,7 +71,34 @@ export function TransferReport({
       title={t("传输逐项结果")}
       wide
       onClose={close}
-      footer={<Button onClick={close}>{t("关闭")}</Button>}
+      footer={
+        <>
+          {!!data.data?.summary.retryable && (
+            <Button
+              tone="primary"
+              disabled={retrying}
+              onClick={async () => {
+                setRetrying(true);
+                try {
+                  await request("job_start", {
+                    op: "remote_transfer_retry",
+                    args: { id, bucket, report_id: reportId },
+                  });
+                  app.notify(t("已加入后台任务，可在底部查看进度"));
+                  close();
+                } catch (error) {
+                  app.notify(errorText(error), true);
+                } finally {
+                  setRetrying(false);
+                }
+              }}
+            >
+              {t("重试 {0} 个失败文件", data.data.summary.retryable)}
+            </Button>
+          )}
+          <Button onClick={close}>{t("关闭")}</Button>
+        </>
+      }
     >
       {data.data && (
         <p className="remote-dialog-summary" role="status">
@@ -253,6 +285,51 @@ export function SyncPreview({
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
   const [settling, setSettling] = useState(false);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [applying, setApplying] = useState(false);
+  const canTransfer =
+    !!summary && !(summary.direction === "upload" && profile.config.read_only);
+  const currentPreview =
+    !!summary && summary.direction === direction && !!localDir.trim();
+  async function apply() {
+    if (!summary || !chosen.length || applying || !canTransfer) return;
+    setApplying(true);
+    try {
+      if (
+        !(await app.confirm(
+          t("传输所选缺失文件"),
+          t("传输 {0} 个文件", chosen.length) +
+            "\n" +
+            summary.local_dir +
+            (summary.direction === "upload" ? " → " : " ← ") +
+            profile.config.label +
+            " / " +
+            (bucket ? bucket + " / " : "") +
+            summary.path,
+        ))
+      )
+        return;
+      await request("job_start", {
+        op: "remote_sync_apply",
+        args: {
+          ...conn,
+          plan_id: summary.plan_id,
+          selected: chosen,
+          path: summary.path,
+          local_dir: summary.local_dir,
+          direction: summary.direction,
+        },
+      });
+      planRef.current = null;
+      app.notify(t("已加入后台任务，可在底部查看进度"));
+      close();
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setApplying(false);
+    }
+  }
+
   const job = jobId ? app.jobs.find((j) => j.id === jobId) : undefined;
   const jobStatus = job?.status;
   const active = Boolean(
@@ -354,6 +431,7 @@ export function SyncPreview({
       planRef.current = null;
     }
     setSummary(null);
+    setChosen([]);
     try {
       const result = await request<{ id: string }>("job_start", {
         op: "remote_sync_preview",
@@ -386,10 +464,23 @@ export function SyncPreview({
     <Modal
       title={t("目录同步预览")}
       wide
-      onClose={close}
+      onClose={() => {
+        if (!applying) close();
+      }}
       footer={
         <>
-          <Button onClick={close}>{t("关闭")}</Button>
+          <Button disabled={applying} onClick={close}>
+            {t("关闭")}
+          </Button>
+          {canTransfer && currentPreview && !active && (
+            <Button
+              tone="primary"
+              disabled={!chosen.length || applying}
+              onClick={() => void apply()}
+            >
+              {t("传输所选（{0}）", chosen.length)}
+            </Button>
+          )}
           {active ? (
             <Button
               disabled={!jobId}
@@ -425,15 +516,25 @@ export function SyncPreview({
           <div className="remote-path-input">
             <input
               value={localDir}
-              onChange={(e) => setLocalDir(e.target.value)}
-              disabled={active}
+              onChange={(e) => {
+                setLocalDir(e.target.value);
+                setSummary(null);
+                setChosen([]);
+              }}
+              disabled={active || applying}
               placeholder="~/Documents"
             />
             <Button
               disabled={active}
               onClick={() =>
                 void choose()
-                  .then(([value]) => value && setLocalDir(value))
+                  .then(([value]) => {
+                    if (value) {
+                      setLocalDir(value);
+                      setSummary(null);
+                      setChosen([]);
+                    }
+                  })
                   .catch((e) => setError(t(errorText(e))))
               }
             >
@@ -445,10 +546,12 @@ export function SyncPreview({
         <Field label={t("比较方向")}>
           <Select
             value={direction}
-            disabled={active}
-            onChange={(e) =>
-              setDirection(e.target.value as "upload" | "download")
-            }
+            disabled={active || applying}
+            onChange={(e) => {
+              setDirection(e.target.value as "upload" | "download");
+              setSummary(null);
+              setChosen([]);
+            }}
           >
             <option value="upload">{t("本地 → 远程")}</option>
             <option value="download">{t("远程 → 本地")}</option>
@@ -558,7 +661,35 @@ export function SyncPreview({
                       <tbody>
                         {page.data.entries.map((entry) => (
                           <tr key={entry.path}>
-                            <td title={entry.path}>{entry.path}</td>
+                            <td title={entry.path}>
+                              {canTransfer &&
+                                (summary.direction === "upload"
+                                  ? entry.status === "local_only" &&
+                                    entry.local?.kind === "file"
+                                  : entry.status === "remote_only" &&
+                                    entry.remote?.kind === "file") && (
+                                  <input
+                                    aria-label={t("选择 {0}", entry.path)}
+                                    type="checkbox"
+                                    checked={chosen.includes(entry.path)}
+                                    disabled={
+                                      applying ||
+                                      (chosen.length >= 1000 &&
+                                        !chosen.includes(entry.path))
+                                    }
+                                    onChange={(event) =>
+                                      setChosen((old) =>
+                                        event.target.checked
+                                          ? [...old, entry.path]
+                                          : old.filter(
+                                              (item) => item !== entry.path,
+                                            ),
+                                      )
+                                    }
+                                  />
+                                )}{" "}
+                              {entry.path}
+                            </td>
                             <td>{cell(entry.local)}</td>
                             <td>{cell(entry.remote)}</td>
                             <td>{t(statuses[entry.status])}</td>

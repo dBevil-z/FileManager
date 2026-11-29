@@ -1,5 +1,6 @@
 mod batch;
 mod ftp;
+mod local_compare;
 mod object;
 mod object_service;
 mod pagination;
@@ -318,9 +319,12 @@ pub(super) fn list(core: &Core, args: &Value) -> Result<Value> {
     pagination::list(core, args)
 }
 
-pub(super) use batch::{report as transfer_report, transfer};
+pub(super) use batch::{report as transfer_report, retry as transfer_retry, transfer};
+pub(super) use local_compare::{apply as compare_apply, preview as compare_preview};
 pub(super) use pagination::close as list_close;
-pub(super) use sync::{close as sync_close, page as sync_page, preview as sync_preview};
+pub(super) use sync::{
+    apply as sync_apply, close as sync_close, page as sync_page, preview as sync_preview,
+};
 
 pub(super) fn mkdir(core: &Core, args: &Value) -> Result<Value> {
     let dir = directory(args)?;

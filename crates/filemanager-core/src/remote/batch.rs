@@ -42,7 +42,7 @@ impl Drop for Progress {
 
 // Descend through directory file descriptors. A renamed directory or a swapped
 // symlink cannot redirect a recursive download outside the selected directory.
-pub(super) struct LocalDir(File);
+pub(super) struct LocalDir(pub(super) File);
 impl LocalDir {
     pub fn open(path: &Path) -> Result<Self> {
         OpenOptions::new()
@@ -52,20 +52,32 @@ impl LocalDir {
             .map(Self)
             .map_err(err)
     }
-    fn proc_path(&self) -> PathBuf {
+    pub(super) fn identity(&self) -> Result<(u64, u64)> {
+        let metadata = self.0.metadata().map_err(err)?;
+        Ok((metadata.dev(), metadata.ino()))
+    }
+    pub(super) fn proc_path(&self) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
     }
-    fn child(&self, path: &str, create: bool) -> Result<Self> {
-        let mut dir = self.0.try_clone().map_err(err)?;
+    pub(super) fn child(&self, path: &str, create: bool) -> Result<Self> {
         for segment in path
             .trim_end_matches('/')
             .split('/')
             .filter(|p| !p.is_empty())
         {
-            paths::check_name(segment)?;
             if !super::valid_name(segment) {
                 return Err("本地目标路径无效".into());
             }
+        }
+        self.child_path(Path::new(path.trim_end_matches('/')), create)
+    }
+
+    pub(super) fn child_path(&self, path: &Path, create: bool) -> Result<Self> {
+        let mut dir = self.0.try_clone().map_err(err)?;
+        for component in path.components() {
+            let std::path::Component::Normal(segment) = component else {
+                return Err("本地目录路径无效".into());
+            };
             let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
             let fd = match openat(&dir, segment, flags, Mode::empty()) {
                 Ok(fd) => fd,
@@ -83,10 +95,14 @@ impl LocalDir {
         Ok(Self(dir))
     }
     fn source(&self, path: &str, expected: &Snapshot) -> Result<(File, Metadata)> {
-        let dir = self.child(parent(path), false)?;
+        valid_path(path, false)?;
+        self.source_path(Path::new(path), expected)
+    }
+    pub(super) fn source_path(&self, path: &Path, expected: &Snapshot) -> Result<(File, Metadata)> {
+        let dir = self.child_path(path.parent().ok_or("缺少上级目录")?, false)?;
         let fd = openat(
             &dir.0,
-            name(path),
+            path.file_name().ok_or("缺少文件名")?,
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
         )
@@ -98,7 +114,13 @@ impl LocalDir {
         }
         Ok((file, meta))
     }
-    async fn download(&self, backend: &mut Backend, remote: &str, relative: &str) -> Result<u64> {
+    async fn download(
+        &self,
+        backend: &mut Backend,
+        remote: &str,
+        relative: &str,
+        expected_size: Option<u64>,
+    ) -> Result<u64> {
         let dir = self.child(parent(relative), true)?;
         paths::check_name(name(relative))?;
         let target = dir.proc_path().join(name(relative));
@@ -110,6 +132,9 @@ impl LocalDir {
             .tempfile_in(dir.proc_path())
             .map_err(err)?;
         let bytes = backend.download(remote, staging.as_file_mut()).await?;
+        if expected_size.is_some_and(|expected| bytes != expected) {
+            return Err("远程源文件大小已改变，请重新扫描".into());
+        }
         check_cancel()?;
         staging.as_file().sync_all().map_err(err)?;
         check_cancel()?;
@@ -124,16 +149,16 @@ impl LocalDir {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct Snapshot {
     pub kind: &'static str,
     pub size: Option<u64>,
     pub modified: Option<i64>,
     #[serde(skip)]
-    identity: Option<(u64, u64, u64, i64, i64)>,
+    pub(super) identity: Option<(u64, u64, u64, i64, i64)>,
 }
 impl Snapshot {
-    fn local(meta: &Metadata) -> Self {
+    pub(super) fn local(meta: &Metadata) -> Self {
         Self {
             kind: if meta.is_dir() {
                 "directory"
@@ -250,11 +275,19 @@ pub(super) async fn scan_remote(
     Ok(map)
 }
 
+#[derive(Clone)]
+pub(super) struct ExactFile {
+    pub(super) relative: String,
+    pub(super) remote: String,
+    pub(super) expected: Option<Snapshot>,
+}
+
 struct Item {
     remote: String,
     relative: String,
     source: Option<(usize, String, Snapshot)>,
     is_dir: bool,
+    remote_expected: Option<Snapshot>,
 }
 struct Transfer {
     items: Vec<Item>,
@@ -263,7 +296,7 @@ struct Transfer {
     upload: bool,
 }
 
-fn strings(args: &Value, key: &str) -> Result<Vec<String>> {
+pub(super) fn strings(args: &Value, key: &str) -> Result<Vec<String>> {
     let values = args[key].as_array().ok_or("请选择需要传输的文件或目录")?;
     if values.is_empty() || values.len() > 1000 {
         return Err("一次可选择 1 到 1,000 个项目".into());
@@ -355,6 +388,7 @@ impl Transfer {
                         relative: name.clone(),
                         source: Some((root, name, Snapshot::local(&meta))),
                         is_dir: false,
+                        remote_expected: None,
                     })?;
                 } else {
                     add(Item {
@@ -362,6 +396,7 @@ impl Transfer {
                         relative: name.clone(),
                         source: None,
                         is_dir: true,
+                        remote_expected: None,
                     })?;
                     for (relative, snapshot) in scan_local(&local)? {
                         if snapshot.kind == "unsupported" {
@@ -376,6 +411,7 @@ impl Transfer {
                             relative: format!("{name}/{relative}"),
                             source: (!is_dir).then_some((root, relative, snapshot)),
                             is_dir,
+                            remote_expected: None,
                         })?;
                     }
                 }
@@ -406,6 +442,7 @@ impl Transfer {
                     relative: name.clone(),
                     source: None,
                     is_dir,
+                    remote_expected: None,
                 })?;
                 if is_dir {
                     covered.push(path.clone());
@@ -416,6 +453,7 @@ impl Transfer {
                             relative: format!("{name}/{relative}"),
                             source: None,
                             is_dir,
+                            remote_expected: None,
                         })?;
                     }
                 }
@@ -436,7 +474,12 @@ struct ItemResult {
 struct Report {
     updated: Instant,
     id: String,
+    revision: u64,
     bucket: Option<String>,
+    upload: bool,
+    local_dir: Option<PathBuf>,
+    destination_identity: Option<(u64, u64)>,
+    retry: Vec<(ExactFile, Option<PathBuf>)>,
     items: Vec<ItemResult>,
     total: usize,
     bytes: u64,
@@ -445,7 +488,7 @@ impl Report {
     fn summary(&self, token: &str) -> Value {
         let failed = self.items.iter().filter(|r| r.status == "failed").count();
         let completed = self.items.iter().filter(|r| r.status == "done").count();
-        json!({"report_id": token, "total": self.total, "completed": completed, "failed": failed, "pending": self.total - completed - failed, "bytes": self.bytes})
+        json!({"report_id": token, "total": self.total, "completed": completed, "failed": failed, "pending": self.total - completed - failed, "bytes": self.bytes, "retryable": self.retry.len(), "connection_id": self.id, "bucket": self.bucket})
     }
 }
 #[derive(Default)]
@@ -494,7 +537,56 @@ pub(crate) fn report(core: &Core, args: &Value) -> Result<Value> {
 }
 
 pub(crate) fn transfer(core: &Core, args: &Value) -> Result<Value> {
-    let upload = str_arg(args, "direction")? == "upload";
+    execute(core, args, None, None)
+}
+
+pub(super) fn transfer_exact(
+    core: &Core,
+    args: &Value,
+    files: Vec<(ExactFile, Option<PathBuf>)>,
+    destination_identity: Option<(u64, u64)>,
+) -> Result<Value> {
+    execute(core, args, Some(files), destination_identity)
+}
+
+pub(crate) fn retry(core: &Core, args: &Value) -> Result<Value> {
+    let report_id = str_arg(args, "report_id")?;
+    let (options, files, destination_identity) = {
+        let mut reports = core.remote.reports.lock().map_err(err)?;
+        reports.0.retain(|_, report| report.updated.elapsed() < TTL);
+        let report = reports.0.get(report_id).ok_or("传输结果已过期")?;
+        if report.id != str_arg(args, "id")? || report.bucket.as_deref() != args["bucket"].as_str()
+        {
+            return Err("传输结果不属于此连接".into());
+        }
+        if report.retry.is_empty() {
+            return Err("没有可重试的失败文件".into());
+        }
+        let mut options = json!({
+            "id": report.id,
+            "revision": report.revision,
+            "direction": if report.upload { "upload" } else { "download" },
+            "local_dir": report.local_dir.as_deref().map(paths::encode),
+        });
+        if let Some(bucket) = &report.bucket {
+            options["bucket"] = json!(bucket);
+        }
+        (options, report.retry.clone(), report.destination_identity)
+    };
+    transfer_exact(core, &options, files, destination_identity)
+}
+
+fn execute(
+    core: &Core,
+    args: &Value,
+    exact: Option<Vec<(ExactFile, Option<PathBuf>)>>,
+    destination_identity: Option<(u64, u64)>,
+) -> Result<Value> {
+    let upload = match str_arg(args, "direction")? {
+        "upload" => true,
+        "download" => false,
+        _ => return Err("传输方向无效".into()),
+    };
     let _slot = upload.then(|| write_slot(&core.remote)).transpose()?;
     let id = str_arg(args, "id")?;
     let revision = args["revision"].as_u64().ok_or("批量传输需要连接版本号")?;
@@ -502,12 +594,87 @@ pub(crate) fn transfer(core: &Core, args: &Value) -> Result<Value> {
     if config.lists_buckets() {
         return Err("请先选择 Bucket，再操作桶内文件".into());
     }
-    let plan = block(Transfer::plan(core, args, &config, &secret))?;
+    let local_dir = if upload {
+        None
+    } else {
+        Some(
+            paths::decode(core, str_arg(args, "local_dir")?)?
+                .canonicalize()
+                .map_err(err)?,
+        )
+    };
+    let mut root_paths = Vec::new();
+    let ensure_parents = exact.is_some();
+    let plan = if let Some(files) = exact {
+        let mut plan = Transfer {
+            upload,
+            items: Vec::new(),
+            roots: Vec::new(),
+            destination: local_dir.as_deref().map(LocalDir::open).transpose()?,
+        };
+        let mut indices = HashMap::new();
+        for (file, root) in files {
+            check_cancel()?;
+            valid_path(&file.relative, false)?;
+            valid_path(&file.remote, false)?;
+            let mut remote_expected = None;
+            let source = if upload {
+                let root = root.ok_or("缺少本地源目录")?;
+                let index = if let Some(index) = indices.get(&root) {
+                    *index
+                } else {
+                    let index = plan.roots.len();
+                    plan.roots.push(LocalDir::open(&root)?);
+                    root_paths.push(root.clone());
+                    indices.insert(root, index);
+                    index
+                };
+                Some((
+                    index,
+                    file.relative.clone(),
+                    file.expected.ok_or("缺少源文件状态")?,
+                ))
+            } else {
+                remote_expected = file.expected;
+                None
+            };
+            plan.items.push(Item {
+                remote: file.remote,
+                relative: file.relative,
+                source,
+                is_dir: false,
+                remote_expected,
+            });
+        }
+        plan
+    } else {
+        let plan = block(Transfer::plan(core, args, &config, &secret))?;
+        // Keep the exact original upload paths for failure-only retry.
+        root_paths = plan
+            .roots
+            .iter()
+            .map(|dir| fs::read_link(dir.proc_path()).map_err(err))
+            .collect::<Result<_>>()?;
+        plan
+    };
+    let observed_destination = plan
+        .destination
+        .as_ref()
+        .map(LocalDir::identity)
+        .transpose()?;
+    if !upload && destination_identity.is_some() && observed_destination != destination_identity {
+        return Err("本地目标目录已改变，请重新选择".into());
+    }
     let _progress = Progress;
     let mut report = Report {
         updated: Instant::now(),
         id: id.into(),
+        revision,
+        upload,
+        local_dir,
+        destination_identity: observed_destination,
         bucket: args["bucket"].as_str().map(str::to_owned),
+        retry: vec![],
         items: vec![],
         total: plan.items.len(),
         bytes: 0,
@@ -559,12 +726,40 @@ pub(crate) fn transfer(core: &Core, args: &Value) -> Result<Value> {
                     Ok(0)
                 } else if let Some((root, path, snapshot)) = &item.source {
                     let (mut file, meta) = plan.roots[*root].source(path, snapshot)?;
+                    if ensure_parents {
+                        for (index, _) in item.remote.match_indices('/') {
+                            client.ensure_dir(&item.remote[..=index]).await?;
+                        }
+                    }
                     client.upload(&item.remote, &mut file, &meta).await
                 } else {
+                    if let Some(expected) = &item.remote_expected {
+                        let mut reader =
+                            Reader::open(core, &config, &secret, parent(&item.remote)).await?;
+                        let mut found = false;
+                        while let Some(step) = reader.next().await? {
+                            if let Step::Entry(entry) = step
+                                && entry.path == item.remote
+                            {
+                                found = &Snapshot::remote(&entry) == expected;
+                                break;
+                            }
+                        }
+                        if !found {
+                            return Err("远程源文件已改变，请重新扫描".into());
+                        }
+                    }
                     plan.destination
                         .as_ref()
                         .unwrap()
-                        .download(client, &item.remote, &item.relative)
+                        .download(
+                            client,
+                            &item.remote,
+                            &item.relative,
+                            item.remote_expected
+                                .as_ref()
+                                .and_then(|snapshot| snapshot.size),
+                        )
                         .await
                 }
             }
@@ -588,6 +783,25 @@ pub(crate) fn transfer(core: &Core, args: &Value) -> Result<Value> {
                     }
                     if item.is_dir {
                         blocked.push(item.remote.clone());
+                    } else if report.retry.len() < 1000 {
+                        let (relative, expected, root) =
+                            if let Some((index, source, snapshot)) = &item.source {
+                                (
+                                    source.clone(),
+                                    Some(snapshot.clone()),
+                                    root_paths.get(*index).cloned(),
+                                )
+                            } else {
+                                (item.relative.clone(), item.remote_expected.clone(), None)
+                            };
+                        report.retry.push((
+                            ExactFile {
+                                relative,
+                                remote: item.remote.clone(),
+                                expected,
+                            },
+                            root,
+                        ));
                     }
                     report.items.push(ItemResult {
                         path: item.remote.clone(),

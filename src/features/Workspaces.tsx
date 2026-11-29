@@ -492,6 +492,28 @@ function WorkspaceDetail({ workspace: w }: { workspace: Workspace }) {
           {t("工作空间")}
         </Button>
         <div className="flex-1" />
+        {app.captureLayout && (
+          <Button
+            onClick={async () => {
+              if (w.layout && !(await app.confirm(t("替换项目布局"), w.name)))
+                return;
+              await save({ layout: app.captureLayout?.() });
+              app.notify(t("项目布局已保存"));
+            }}
+          >
+            {t("保存当前布局")}
+          </Button>
+        )}
+        {w.layout && (
+          <Button
+            tone="primary"
+            onClick={() => {
+              if (w.layout) void app.restoreLayout?.(w.layout);
+            }}
+          >
+            {t("打开项目布局")}
+          </Button>
+        )}
         <IconButton
           label={t("编辑工作空间")}
           onClick={() =>

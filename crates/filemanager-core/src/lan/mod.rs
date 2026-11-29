@@ -303,6 +303,16 @@ fn selected_files(core: &Core, value: &Value) -> Result<Vec<SharedFile>> {
     Ok(files)
 }
 /// Desktop-only mutation. No HTTP route reaches this API.
+pub fn active_session(core: &Core) -> Result<Value> {
+    let sessions = core.lan.sessions.lock().map_err(err)?;
+    let mut active = sessions.values().filter(|session| session.active());
+    let session = active.next().ok_or("请先在局域网传输中生成二维码")?;
+    if active.next().is_some() {
+        return Err("存在多个传输会话，请在指定会话中添加文件".into());
+    }
+    Ok(json!({"id":session.id, "address":session.address.to_string()}))
+}
+
 pub fn share(core: &Core, args: &Value) -> Result<Value> {
     let session = core
         .lan

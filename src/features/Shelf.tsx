@@ -1,14 +1,15 @@
 import { t } from "../i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
-import { Layers, Plus, Trash2, X } from "lucide-react";
+import { Archive, Layers, Plus, QrCode, X } from "lucide-react";
 import { useApp } from "../context";
-import { desktop, native, request } from "../api";
+import { desktop, errorText, native, request } from "../api";
 import { useAsync } from "../hooks/useAsync";
 import type { Entry } from "../types";
 import { basename } from "../lib/files";
 import { FileIcon, GlassFolder } from "../components/FileIcon";
 import { Button, IconButton } from "../components/ui";
+import { ArchiveDialog } from "../components/ArchiveDialog";
 export function Shelf({
   close,
   standalone = false,
@@ -24,6 +25,9 @@ export function Shelf({
         .slice(0, 6)
         .map((p) => p.path);
   const [dragPaths, setDragPaths] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [sharing, setSharing] = useState(false);
+
   const files = useAsync(async () => {
     const results = await Promise.allSettled(
       app.catalog.holding.map((path) => request<Entry>("file_info", { path })),
@@ -33,6 +37,39 @@ export function Shelf({
       entry: v.status === "fulfilled" ? v.value : null,
     }));
   }, [app.catalog.holding.join("\0"), app.refresh]);
+  const available =
+    files.data?.flatMap(({ entry }) => (entry ? [entry] : [])) || [];
+  const selection = available.filter((entry) => selected.includes(entry.path));
+  const selectedPaths = selection.map((entry) => entry.path);
+  const shortcutPaths = selected.length ? selectedPaths : app.catalog.holding;
+  async function shareSelection() {
+    if (sharing || !selection.length) return;
+    setSharing(true);
+    try {
+      const session = await request<{ id: string; address: string }>(
+        "lan_active_session",
+      );
+      if (
+        !(await app.confirm(
+          t("加入扫码共享"),
+          t("将以下文件加入 {0} 的共享清单？", session.address) +
+            "\n" +
+            selection.map((entry) => entry.name).join("\n"),
+        ))
+      )
+        return;
+      await request("lan_share", {
+        id: session.id,
+        add: selectedPaths,
+        remove: [],
+      });
+      app.notify(t("共享清单已更新"));
+    } catch (error) {
+      app.notify(errorText(error), true);
+    } finally {
+      setSharing(false);
+    }
+  }
   const addHolding = (paths: string[]) =>
     app.updateCatalog((v) => ({
       ...v,
@@ -53,19 +90,23 @@ export function Shelf({
   };
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest("input,textarea")) return;
+      if (
+        (e.target as HTMLElement).closest("input,textarea") ||
+        document.querySelector(".modal")
+      )
+        return;
       if (e.key === "Escape") {
         e.preventDefault();
         close();
       }
       if (/^[1-9]$/.test(e.key) && targets[Number(e.key) - 1]) {
         e.preventDefault();
-        void send(targets[Number(e.key) - 1], app.catalog.holding, e.altKey);
+        void send(targets[Number(e.key) - 1], shortcutPaths, e.altKey);
       }
     };
     window.addEventListener("keydown", k, true);
     return () => window.removeEventListener("keydown", k, true);
-  }, [targets.join("\0"), app.catalog.holding.join("\0")]);
+  }, [targets.join("\0"), shortcutPaths.join("\0"), close, send]);
   useEffect(() => {
     if (!native || !standalone) return;
     let off: (() => void) | undefined;
@@ -141,7 +182,7 @@ export function Shelf({
             data-shelf-path={path}
             className="shelf-target"
             key={path}
-            onClick={() => void send(path, app.catalog.holding)}
+            onClick={() => void send(path, shortcutPaths)}
             onDragOver={(e) => {
               e.preventDefault();
               e.currentTarget.classList.add("drop-target");
@@ -171,13 +212,60 @@ export function Shelf({
       >
         <span className="muted">Holding</span>
         <span className="badge">{app.catalog.holding.length}</span>
+        {!!available.length && (
+          <Button
+            onClick={() =>
+              setSelected(
+                selection.length === available.length
+                  ? []
+                  : available.map((entry) => entry.path),
+              )
+            }
+          >
+            {t(selection.length === available.length ? "取消全选" : "全选")}
+          </Button>
+        )}
+        {!!selection.length && (
+          <>
+            <span>{t("已选择 {0} 项", selection.length)}</span>
+            <IconButton
+              label={t("压缩所选")}
+              onClick={() =>
+                app.showModal(
+                  <ArchiveDialog
+                    mode="compress"
+                    entries={selection}
+                    directory={
+                      app.boot.places.find((place) => place.id === "downloads")
+                        ?.path || app.boot.home
+                    }
+                    close={() => app.showModal(null)}
+                  />,
+                )
+              }
+            >
+              <Archive size={15} />
+            </IconButton>
+            <IconButton
+              label={t("加入扫码共享")}
+              disabled={
+                sharing ||
+                selection.some((entry) => entry.is_dir || entry.is_symlink)
+              }
+              onClick={() => void shareSelection()}
+            >
+              <QrCode size={15} />
+            </IconButton>
+          </>
+        )}
         <div className="flex-1" />
         {app.catalog.holding.length > 0 && (
           <button
             className="muted"
-            onClick={() =>
-              void app.updateCatalog((v) => ({ ...v, holding: [] }))
-            }
+            onClick={() => {
+              setSelected([]);
+              void app.updateCatalog((v) => ({ ...v, holding: [] }));
+            }}
           >
             {t("清空引用")}
           </button>
@@ -198,23 +286,45 @@ export function Shelf({
               key={path}
               draggable
               onDragStart={(e) => {
-                setDragPaths([path]);
+                if (!entry) {
+                  e.preventDefault();
+                  return;
+                }
+                const paths = selectedPaths.includes(path)
+                  ? selectedPaths
+                  : [path];
+                setDragPaths(paths);
                 if (native) {
                   e.preventDefault();
-                  void desktop("drag_files", { paths: [path] });
+                  void desktop("drag_files", { paths });
                 } else {
                   e.dataTransfer.setData(
                     "application/x-filemanager-paths",
-                    JSON.stringify([path]),
+                    JSON.stringify(paths),
                   );
                   e.dataTransfer.setData(
                     "text/uri-list",
-                    `file://${encodeURI(path)}`,
+                    paths
+                      .map((item) => `file://${encodeURI(item)}`)
+                      .join("\r\n"),
                   );
                 }
               }}
               title={path}
             >
+              <input
+                type="checkbox"
+                checked={selected.includes(path) && !!entry}
+                disabled={!entry}
+                aria-label={t("选择 {0}", entry?.name || basename(path))}
+                onChange={(event) =>
+                  setSelected((old) =>
+                    event.target.checked
+                      ? [...old, path]
+                      : old.filter((item) => item !== path),
+                  )
+                }
+              />
               {entry ? (
                 <FileIcon entry={entry} />
               ) : (
@@ -223,12 +333,13 @@ export function Shelf({
               <span>{entry?.name || basename(path)}</span>
               <IconButton
                 label={t("移除引用")}
-                onClick={() =>
+                onClick={() => {
+                  setSelected((old) => old.filter((item) => item !== path));
                   void app.updateCatalog((v) => ({
                     ...v,
                     holding: v.holding.filter((x) => x !== path),
-                  }))
-                }
+                  }));
+                }}
               >
                 <X size={10} />
               </IconButton>

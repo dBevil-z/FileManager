@@ -231,6 +231,24 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
+              <h3>0.2.7 · FileManager</h3>
+              <ul>
+                <li>
+                  {t(
+                    "高级搜索可保存为智能文件夹，工作空间可保存标签页和双栏布局。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "Shelf 支持多选，压缩包支持查看内容、按项解压和密码保护。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "任务中心、目录对比与同步、整理规则、图片和 PDF 批量工具。",
+                  )}
+                </li>
+              </ul>
               <h3>0.2.6 · FileManager</h3>
               <ul>
                 <li>

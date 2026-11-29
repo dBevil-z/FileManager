@@ -1,6 +1,6 @@
 use super::{
     MAX_ENTRIES,
-    batch::{Snapshot, scan_local, scan_remote},
+    batch::{ExactFile, LocalDir, Snapshot, scan_local, scan_remote, strings, transfer_exact},
     block, directory, profile,
 };
 use crate::{Core, Result, err, paths, str_arg};
@@ -8,17 +8,18 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    path::Path,
     time::{Duration, Instant},
 };
 
 const TTL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Serialize)]
-struct Difference {
-    path: String,
-    status: &'static str,
-    local: Option<Snapshot>,
-    remote: Option<Snapshot>,
+pub(super) struct Difference<K = String> {
+    pub(super) path: K,
+    pub(super) status: &'static str,
+    pub(super) local: Option<Snapshot>,
+    pub(super) remote: Option<Snapshot>,
 }
 
 struct Plan {
@@ -27,6 +28,7 @@ struct Plan {
     revision: u64,
     bucket: Option<String>,
     local_dir: String,
+    local_identity: (u64, u64),
     path: String,
     direction: String,
     entries: Vec<Difference>,
@@ -64,31 +66,35 @@ impl Plans {
     }
 }
 
-fn differences(
-    local: BTreeMap<String, Snapshot>,
-    remote: BTreeMap<String, Snapshot>,
-) -> Vec<Difference> {
+pub(super) fn differences<K: Ord + Clone + AsRef<Path>>(
+    local: BTreeMap<K, Snapshot>,
+    remote: BTreeMap<K, Snapshot>,
+) -> Vec<Difference<K>> {
     let keys: BTreeSet<_> = local.keys().chain(remote.keys()).cloned().collect();
-    let blockers: BTreeSet<_> = keys
+    let blockers: BTreeSet<&Path> = keys
         .iter()
         .filter(|path| {
             let l = local.get(*path);
             let r = remote.get(*path);
             l.is_some_and(|s| s.kind == "unsupported")
+                || r.is_some_and(|s| s.kind == "unsupported")
                 || l.zip(r).is_some_and(|(l, r)| l.kind != r.kind)
         })
-        .cloned()
+        .map(AsRef::as_ref)
         .collect();
-    keys.into_iter()
+    keys.iter()
         .map(|path| {
-            let l = local.get(&path);
-            let r = remote.get(&path);
+            let l = local.get(path);
+            let r = remote.get(path);
             let parent_conflict = path
-                .match_indices('/')
-                .any(|(index, _)| blockers.contains(&path[..index]));
+                .as_ref()
+                .ancestors()
+                .skip(1)
+                .any(|parent| blockers.contains(parent));
             let status = match (l, r) {
                 _ if parent_conflict => "parent_conflict",
                 (Some(l), _) if l.kind == "unsupported" => "unsupported",
+                (_, Some(r)) if r.kind == "unsupported" => "unsupported",
                 (Some(_), None) => "local_only",
                 (None, Some(_)) => "remote_only",
                 (Some(l), Some(r)) if l.kind != r.kind => "type_conflict",
@@ -104,7 +110,7 @@ fn differences(
                 _ => "unverified",
             };
             Difference {
-                path,
+                path: path.clone(),
                 status,
                 local: l.cloned(),
                 remote: r.cloned(),
@@ -128,11 +134,15 @@ pub(crate) fn preview(core: &Core, args: &Value) -> Result<Value> {
     let local_dir = paths::decode(core, str_arg(args, "local_dir")?)?
         .canonicalize()
         .map_err(err)?;
+    let local_identity = LocalDir::open(&local_dir)?.identity()?;
     let local = scan_local(&local_dir)?;
     let remote = block(scan_remote(core, &config, &secret, path))?;
     // Never classify missing entries from a partial/truncated scan. A connection
     // edit during scanning also invalidates this comparison.
     profile::load(core, id, Some(revision), false)?;
+    if LocalDir::open(&local_dir)?.identity()? != local_identity {
+        return Err("本地目录已改变，请重新扫描".into());
+    }
     let entries = differences(local, remote);
     if entries.len() > MAX_ENTRIES {
         return Err("比较超过 100,000 项，请选择较小的范围".into());
@@ -147,6 +157,7 @@ pub(crate) fn preview(core: &Core, args: &Value) -> Result<Value> {
         revision,
         bucket: config.bucket().map(str::to_owned),
         local_dir: paths::encode(&local_dir),
+        local_identity,
         path: path.into(),
         direction: direction.into(),
         entries,
@@ -187,6 +198,93 @@ pub(crate) fn page(core: &Core, args: &Value) -> Result<Value> {
     )
 }
 
+pub(crate) fn apply(core: &Core, args: &Value) -> Result<Value> {
+    let id = str_arg(args, "id")?;
+    let revision = args["revision"].as_u64().ok_or("同步需要连接版本号")?;
+    let (config, secret) = profile::scoped(core, args, false)?;
+    let selected: BTreeSet<_> = strings(args, "selected")?.into_iter().collect();
+    let (local_dir, local_identity, path, direction, expected) = {
+        let mut plans = core.remote.plans.lock().map_err(err)?;
+        plans.prune();
+        let plan = plans
+            .0
+            .get(str_arg(args, "plan_id")?)
+            .ok_or("同步预览已过期，请重新扫描")?;
+        if plan.id != id || plan.revision != revision || plan.bucket.as_deref() != config.bucket() {
+            return Err("同步预览不属于此连接版本，请重新扫描".into());
+        }
+        let upload = plan.direction == "upload";
+        let expected: BTreeMap<_, _> = plan
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                source_only(entry, upload)
+                    .filter(|_| selected.contains(&entry.path))
+                    .map(|snapshot| (entry.path.clone(), snapshot.clone()))
+            })
+            .collect();
+        if expected.len() != selected.len() {
+            return Err("只能同步预览中仅源端存在的普通文件".into());
+        }
+        (
+            plan.local_dir.clone(),
+            plan.local_identity,
+            plan.path.clone(),
+            plan.direction.clone(),
+            expected,
+        )
+    };
+    let upload = direction == "upload";
+    if upload {
+        profile::load(core, id, Some(revision), true)?;
+    }
+    let root = paths::decode(core, &local_dir)?
+        .canonicalize()
+        .map_err(err)?;
+    if paths::encode(&root) != local_dir || LocalDir::open(&root)?.identity()? != local_identity {
+        return Err("本地目录已改变，请重新扫描".into());
+    }
+    let fresh = differences(
+        scan_local(&root)?,
+        block(scan_remote(core, &config, &secret, &path))?,
+    );
+    let mut files = Vec::with_capacity(selected.len());
+    for entry in fresh.iter().filter(|entry| selected.contains(&entry.path)) {
+        let snapshot = source_only(entry, upload)
+            .filter(|value| Some(*value) == expected.get(&entry.path))
+            .ok_or("选中的源文件或目标位置已改变，请重新扫描")?;
+        files.push((
+            ExactFile {
+                relative: entry.path.clone(),
+                remote: format!("{path}{}", entry.path),
+                expected: Some(snapshot.clone()),
+            },
+            upload.then(|| root.clone()),
+        ));
+    }
+    if files.len() != selected.len() {
+        return Err("选中的源文件已改变，请重新扫描".into());
+    }
+    let mut options = json!({
+        "id":id, "revision":revision, "local_dir":local_dir, "direction":direction,
+    });
+    if let Some(bucket) = args.get("bucket") {
+        options["bucket"] = bucket.clone();
+    }
+    transfer_exact(core, &options, files, (!upload).then_some(local_identity))
+}
+
+pub(super) fn source_only<K>(entry: &Difference<K>, upload: bool) -> Option<&Snapshot> {
+    let (expected, source) = if upload {
+        ("local_only", &entry.local)
+    } else {
+        ("remote_only", &entry.remote)
+    };
+    source
+        .as_ref()
+        .filter(|snapshot| entry.status == expected && snapshot.kind == "file")
+}
+
 pub(crate) fn close(core: &Core, args: &Value) -> Result<Value> {
     let mut plans = core.remote.plans.lock().map_err(err)?;
     let token = str_arg(args, "plan_id")?;
@@ -212,8 +310,8 @@ mod tests {
     }
     #[test]
     fn comparison_never_calls_equal_sizes_verified_content() {
-        let mut local = BTreeMap::new();
-        let mut remote = BTreeMap::new();
+        let mut local = BTreeMap::<String, Snapshot>::new();
+        let mut remote = BTreeMap::<String, Snapshot>::new();
         for (name, l, r) in [
             ("same", snapshot("file", 1, 1000), snapshot("file", 1, 1000)),
             (

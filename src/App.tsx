@@ -64,6 +64,7 @@ import {
   Modal,
 } from "./components/ui";
 import { FileIcon } from "./components/FileIcon";
+import { ArchiveDialog, canExtract } from "./components/ArchiveDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { Workspaces, WorkspaceEditor } from "./features/Workspaces";
 import { Bookmarks, BookmarkEditor } from "./features/Bookmarks";
@@ -78,6 +79,9 @@ import {
   PluginRunner,
   type PluginCatalog,
 } from "./features/Plugins";
+import { TaskCenter } from "./features/TaskCenter";
+import { DirectoryCompare } from "./features/DirectoryCompare";
+import { AdvancedSearch } from "./features/AdvancedSearch";
 import { AboutPage } from "./features/About";
 import { RemoteStoragePage } from "./features/RemoteStorage";
 import { LanTransfer } from "./features/LanTransfer";
@@ -259,6 +263,19 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   );
   const [switcher, setSwitcher] = useState(false);
   const [shelf, setShelf] = useState(false);
+  const [localShelfShortcut, setLocalShelfShortcut] = useState(!native);
+  useEffect(() => {
+    if (!native) return;
+    let active = true;
+    void desktop<boolean>("shelf_shortcut_local")
+      .then((local) => {
+        if (active) setLocalShelfShortcut(local === true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [settings.shelfShortcut]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [showJobs, setShowJobs] = useState(false);
   const history = useAsync(
@@ -530,6 +547,19 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     if (isFolder(entry)) navigate({ type: "folder", path: entry.path });
     else if (entry.kind === "markdown")
       navigate({ type: "markdown", path: entry.path, from: page });
+    else if (canExtract(entry))
+      void request<{ parent: string }>("reveal_info", { path: entry.path })
+        .then(({ parent }) => {
+          setModal(
+            <ArchiveDialog
+              mode="browse"
+              entries={[entry]}
+              directory={parent}
+              close={() => setModal(null)}
+            />,
+          );
+        })
+        .catch((error) => notify(errorText(error), true));
     else
       void desktop("open", { path: entry.path }).catch((e) =>
         notify(errorText(e), true),
@@ -723,9 +753,14 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         } else command(action);
         return;
       }
-      if (ctrl && e.altKey && e.code === "Space" && !native) {
+      if (localShelfShortcut && pressed === settings.shelfShortcut) {
         e.preventDefault();
-        setShelf((v) => !v);
+        if (native)
+          void desktop("shelf_toggle").catch((error) =>
+            notify(errorText(error), true),
+          );
+        else setShelf((value) => !value);
+        return;
       }
       if (page.type === "folder" && dual && e.key === "Tab" && !modal) {
         e.preventDefault();
@@ -755,6 +790,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     rightPath,
     operate,
     settings.shortcuts,
+    settings.shelfShortcut,
+    localShelfShortcut,
     folderTabs,
   ]);
   useEffect(() => {
@@ -975,6 +1012,56 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         />,
       );
     },
+    captureLayout: () => ({
+      tabs: folderTabs.items.map((item) => item.path),
+      active: folderTabs.items.findIndex(
+        (item) => item.id === folderTabs.active,
+      ),
+      rightPath: dual ? rightPath : null,
+      split,
+    }),
+    restoreLayout: async (layout) => {
+      const paths = [
+        ...layout.tabs.slice(0, 12),
+        ...(layout.rightPath ? [layout.rightPath] : []),
+      ];
+      const directories = await Promise.all(
+        paths.map((path) =>
+          request<Entry>("file_info", { path })
+            .then(isFolder)
+            .catch(() => false),
+        ),
+      );
+      const items = layout.tabs
+        .slice(0, 12)
+        .flatMap((path, index) =>
+          directories[index] ? [{ id: "workspace-" + index, path }] : [],
+        );
+      if (!items.length) {
+        notify(t("布局中的目录均不可用"), true);
+        return;
+      }
+      const active =
+        items.find((item) => item.id === "workspace-" + layout.active) ||
+        items[0];
+      tabAction({ type: "restore", state: { items, active: active.id } });
+      const restoreRight = Boolean(layout.rightPath && directories.at(-1));
+      setDual(restoreRight);
+      if (layout.rightPath && restoreRight) setRightPath(layout.rightPath);
+      setSplit(Math.max(25, Math.min(75, layout.split || 50)));
+      setActivePane(0);
+      navigate({ type: "folder", path: active.path });
+      if (directories.some((directory) => !directory))
+        notify(t("已跳过布局中不可用的目录"), true);
+    },
+    revealFile: async (path) => {
+      const info = await request<{ parent: string; entry: Entry }>(
+        "reveal_info",
+        { path },
+      );
+      setActivePane(0);
+      navigate({ type: "folder", path: info.parent }, info.entry.path);
+    },
     openTab,
     navigate,
     updateCatalog,
@@ -1001,6 +1088,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           ? catalog.collections.find((c) => c.id === page.id)?.name ||
             (page.favourites ? t("收藏书签") : t("书签"))
           : {
+              search: t("高级搜索"),
+              tasks: t("任务中心"),
               clean: t("智能清理"),
               packages: t("软件包"),
               plugins: t("插件中心"),
@@ -1137,6 +1226,22 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 >
                   <Terminal size={16} />
                 </IconButton>
+                {dual && (
+                  <IconButton
+                    label={t("比较双栏目录")}
+                    onClick={() => {
+                      setModal(
+                        <DirectoryCompare
+                          left={page.path}
+                          right={rightPath}
+                          close={() => setModal(null)}
+                        />,
+                      );
+                    }}
+                  >
+                    <ArrowLeftRight size={17} />
+                  </IconButton>
+                )}
                 <IconButton
                   label={`${t("切换双栏")} (${settings.shortcuts.dual || shortcutDefaults.dual})`}
                   active={dual}
@@ -1352,6 +1457,16 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                   />
                 )}
               </>
+            ) : page.type === "search" ? (
+              <AdvancedSearch
+                key={pageKey(page)}
+                id={page.id}
+                initialQuery={page.query}
+                initialWorkspace={page.workspace}
+                folder={lastFolder.current}
+              />
+            ) : page.type === "tasks" ? (
+              <TaskCenter />
             ) : page.type === "workspace" ? (
               <Workspaces id={page.id} />
             ) : page.type === "bookmarks" ? (
@@ -1415,6 +1530,14 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           <div className="jobs-popover">
             <header>
               <strong>{t("文件操作")}</strong>
+              <Button
+                onClick={() => {
+                  setShowJobs(false);
+                  switchMenu({ type: "tasks" });
+                }}
+              >
+                {t("任务中心")}
+              </Button>
               <IconButton
                 label={t("关闭任务")}
                 onClick={() => setShowJobs(false)}
@@ -1699,6 +1822,22 @@ function QuickSwitcher({ close }: { close: () => void }) {
         <kbd>Esc</kbd>
       </div>
       <div className="switcher-results">
+        <button
+          onClick={() => {
+            close();
+            navigate({
+              type: "search",
+              query: query.trim() || undefined,
+              workspace:
+                page.type === "workspace" && page.id !== "all"
+                  ? page.id
+                  : undefined,
+            });
+          }}
+        >
+          <Search size={17} />
+          <span>{t("高级搜索")}</span>
+        </button>
         {boot.places
           .filter((p) => p.name.toLowerCase().includes(q))
           .map((p) => (

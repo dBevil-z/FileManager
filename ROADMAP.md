@@ -48,10 +48,13 @@ The current SDK intentionally exposes scoped file operations rather than arbitra
 Prefer plugins where the capability model fits:
 
 - [x] ZIP/TAR/TAR.GZ compression and extraction: context menu, safe path/link handling, numbered names, background jobs, cancellation, and undo.
-- [ ] 7z and additional formats, encrypted archives, extraction conflict review and merging.
-- [ ] Directory comparison and synchronization with a change preview and explicit direction.
-- [ ] Saved searches and smart folders based on type, size, time, and tags, refreshed on demand.
-- [ ] Batch image conversion, PDF tools, filename cleanup, and checksum-list verification.
+- [x] Archive browsing, selected extraction, 7z, password-protected ZIP/7z, and extraction naming choices (0.2.7).
+- [ ] Additional archive codecs and extraction merging.
+- [x] Local and remote directory comparison with explicit direction and selected source-only file transfers (0.2.7).
+- [x] Saved searches and smart folders based on location, type, size, time and supported text contents (0.2.7).
+- [ ] Tag-based search.
+- [x] Batch image conversion, PDF merge/split, regular-expression rename presets and saved organization rules (0.2.7).
+- [ ] Checksum-list verification.
 - [ ] Large-directory pagination and repeatable performance budgets.
 - [ ] Complete English coverage for new tools and expand translations.
 - [ ] Keyboard, accessibility, high-contrast, and display-scaling acceptance checks.

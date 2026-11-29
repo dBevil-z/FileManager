@@ -474,6 +474,17 @@ pub fn rename_plan(core: &Core, args: &Value) -> Result<Value> {
     let start = args["start"].as_u64().unwrap_or(1);
     let pad = args["padding"].as_u64().unwrap_or(2).min(10) as usize;
     let keep_extension = args["keep_extension"] != false;
+    let regex = (mode == "regex" && !find.is_empty())
+        .then(|| {
+            if find.len() > 1024 || text.len() > 1024 {
+                return Err("重命名表达式或替换文字过长".to_owned());
+            }
+            regex::RegexBuilder::new(find)
+                .size_limit(2 * 1024 * 1024)
+                .build()
+                .map_err(|error| format!("正则表达式无效：{error}"))
+        })
+        .transpose()?;
     let mut items = Vec::new();
     let mut used = std::collections::HashSet::new();
     let mut valid = true;
@@ -497,6 +508,10 @@ pub fn rename_plan(core: &Core, args: &Value) -> Result<Value> {
             "prefix" => format!("{text}{stem}"),
             "suffix" => format!("{stem}{text}"),
             "name" => text.into(),
+            "regex" => regex.as_ref().map_or_else(
+                || stem.clone(),
+                |pattern| pattern.replace_all(&stem, text).into_owned(),
+            ),
             _ => {
                 if find.is_empty() {
                     stem.clone()
@@ -876,7 +891,7 @@ pub fn undo(core: &Core, args: &Value) -> Result<Value> {
         .query_row(
             "SELECT id,label,payload FROM journal WHERE
         (?1 IS NULL AND status IN ('ready','running','partial')) OR
-        (?1 IS NOT NULL AND id=?1 AND status IN ('running','partial','deferred'))
+        (?1 IS NOT NULL AND id=?1 AND status IN ('ready','running','partial','deferred'))
         ORDER BY created DESC,rowid DESC LIMIT 1",
             [args["id"].as_str()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),

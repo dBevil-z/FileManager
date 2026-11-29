@@ -1,8 +1,8 @@
 [package]
 name = "filemanager-core"
-version = "0.2.6"
+version = "0.2.7"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.93"
 repository = "https://github.com/dBevil-z/FileManager"
 
 [dependencies]
@@ -23,7 +23,8 @@ regex = "1"
 toml_edit = "0.22"
 tiny_http = "0.12"
 url = "2"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "2", default-features = false, features = ["deflate", "aes-crypto"] }
+sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "compress"] }
 tar = "0.4"
 flate2 = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

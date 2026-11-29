@@ -1,6 +1,7 @@
 export type FolderTab = { id: string; path: string };
 export type FolderTabs = { items: FolderTab[]; active: string };
 export type TabAction =
+  | { type: "restore"; state: FolderTabs }
   | { type: "navigate"; path: string }
   | { type: "open"; path: string; id: string }
   | { type: "activate"; id: string }
@@ -31,6 +32,7 @@ export function restoreTabs(
   };
 }
 export function tabsReducer(state: FolderTabs, action: TabAction): FolderTabs {
+  if (action.type === "restore") return action.state;
   if (action.type === "navigate")
     return {
       ...state,

@@ -53,10 +53,16 @@ fn create(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow> {
     .map_err(err)?;
     if let Some(monitor) = monitor {
         // GTK has not reported the window geometry before the first show.
-        position(&window, &monitor, size.to_physical(monitor.scale_factor()))?;
+        if x11_display() {
+            position(&window, &monitor, size.to_physical(monitor.scale_factor()))?;
+        }
     }
     native::install_drag(&window).map_err(err)?;
     Ok(window)
+}
+
+fn x11_display() -> bool {
+    gdk::Display::default().is_some_and(|display| display.type_().name().contains("X11"))
 }
 
 fn position(
@@ -75,6 +81,7 @@ pub fn show(app: &tauri::AppHandle, focus: bool) -> Result<()> {
     let window = match app.get_webview_window("shelf") {
         Some(window) => {
             if !window.is_visible().map_err(err)?
+                && x11_display()
                 && let Some(monitor) = window.primary_monitor().map_err(err)?
             {
                 position(&window, &monitor, window.outer_size().map_err(err)?)?;
@@ -143,10 +150,11 @@ pub fn watch(app: &tauri::AppHandle) {
         let Some(display) = gdk::Display::default() else {
             return glib::ControlFlow::Continue;
         };
-        let x11 = display.type_().name().contains("X11");
-        let drag = on_drag
-            && x11
-            && gdk::selection_owner_get(&gdk::Atom::intern("XdndSelection")).is_some();
+        if !display.type_().name().contains("X11") {
+            return glib::ControlFlow::Continue;
+        }
+        let drag =
+            on_drag && gdk::selection_owner_get(&gdk::Atom::intern("XdndSelection")).is_some();
         if drag && !dragging {
             let _ = show(&app, false);
         }

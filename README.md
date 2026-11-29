@@ -25,7 +25,7 @@ Browse files, collect project references, preview documents, and add focused too
 | Area                 | What you can do                                                                                                                                                                     |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | File browsing        | Switch between icons, list, and columns; restore folder tabs; use dual panes, breadcrumbs, path completion, filtering, and virtualized rows.                                        |
-| File operations      | Copy, move, duplicate, batch rename, links, conflict review, cancellation, persistent undo, and Trash. Right-click ZIP/TAR/TAR.GZ compression and ZIP/TAR/TAR.GZ/TGZ extraction.    |
+| File operations      | Copy, move, duplicate, batch rename and regex presets, links, conflict review, cancellation, persistent undo, and Trash. Browse ZIP/7z/TAR/TAR.GZ archives, extract selected members and create password-protected ZIP/7z. |
 | Preview and writing  | Inspect images, PDF pages, media, text, and supported office documents. Edit Markdown with split preview, local images, and unsaved-change protection.                              |
 | Project organization | Group files, folders, and links into reference-based workspaces. Manage bookmarks, collections, tags, and favourites.                                                               |
 | Storage tools        | Review downloads, organize by category, inspect duplicates and large files, and browse installed packages. Cleanup remains a reviewed action.                                       |
@@ -36,6 +36,8 @@ Browse files, collect project references, preview documents, and add focused too
 | Extensions           | Install, review, enable, update, or remove local plugins. Launch tools from the plugin center or a file's context menu.                                                             |
 
 The installable **LAN Transfer** plugin generates a QR code before choosing files. Add or remove shared files on the desktop at any time; connected browsers automatically sync only that explicit list without rescanning. Download selected files as a ZIP or upload into the chosen receive folder. See [LAN transfer](docs/lan-transfer.md).
+
+Advanced Search saves queries as smart folders. Workspaces can restore tabs and split-pane layouts, and Drop Shelf supports multi-selection. Task Center provides per-file remote reports and failure retries. Local and remote directory comparisons can copy selected source-only files. The context menu also provides batch image conversion and PDF merge/split, while download organization supports saved rules.
 
 See the [feature matrix](docs/features.md) for implementation evidence and platform limits.
 
@@ -75,15 +77,15 @@ A signed online marketplace and downloadable theme packs are [planned](ROADMAP.m
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.6_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.6_amd64.AppImage --appimage-extract-and-run`.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.7_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.7_amd64.AppImage --appimage-extract-and-run`.
 - Check **Settings / About → Software updates** for newer stable releases. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 
 Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc baseline or guarantee every Linux distribution. `SHA256SUMS` and version-bound updater signatures accompany each release.
 
 ### Build from source
 
-Install Rust 1.91 or newer, Node.js 24, and pnpm 10. On Ubuntu/Debian, install the development libraries:
+Install Rust 1.93 or newer, Node.js 24, and pnpm 10. On Ubuntu/Debian, install the development libraries:
 
 ```bash
 sudo apt update
@@ -107,11 +109,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.6_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.7_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.2.6_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.6_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.7_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.7_amd64.AppImage
 ```
 
 Local source builds use `--no-sign` and do not require the maintainer signing key. Official releases are signed by the publishing workflow.

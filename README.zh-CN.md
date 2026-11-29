@@ -35,9 +35,11 @@
 | 桌面集成   | Drop Shelf、托盘、可选登录启动、CLI/深层链接，以及 KDE KRunner/D-Bus。                                                               |
 | 扩展能力   | 插件安装审核、启停、更新、卸载；从插件中心或文件右键菜单运行工具。                                                                   |
 
-右键支持 ZIP、TAR、TAR.GZ 压缩，以及 ZIP、TAR、TAR.GZ/TGZ 解压；可选择保存位置、取消后台任务和撤销结果。同名输出自动编号。
+右键支持 ZIP、7z、TAR、TAR.GZ 压缩，以及 ZIP、7z、TAR、TAR.GZ/TGZ 解压；可查看压缩包内容、解压所选项，并为 ZIP/7z 设置密码。支持选择保存位置、取消后台任务和撤销结果，同名输出自动编号。
 
 “插件中心 → 局域网传输”提供局域网扫码双向传文件，也可从选中文件的右键插件菜单打开。电脑先生成二维码，再随时添加或移除共享文件；手机浏览器自动同步清单并选择下载，也可上传到电脑。手机仅能访问当前共享文件，无需重新扫码或安装应用。详见[使用说明](docs/lan-transfer.md)。
+
+高级搜索可保存为智能文件夹，工作空间可恢复标签页和双栏布局，Drop Shelf 支持多选。任务中心可查看远程逐项报告并重试失败文件，本地和远程目录比较可复制选中的缺失文件。右键还可批量转换图片、合并或拆分 PDF，下载整理支持保存规则。
 
 具体实现、验证证据与平台差异见[功能对照](docs/features.zh-CN.md)。
 
@@ -77,15 +79,15 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.6_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.6_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.7_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.7_amd64.AppImage --appimage-extract-and-run`。
 - 在 **设置 / 关于 → 软件更新** 中检查稳定版本，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
 
 ### 从源码运行
 
-准备 Rust 1.91 或更新的稳定工具链、Node.js 24 与 pnpm 10。Ubuntu/Debian 开发依赖：
+准备 Rust 1.93 或更新的稳定工具链、Node.js 24 与 pnpm 10。Ubuntu/Debian 开发依赖：
 
 ```bash
 sudo apt update
@@ -109,11 +111,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.6_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.7_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.2.6_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.6_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.7_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.7_amd64.AppImage
 ```
 
 本地源码构建使用 `--no-sign`，无需维护者私钥；正式发行版由发布工作流签名。
