@@ -4939,3 +4939,37 @@ html[data-shelf="true"] .modal.file-picker {
   max-width: 48%;
   color: var(--text-2);
 }
+/* Imported themes preview in their own surfaces before changing settings. */
+.theme-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.theme-preview-grid > div {
+  overflow: hidden;
+}
+.theme-preview-swatches {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 12px;
+}
+.theme-preview-swatches > span {
+  padding: 10px 2px;
+  text-align: center;
+}
+.checksum-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.checksum-name small {
+  display: block;
+}
+.checksum-digest {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .theme-preview-grid {
+    grid-template-columns: 1fr;
+  }
+}

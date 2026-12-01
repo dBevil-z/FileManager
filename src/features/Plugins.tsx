@@ -532,7 +532,7 @@ export function PluginRunner({
         <>
           <span className="muted">
             {t("所选 {0} 项", chosenPaths.length)} ·{" "}
-            {result ? `${result.elapsed_ms} ms` : "QuickJS · 按需运行"}
+            {result ? `${result.elapsed_ms} ms` : t("QuickJS · 按需运行")}
           </span>
           <span className="flex-1" />
           {busy ? (

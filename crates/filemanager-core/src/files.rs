@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+use std::sync::Arc;
 use std::{
     fs,
     io::Read,
@@ -105,33 +106,39 @@ pub fn entry(path: &Path) -> Result<Entry> {
 pub fn list(core: &Core, args: &Value) -> Result<Value> {
     let path = paths::decode(core, str_arg(args, "path")?)?;
     let hidden = args["show_hidden"].as_bool().unwrap_or(false);
+    let offset_arg = args["offset"].as_u64().unwrap_or(0);
+    let limit = args["limit"].as_u64().unwrap_or(10000).clamp(1, 20000) as usize;
+    let mut retained = args["snapshot"].is_string();
+    let snapshot = if let Some(token) = args["snapshot"].as_str() {
+        core.directory_cache
+            .lock()
+            .map_err(err)?
+            .get(token, &path, hidden)?
+    } else {
+        let snapshot = crate::directory_cache::Snapshot::scan(path.clone(), hidden)?;
+        retained = args["paged"] == true
+            && offset_arg.saturating_add(limit as u64) < snapshot.names.len() as u64;
+        if retained {
+            core.directory_cache.lock().map_err(err)?.insert(snapshot)
+        } else {
+            Arc::new(snapshot)
+        }
+    };
     let mut entries = Vec::new();
-    let mut warnings = Vec::new();
-    for item in fs::read_dir(&path).map_err(|e| format!("无法打开 {}：{e}", path.display()))? {
-        match item {
-            Ok(item) => {
-                if !hidden && item.file_name().as_bytes().starts_with(b".") {
-                    continue;
-                }
-                match entry(&item.path()) {
-                    Ok(e) => entries.push(e),
-                    Err(e) => warnings.push(e),
-                }
-            }
-            Err(e) => warnings.push(e.to_string()),
+    let mut warnings = snapshot.warnings.clone();
+    let total = snapshot.names.len();
+    let offset = offset_arg.min(total as u64) as usize;
+    let next_offset = offset.saturating_add(limit).min(total);
+    for name in &snapshot.names[offset..next_offset] {
+        match entry(&path.join(name)) {
+            Ok(item) => entries.push(item),
+            Err(e) if warnings.len() < 32 => warnings.push(e),
+            Err(_) => (),
         }
     }
-    entries.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    let total = entries.len();
-    let offset = args["offset"].as_u64().unwrap_or(0) as usize;
-    let limit = args["limit"].as_u64().unwrap_or(10000).min(20000) as usize;
-    let entries: Vec<_> = entries.into_iter().skip(offset).take(limit).collect();
+    snapshot.valid()?;
     Ok(
-        json!({"path":paths::encode(&path),"display_path":path.to_string_lossy(),"parent":path.parent().map(paths::encode),"entries":entries,"total":total,"warnings":warnings,"writable":entry(&path)?.writable}),
+        json!({"path":paths::encode(&path),"display_path":path.to_string_lossy(),"parent":path.parent().map(paths::encode),"entries":entries,"total":total,"warnings":warnings,"writable":entry(&path)?.writable,"snapshot":retained.then_some(&snapshot.token),"next_offset":next_offset}),
     )
 }
 pub fn info(core: &Core, args: &Value) -> Result<Value> {

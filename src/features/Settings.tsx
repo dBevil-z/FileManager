@@ -32,6 +32,8 @@ import {
   Toggle,
 } from "../components/ui";
 import { skins } from "../lib/themes";
+import { customSkins } from "../lib/theme-packages";
+import { ThemePackages } from "./ThemePackages";
 import { project, repository } from "../lib/project";
 import { UpdatePanel } from "./Updates";
 import { ResourcePanel } from "./Resources";
@@ -57,7 +59,7 @@ export function SettingsPage() {
       </div>
       <Section title={t("外观")}>
         <div className="skin-grid">
-          {skins.map((skin) => (
+          {[...skins, ...customSkins(s.customSkins)].map((skin) => (
             <button
               key={skin.id}
               className={`skin-card ${s.skin === skin.id ? "selected" : ""}`}
@@ -80,13 +82,16 @@ export function SettingsPage() {
                 <em style={{ background: skin.light[1] }} />
               </span>
               <span>
-                <strong>{t(skin.name)}</strong>
+                <strong>
+                  {skin.id.startsWith("custom-") ? skin.name : t(skin.name)}
+                </strong>
                 <small>{t(skin.subtitle)}</small>
               </span>
               {s.skin === skin.id && <Check size={13} />}
             </button>
           ))}
         </div>
+        <ThemePackages />
         <Row
           title={t("减少动态效果")}
           description={t(

@@ -21,6 +21,7 @@ const operations: Record<string, string> = {
   remote_sync_apply: "传输所选缺失文件",
   remote_transfer: "批量远程传输",
   remote_transfer_retry: "重试失败文件",
+  checksum_verify: "校验清单核对",
   remote_upload: "远程上传",
   remote_download: "远程下载",
   tidy_plan: "整理预览",

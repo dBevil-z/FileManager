@@ -282,6 +282,7 @@ export function Sidebar({
         {!groups.tools && (
           <>
             {item({ type: "clean" }, t("智能清理"), Sparkles)}
+            {item({ type: "checksums" }, t("校验清单核对"), ListChecks)}
             {item({ type: "packages" }, t("软件包"), Package)}
             {item({ type: "agents" }, "AI Agents", Code2)}
             {item({ type: "plugins" }, t("插件中心"), Puzzle)}

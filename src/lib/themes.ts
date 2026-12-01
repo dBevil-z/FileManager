@@ -1,3 +1,5 @@
+import { customSkins } from "./theme-packages";
+
 export type Skin = {
   id: string;
   name: string;
@@ -88,8 +90,10 @@ export function applySkin(
   skinId: string,
   mode: "light" | "dark",
   accent: string,
+  custom: unknown = [],
 ) {
-  const skin = skins.find((s) => s.id === skinId) || skins[1];
+  const skin =
+    [...skins, ...customSkins(custom)].find((s) => s.id === skinId) || skins[1];
   ["--bg", "--sidebar", "--surface", "--surface-2", "--surface-3"].forEach(
     (v, i) => document.documentElement.style.setProperty(v, skin[mode][i]),
   );

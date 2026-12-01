@@ -6,7 +6,7 @@ Thanks for helping improve FileManager. Start with the [README](README.md), [roa
 
 ## Development
 
-Install the Linux dependencies listed in the README, Rust 1.91 or newer, Node.js 24, and pnpm 10:
+Install the Linux dependencies listed in the README, Rust 1.93 or newer, Node.js 24.15+ (24.x), and pnpm 10.34.9:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -17,6 +17,7 @@ pnpm desktop
 
 ```bash
 pnpm check
+pnpm check:translations
 pnpm test
 pnpm build
 cargo fmt --all --check
