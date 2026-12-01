@@ -67,7 +67,7 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 | Directory space | Count logical file sizes and list the largest files without following links or crossing filesystems. |
 | LAN transfer    | Scan a QR code to download shared files, select ZIP downloads, or upload to the computer. |
 
-A signed online marketplace and downloadable theme packs are [planned](ROADMAP.md). The current catalog and local `.fmp` installation work without an online marketplace.
+[Theme package import/export, checksum manifest verification and directory pagination](docs/file-tools.md) are available. A signed online marketplace remains [planned](ROADMAP.md). The current catalog and local `.fmp` installation work without an online marketplace.
 
 ## Get started
 
@@ -85,7 +85,7 @@ Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc base
 
 ### Build from source
 
-Install Rust 1.93 or newer, Node.js 24, and pnpm 10. On Ubuntu/Debian, install the development libraries:
+Install Rust 1.93 or newer, Node.js 24.15 or newer in the 24.x line, and pnpm 10.34.9. Versions are declared in `.nvmrc` and `packageManager`; with nvm, first run `nvm install && nvm use`. On Ubuntu/Debian, install the development libraries:
 
 ```bash
 sudo apt update

@@ -17,6 +17,9 @@ export type Entry = {
   writable: boolean;
 };
 export type Directory = {
+  snapshot?: string | null;
+  show_hidden?: boolean;
+  next_offset?: number;
   path: string;
   display_path: string;
   parent: string | null;
@@ -110,6 +113,7 @@ export type Catalog = {
   agentRoots: string[];
 };
 export type Settings = {
+  customSkins?: import("./lib/themes").Skin[];
   theme: "system" | "light" | "dark";
   skin: string;
   reduceMotion: boolean;
@@ -138,6 +142,7 @@ export type Page =
   | { type: "folder"; path: string }
   | { type: "search"; id?: string; query?: string; workspace?: string }
   | { type: "tasks" }
+  | { type: "checksums" }
   | { type: "workspace"; id: string }
   | { type: "bookmarks"; id?: string; tag?: string; favourites?: boolean }
   | { type: "clean"; scope?: string; category?: string }

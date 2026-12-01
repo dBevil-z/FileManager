@@ -270,6 +270,7 @@ export function isPage(value: unknown, depth = 0): value is Page {
     default:
       return [
         "tasks",
+        "checksums",
         "packages",
         "plugins",
         "remote",

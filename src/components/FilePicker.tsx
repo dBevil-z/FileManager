@@ -9,12 +9,17 @@ import {
   Folder,
 } from "lucide-react";
 import { useApp } from "../context";
-import { request } from "../api";
+import { request, errorText } from "../api";
 import { useAsync } from "../hooks/useAsync";
-import type { Directory } from "../types";
+import type { Directory, Entry } from "../types";
 import { isFolder, basename } from "../lib/files";
 import { Modal, Button, IconButton, Loading, ErrorState } from "./ui";
 import { FileIcon } from "./FileIcon";
+import {
+  appendDirectoryPage,
+  directoryOffset,
+  DIRECTORY_PAGE_SIZE,
+} from "../lib/directory-pages";
 export function FilePicker({
   initial,
   directories,
@@ -28,12 +33,18 @@ export function FilePicker({
   multiple?: boolean;
   done: (paths: string[]) => void;
 }) {
-  const { boot } = useApp();
+  const { boot, notify } = useApp();
+  const [loadingMore, setLoadingMore] = useState(false);
   const [path, setPath] = useState(initial || boot.home);
   const [selected, setSelected] = useState<string[]>([]);
   const [search, setSearch] = useState("");
-  const { data, loading, error } = useAsync(
-    () => request<Directory>("list_directory", { path }),
+  const { data, setData, loading, error, refresh } = useAsync(
+    () =>
+      request<Directory>("list_directory", {
+        path,
+        limit: DIRECTORY_PAGE_SIZE,
+        paged: true,
+      }),
     [path],
   );
   function toggle(p: string) {
@@ -94,10 +105,18 @@ export function FilePicker({
           <Home size={16} />
         </IconButton>
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            const v = new FormData(e.currentTarget).get("path");
-            if (typeof v === "string") openFolder(v);
+            const value = new FormData(e.currentTarget).get("path");
+            if (typeof value !== "string") return;
+            try {
+              const entry = await request<Entry>("file_info", { path: value });
+              if (isFolder(entry)) openFolder(entry.path);
+              else if (!directories) done([entry.path]);
+              else notify(t("请选择文件夹"), true);
+            } catch (e) {
+              notify(t(errorText(e)), true);
+            }
           }}
         >
           <input
@@ -133,7 +152,7 @@ export function FilePicker({
           {loading ? (
             <Loading />
           ) : error ? (
-            <ErrorState error={error} />
+            <ErrorState error={error} retry={() => void refresh()} />
           ) : (
             data?.entries
               .filter(
@@ -183,6 +202,37 @@ export function FilePicker({
           )}
         </div>
       </div>
+      {data && directoryOffset(data) < data.total && (
+        <div className="workflow-actions">
+          <Button
+            disabled={loadingMore}
+            onClick={async () => {
+              const current = data;
+              setLoadingMore(true);
+              try {
+                const next = await request<Directory>("list_directory", {
+                  path,
+                  offset: directoryOffset(current),
+                  snapshot: current.snapshot,
+                  paged: true,
+                  limit: DIRECTORY_PAGE_SIZE,
+                });
+                setData((old) => appendDirectoryPage(old, current, next));
+              } catch (e) {
+                notify(t(errorText(e)), true);
+              } finally {
+                setLoadingMore(false);
+              }
+            }}
+          >
+            {t("载入更多")}
+          </Button>
+          <span>
+            {data.entries.length}/{data.total}
+          </span>
+          <Button onClick={() => void refresh()}>{t("刷新列表")}</Button>
+        </div>
+      )}
       {selected.length > 0 && (
         <div className="selection-strip">
           {selected.map((p) => (

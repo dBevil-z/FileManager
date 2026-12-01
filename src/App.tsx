@@ -82,6 +82,7 @@ import {
 import { TaskCenter } from "./features/TaskCenter";
 import { DirectoryCompare } from "./features/DirectoryCompare";
 import { AdvancedSearch } from "./features/AdvancedSearch";
+import { Checksums } from "./features/Checksums";
 import { AboutPage } from "./features/About";
 import { RemoteStoragePage } from "./features/RemoteStorage";
 import { LanTransfer } from "./features/LanTransfer";
@@ -578,6 +579,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         settings.skin,
         document.documentElement.dataset.theme as "light" | "dark",
         settings.accent,
+        settings.customSkins,
       );
       document.documentElement.dataset.reduceMotion = String(
         settings.reduceMotion,
@@ -586,7 +588,13 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     apply();
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [settings.theme, settings.accent, settings.skin, settings.reduceMotion]);
+  }, [
+    settings.theme,
+    settings.accent,
+    settings.skin,
+    settings.reduceMotion,
+    settings.customSkins,
+  ]);
   useEffect(() => {
     const localValue = window.setTimeout(
       () => setToast(null),
@@ -1090,6 +1098,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           : {
               search: t("高级搜索"),
               tasks: t("任务中心"),
+              checksums: t("校验清单核对"),
               clean: t("智能清理"),
               packages: t("软件包"),
               plugins: t("插件中心"),
@@ -1467,6 +1476,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               />
             ) : page.type === "tasks" ? (
               <TaskCenter />
+            ) : page.type === "checksums" ? (
+              <Checksums />
             ) : page.type === "workspace" ? (
               <Workspaces id={page.id} />
             ) : page.type === "bookmarks" ? (

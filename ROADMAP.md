@@ -38,7 +38,7 @@ FileManager focuses on Linux desktop workflows. Items below distinguish implemen
 - [ ] Signed online catalog with categories, search, compatibility ranges, source links, release notes, and update notices.
 - [ ] Publisher identity, permission-change review, revocation, and rollback.
 - [ ] SDK type declarations, packaging/validation CLI, fixtures, and compatibility policy.
-- [ ] Importable theme packs limited to supported visual tokens, with previews and export.
+- [x] Importable color theme packs with contrast validation, light/dark previews and export (unreleased).
 - [ ] More declarative inputs/results and individually reviewed host capabilities.
 
 The current SDK intentionally exposes scoped file operations rather than arbitrary commands, unrestricted filesystem access, or resident background processes.
@@ -54,9 +54,9 @@ Prefer plugins where the capability model fits:
 - [x] Saved searches and smart folders based on location, type, size, time and supported text contents (0.2.7).
 - [ ] Tag-based search.
 - [x] Batch image conversion, PDF merge/split, regular-expression rename presets and saved organization rules (0.2.7).
-- [ ] Checksum-list verification.
-- [ ] Large-directory pagination and repeatable performance budgets.
-- [ ] Complete English coverage for new tools and expand translations.
+- [x] SHA256SUMS/SHA512SUMS verification, per-file outcomes and cancellable background jobs (unreleased).
+- [x] Large-directory name snapshots, bounded pagination caches and a 100000-file benchmark; extend long-load budgets next (unreleased).
+- [x] Static English interface coverage and a missing-key check; continue expanding other languages (unreleased).
 - [ ] Keyboard, accessibility, high-contrast, and display-scaling acceptance checks.
 
 ## Platform boundaries

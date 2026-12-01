@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## Unreleased
+
+- Checksum manifest verification, validated JSON theme import/preview/export, and directory snapshot pagination. See [file tools](docs/file-tools.md).
+- Complete static English interface messages, add a missing-translation check, and declare the Node 24/pnpm development environment.
+
 ## 0.2.7 — Everyday file workflows · 2026-11-29
 
 Advanced Search, Shelf multi-selection, archive browsing, saved layouts, Task Center, directory synchronization and batch tools. [Full release notes](docs/releases/v0.2.7.md)

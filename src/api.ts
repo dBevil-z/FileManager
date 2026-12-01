@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { t } from "./i18n";
 export const native = isTauri();
 export const mediaUrl = (id: string) =>
   native
@@ -20,7 +21,7 @@ export async function request<T = unknown>(
   });
   const result = await response.json();
   if (!response.ok || result.error)
-    throw new Error(result.error || `请求失败 (${response.status})`);
+    throw new Error(result.error || t("请求失败 ({0})", response.status));
   return result.data as T;
 }
 export async function desktop<T = unknown>(

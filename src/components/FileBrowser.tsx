@@ -41,10 +41,15 @@ import {
   FileArchive,
   PackageOpen,
 } from "lucide-react";
-import { request, desktop, native } from "../api";
+import { request, desktop, native, errorText } from "../api";
 import { useApp } from "../context";
 import { useAsync } from "../hooks/useAsync";
 import type { Directory, Entry } from "../types";
+import {
+  appendDirectoryPage,
+  directoryOffset,
+  DIRECTORY_PAGE_SIZE,
+} from "../lib/directory-pages";
 import {
   basename,
   formatBytes,
@@ -138,6 +143,8 @@ export function FileBrowser({
   const [anchor, setAnchor] = useViewState(scope + ":anchor", "");
   const [columnEntries, setColumnEntries] = useState<Entry[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [pageError, setPageError] = useState("");
+  const [revealReady, setRevealReady] = useState<number | null>(null);
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -158,15 +165,71 @@ export function FileBrowser({
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const stamp = useRef("");
-  const load = useAsync(
+  const load = useAsync<Directory>(
     () =>
       request<Directory>("list_directory", {
         path,
         show_hidden: hidden,
-        limit: 20000,
-      }),
+        limit: DIRECTORY_PAGE_SIZE,
+        paged: true,
+      }).then((value) => ({ ...value, show_hidden: hidden })),
     [path, hidden, app.refresh],
   );
+  useEffect(() => {
+    if (!reveal || !active || revealReady === reveal.at) return;
+    let alive = true;
+    setFilter("");
+    void request<Entry>("file_info", { path: reveal.path })
+      .then((entry) => {
+        if (!alive) return;
+        if (entry.hidden) setHidden(true);
+        setRevealReady(reveal.at);
+      })
+      .catch((e) => {
+        if (alive) app.notify(t(errorText(e)), true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [reveal?.at, reveal?.path, active, revealReady]);
+  // A file revealed from search/history may be beyond the initial page.
+  useEffect(() => {
+    const current = load.data;
+    if (
+      !reveal ||
+      !active ||
+      revealReady !== reveal.at ||
+      load.loading ||
+      !current ||
+      current.path !== path ||
+      current.show_hidden !== hidden ||
+      current.entries.some((entry) => entry.path === reveal.path) ||
+      directoryOffset(current) >= current.total
+    )
+      return;
+    let alive = true;
+    void request<Directory>("list_directory", {
+      path,
+      show_hidden: hidden,
+      snapshot: current.snapshot,
+      offset: directoryOffset(current),
+      limit: DIRECTORY_PAGE_SIZE,
+      paged: true,
+    })
+      .then((next) => {
+        if (alive)
+          load.setData((value) => appendDirectoryPage(value, current, next));
+      })
+      .catch((e) => {
+        if (alive) {
+          setPageError(t(errorText(e)));
+          app.notify(t(errorText(e)), true);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [reveal, revealReady, active, load.loading, load.data, path, hidden]);
   useViewScroll(
     scroll,
     viewKey(scope, view, size, sort, group, String(hidden)),
@@ -746,7 +809,7 @@ export function FileBrowser({
       menuItems.push(
         { label: "", separator: true },
         ...extensions.map((p) => ({
-          label: `插件 · ${p.manifest.name}`,
+          label: t("插件 · {0}", p.manifest.name),
           action: () => app.runPlugin(p.manifest.id, paths, path),
         })),
       );
@@ -836,7 +899,9 @@ export function FileBrowser({
     }
   }, [active, reveal, entryIndexes, rows, virtual, virtualized, view]);
   function drag(event: React.DragEvent, entry: Entry) {
-    const paths = selected.includes(entry.path) ? selected : [entry.path];
+    const paths = selection.some((item) => item.path === entry.path)
+      ? selection.map((item) => item.path)
+      : [entry.path];
     event.dataTransfer.setData(
       "application/x-filemanager-paths",
       JSON.stringify(paths),
@@ -1105,6 +1170,7 @@ export function FileBrowser({
       ) : view === "columns" ? (
         <Columns
           key={path}
+          revealPath={reveal?.path}
           memoryKey={scope}
           onEntries={setColumnEntries}
           hidden={hidden}
@@ -1195,6 +1261,16 @@ export function FileBrowser({
         </div>
       )}
       <footer className="pane-status">
+        {pageError && (
+          <Button
+            onClick={() => {
+              setPageError("");
+              void load.refresh();
+            }}
+          >
+            {t("刷新列表")}
+          </Button>
+        )}
         <span>
           {selection.length
             ? t(
@@ -1205,7 +1281,12 @@ export function FileBrowser({
             : t("{0} 个项目", load.data?.total || 0)}
         </span>
         <span className="flex-1" />
-        {load.data && load.data.entries.length < load.data.total && (
+        {load.data && directoryOffset(load.data) < load.data.total && (
+          <small className="muted">
+            {t("筛选、排序与全选仅作用于已载入项目。")}
+          </small>
+        )}
+        {load.data && directoryOffset(load.data) < load.data.total && (
           <Button
             disabled={loadingMore}
             onClick={async () => {
@@ -1219,16 +1300,17 @@ export function FileBrowser({
                 const next = await request<Directory>("list_directory", {
                   path,
                   show_hidden: hidden,
-                  offset: current.entries.length,
-                  limit: 20000,
+                  offset: directoryOffset(current),
+                  snapshot: current.snapshot,
+                  limit: DIRECTORY_PAGE_SIZE,
+                  paged: true,
                 });
                 load.setData((value) =>
-                  value?.path === next.path
-                    ? { ...next, entries: [...value.entries, ...next.entries] }
-                    : value,
+                  appendDirectoryPage(value, current, next),
                 );
               } catch (e) {
-                app.notify(String(e), true);
+                setPageError(t(errorText(e)));
+                app.notify(t(errorText(e)), true);
               } finally {
                 setLoadingMore(false);
               }
@@ -1428,6 +1510,7 @@ function PathBar({
 }
 function Columns({
   memoryKey,
+  revealPath,
   entries,
   selected,
   select,
@@ -1437,6 +1520,7 @@ function Columns({
   hidden,
 }: {
   memoryKey: string;
+  revealPath?: string;
   entries: Entry[];
   selected: string[];
   select: (entry: Entry, event: React.MouseEvent) => void;
@@ -1522,7 +1606,9 @@ function Columns({
   );
   return (
     <div className="columns-view" ref={root}>
-      <ColumnRows entries={entries}>{(entry) => render(entry, 0)}</ColumnRows>
+      <ColumnRows entries={entries} revealPath={revealPath}>
+        {(entry) => render(entry, 0)}
+      </ColumnRows>
       {trail.map((folder, index) => (
         <DirectoryColumn
           key={folder.path}
@@ -1538,12 +1624,14 @@ function Columns({
 }
 function ColumnRows({
   entries,
+  revealPath,
   children,
   footer,
 }: {
   entries: Entry[];
   children: (entry: Entry) => React.ReactNode;
   footer?: React.ReactNode;
+  revealPath?: string;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const virtual = useVirtualizer({
@@ -1553,6 +1641,15 @@ function ColumnRows({
     overscan: 8,
     enabled: entries.length > 150,
   });
+  useEffect(() => {
+    const index = entries.findIndex((entry) => entry.path === revealPath);
+    if (index < 0) return;
+    if (entries.length > 150) virtual.scrollToIndex(index, { align: "center" });
+    else
+      scroll.current
+        ?.querySelectorAll<HTMLElement>("[data-path]")
+        [index]?.scrollIntoView({ block: "nearest" });
+  }, [revealPath, entries, virtual]);
   return (
     <div className="column-list" ref={scroll}>
       {entries.length > 150 ? (
@@ -1589,12 +1686,14 @@ function DirectoryColumn({
   children: (entry: Entry) => React.ReactNode;
 }) {
   const app = useApp();
+  const [pageError, setPageError] = useState("");
   const data = useAsync(
     () =>
       request<Directory>("list_directory", {
         path: folder.path,
         show_hidden: hidden,
-        limit: 20000,
+        limit: DIRECTORY_PAGE_SIZE,
+        paged: true,
       }),
     [folder.path, hidden, app.refresh],
   );
@@ -1609,30 +1708,41 @@ function DirectoryColumn({
       </div>
     );
   }
-  const footer = data.data && data.data.entries.length < data.data.total && (
-    <Button
-      onClick={async () => {
-        try {
-          const current = data.data;
-          if (!current) return;
-          const more = await request<Directory>("list_directory", {
-            path: folder.path,
-            show_hidden: hidden,
-            limit: 20000,
-            offset: current.entries.length,
-          });
-          data.setData((old) =>
-            old?.path === more.path
-              ? { ...more, entries: [...old.entries, ...more.entries] }
-              : old,
-          );
-        } catch (e) {
-          app.notify(String(e), true);
-        }
-      }}
-    >
-      {t("载入更多")}
-    </Button>
+  const footer = data.data && directoryOffset(data.data) < data.data.total && (
+    <>
+      {pageError && (
+        <Button
+          onClick={() => {
+            setPageError("");
+            void data.refresh();
+          }}
+        >
+          {t("刷新列表")}
+        </Button>
+      )}
+      <Button
+        onClick={async () => {
+          try {
+            const current = data.data;
+            if (!current) return;
+            const more = await request<Directory>("list_directory", {
+              path: folder.path,
+              show_hidden: hidden,
+              limit: DIRECTORY_PAGE_SIZE,
+              paged: true,
+              offset: directoryOffset(current),
+              snapshot: current.snapshot,
+            });
+            data.setData((old) => appendDirectoryPage(old, current, more));
+          } catch (e) {
+            setPageError(t(errorText(e)));
+            app.notify(t(errorText(e)), true);
+          }
+        }}
+      >
+        {t("载入更多")}
+      </Button>
+    </>
   );
   return (
     <ColumnRows entries={data.data?.entries || []} footer={footer}>

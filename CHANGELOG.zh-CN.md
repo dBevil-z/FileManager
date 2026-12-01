@@ -2,6 +2,11 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 待发布
+
+- 校验清单核对、受限 JSON 主题包导入/预览/导出、大目录快照分页，详见[文件工具](docs/file-tools.zh-CN.md)。
+- 补齐静态英文文案，新增翻译缺项检查，声明 Node 24 与 pnpm 开发环境。
+
 ## 0.2.7 — 日常文件工作流 · 2026-11-29
 
 高级搜索、Shelf 多选、归档预览、项目布局、任务中心、目录同步与批量工具。 [完整版本说明](docs/releases/v0.2.7.md)

@@ -2,7 +2,9 @@ pub mod agents;
 pub mod archives;
 mod batch_tools;
 pub mod catalog;
+pub mod checksums;
 pub mod clean;
+mod directory_cache;
 mod file_copy;
 pub mod files;
 pub mod jobs;
@@ -50,6 +52,7 @@ pub struct Core {
     pub(crate) job_slots: Arc<(Mutex<usize>, Condvar)>,
     pub(crate) media: Arc<Mutex<std::collections::HashMap<String, PathBuf>>>,
     pub(crate) preview_gate: Arc<Mutex<()>>,
+    pub(crate) directory_cache: Arc<Mutex<directory_cache::DirectoryCache>>,
     remote: Arc<remote::State>,
     pub(crate) lan: Arc<lan::State>,
 }
@@ -97,6 +100,7 @@ impl Core {
             job_slots: Arc::new((Mutex::new(0), Condvar::new())),
             media: Arc::new(Mutex::new(std::collections::HashMap::new())),
             preview_gate: Arc::new(Mutex::new(())),
+            directory_cache: Arc::new(Mutex::new(directory_cache::DirectoryCache::default())),
             remote: Arc::new(remote::State::default()),
             lan: Arc::new(lan::State::default()),
         };
@@ -207,6 +211,7 @@ impl Core {
                 Ok(json!({"stamp":format!("{}:{}:{}:{}",m.dev(),m.ino(),m.mtime(),m.mtime_nsec())}))
             }
             "list_directory" => files::list(self, &args),
+            "checksum_verify" => checksums::verify(self, &args),
             "reveal_info" => {
                 let path = paths::decode(self, str_arg(&args, "path")?)?;
                 let parent = path.parent().unwrap_or(path.as_path());

@@ -6,7 +6,7 @@
 
 ## 开发
 
-按照 README 安装 Linux 依赖，准备 Rust 1.91 或更新的工具链、Node.js 24 与 pnpm 10：
+按照 README 安装 Linux 依赖，准备 Rust 1.93 或更新的工具链、Node.js 24.15+（24.x）与 pnpm 10.34.9：
 
 ```bash
 pnpm install --frozen-lockfile
@@ -17,6 +17,7 @@ pnpm desktop
 
 ```bash
 pnpm check
+pnpm check:translations
 pnpm test
 pnpm build
 cargo fmt --all --check

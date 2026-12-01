@@ -69,7 +69,7 @@
 | 目录空间分析 | 统计逻辑文件大小并列出最大文件，不跟随链接、不跨文件系统。 |
 | 局域网传输   | 扫码下载共享文件、多选打包 ZIP，或向电脑接收目录上传。 |
 
-签名联网市场和可下载主题包在[后续计划](ROADMAP.zh-CN.md)中。当前本地目录与 `.fmp` 插件安装不依赖联网市场。
+支持[主题包导入导出、校验清单核对和大目录分页](docs/file-tools.zh-CN.md)。签名联网市场仍在[后续计划](ROADMAP.zh-CN.md)中。当前本地目录与 `.fmp` 插件安装不依赖联网市场。
 
 ## 开始使用
 
@@ -87,7 +87,7 @@
 
 ### 从源码运行
 
-准备 Rust 1.93 或更新的稳定工具链、Node.js 24 与 pnpm 10。Ubuntu/Debian 开发依赖：
+准备 Rust 1.93 或更新的稳定工具链、Node.js 24.15 或更新的 24.x 与 pnpm 10.34.9。`.nvmrc` 和 `packageManager` 声明对应版本；使用 nvm 时先运行 `nvm install && nvm use`。Ubuntu/Debian 开发依赖：
 
 ```bash
 sudo apt update

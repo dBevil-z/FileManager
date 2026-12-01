@@ -92,6 +92,7 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
             | "agent_usage"
             | "agent_projects"
             | "search"
+            | "checksum_verify"
             | "compare_preview"
             | "compare_apply"
             | "plugin_run"
