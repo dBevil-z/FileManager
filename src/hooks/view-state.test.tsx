@@ -93,9 +93,19 @@ it("restores scroll after asynchronous content arrives and starts new scopes at 
   expect(top).toBe(640);
   await ui.render(providers(memory, <Scroller scope="two" content />));
   expect(top).toBe(0);
+  // Restoration confirms the position across frames before accepting scroll events.
+  await act(async () => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+  });
   await act(async () => {
     top = 240;
     ui.container.firstElementChild!.dispatchEvent(new Event("scroll"));
+  });
+  expect(memory.get(viewKey("scroll", "two", "root", 0))).toEqual({
+    top: 240,
+    left: 0,
   });
   await ui.render(providers(memory, <Scroller scope="one" content />));
   expect(top).toBe(640);
