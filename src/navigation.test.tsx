@@ -13,7 +13,7 @@ import {
   settle,
   cleanupUI,
 } from "./test/view-ui";
-import type { Bootstrap, Entry } from "./types";
+import type { Bootstrap, Entry, Settings } from "./types";
 
 vi.mock("./api", () => ({
   native: false,
@@ -289,4 +289,112 @@ it("resets menu positions and honors disabled navigation memory", async () => {
   const restored = await mount(<App />);
   expect(lastDirectory().path).toBe(download);
   await restored.unmount();
+});
+
+it("reopens the closed directory using Ctrl Shift T and the toolbar", async () => {
+  const ui = await mount(<App />);
+  const key = async (key: string, shiftKey = false) => {
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          ctrlKey: true,
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await settle();
+  };
+  expect(button(ui.container, "恢复关闭的标签页 (Ctrl Shift T)").disabled).toBe(
+    true,
+  );
+  await key("t");
+  await deep(ui.container);
+  await key("w");
+  expect(lastDirectory().path).toBe(download);
+  await key("T", true);
+  expect(lastDirectory().path).toBe(download + "/projects/assets");
+  expect(ui.container.querySelectorAll('[role="tab"]')).toHaveLength(2);
+  await key("w");
+  await click(button(ui.container, "恢复关闭的标签页 (Ctrl Shift T)"));
+  expect(lastDirectory().path).toBe(download + "/projects/assets");
+  expect(button(ui.container, "恢复关闭的标签页 (Ctrl Shift T)").disabled).toBe(
+    true,
+  );
+  await ui.unmount();
+});
+
+it("persists successful recent directories and clears them when recording is disabled", async () => {
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args: any = {}) => {
+    if (op === "file_info") return entry(args.path) as any;
+    return original(op, args);
+  });
+  const ui = await mount(<App />);
+  await deep(ui.container);
+  expect(session.recentFolders).toEqual([
+    download + "/projects/assets",
+    download + "/projects",
+    download,
+  ]);
+  await click(button(ui.container, "最近访问目录"));
+  const modal = ui.container.querySelector('[role="dialog"]')!;
+  expect(modal.textContent).toContain(download + "/projects/assets");
+  await click(button(modal, "清空访问记录"));
+  await click(
+    button(ui.container.querySelector('[aria-label="清空访问记录"]')!, "确认"),
+  );
+  expect(session.recentFolders).toEqual([]);
+  await click(button(modal, "关闭"));
+  await click(button(ui.container.querySelector(".sidebar")!, "文档"));
+  expect(session.recentFolders).toEqual(["/home/demo/Documents"]);
+  await click(button(ui.container.querySelector(".sidebar")!, "设置"));
+  await click(button(ui.container, "记录最近访问目录"));
+  expect(session.recentFolders).toEqual([]);
+  await click(button(ui.container.querySelector(".sidebar")!, "下载"));
+  expect(session.recentFolders).toEqual([]);
+  expect(ui.container.querySelector(".sidebar")?.textContent).not.toContain(
+    "最近访问目录",
+  );
+  await ui.unmount();
+});
+
+it("persists the device image preference independently of navigation memory", async () => {
+  data.settings.data!.rememberNavigation = false;
+  const ui = await mount(<App />);
+  await click(button(ui.container.querySelector(".sidebar")!, "关于本机"));
+  expect(ui.container.querySelector(".system-device-art img")).not.toBeNull();
+  await click(button(ui.container, "显示设备图片"));
+  expect(ui.container.querySelector(".system-device-art")).toBeNull();
+  expect(
+    ui.container.querySelector(".system-device-story.without-image"),
+  ).not.toBeNull();
+  const saved = rpc.mock.calls
+    .filter(
+      ([op, args]) => op === "catalog_save" && args?.namespace === "settings",
+    )
+    .at(-1)![1]!.data as Settings;
+  expect(saved.showSystemImage).toBe(false);
+  expect(saved.rememberNavigation).toBe(false);
+  await ui.unmount();
+
+  data.settings.data = JSON.parse(JSON.stringify(saved));
+  const restored = await mount(<App />);
+  await click(
+    button(restored.container.querySelector(".sidebar")!, "关于本机"),
+  );
+  expect(
+    button(restored.container, "显示设备图片").getAttribute("aria-checked"),
+  ).toBe("false");
+  expect(restored.container.querySelector(".system-device-art")).toBeNull();
+  await click(button(restored.container, "显示设备图片"));
+  expect(
+    restored.container.querySelector(".system-device-art img"),
+  ).not.toBeNull();
+  expect(
+    restored.container.querySelector(".system-device-story.without-image"),
+  ).toBeNull();
+  expect(restored.container.querySelector("figcaption")).toBeNull();
 });

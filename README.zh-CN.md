@@ -69,7 +69,7 @@
 | 目录空间分析 | 统计逻辑文件大小并列出最大文件，不跟随链接、不跨文件系统。 |
 | 局域网传输   | 扫码下载共享文件、多选打包 ZIP，或向电脑接收目录上传。 |
 
-支持[主题包导入导出、校验清单核对和大目录分页](docs/file-tools.zh-CN.md)。签名联网市场仍在[后续计划](ROADMAP.zh-CN.md)中。当前本地目录与 `.fmp` 插件安装不依赖联网市场。
+支持[最近访问目录、新建文件模板、工作资料备份、主题包导入导出、校验清单核对和大目录分页](docs/file-tools.zh-CN.md)。签名联网市场仍在[后续计划](ROADMAP.zh-CN.md)中。当前本地目录与 `.fmp` 插件安装不依赖联网市场。
 
 ## 开始使用
 
@@ -79,9 +79,9 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.7_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.7_amd64.AppImage --appimage-extract-and-run`。
-- 在 **设置 / 关于 → 软件更新** 中检查稳定版本，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.8_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.8_amd64.AppImage --appimage-extract-and-run`。
+- 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本；可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
 
@@ -111,11 +111,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.7_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.8_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.2.7_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.7_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.8_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.8_amd64.AppImage
 ```
 
 本地源码构建使用 `--no-sign`，无需维护者私钥；正式发行版由发布工作流签名。
@@ -127,6 +127,7 @@ chmod +x target/release/bundle/appimage/FileManager_0.2.7_amd64.AppImage
 | 快捷键              | 操作                | 快捷键           | 操作       |
 | ------------------- | ------------------- | ---------------- | ---------- |
 | `Ctrl+T` / `Ctrl+W` | 新建 / 关闭目录标签 | `Ctrl+Tab`       | 下一标签   |
+| `Ctrl+Shift+T` | 恢复最近关闭的目录标签 | | |
 | `Ctrl+K`            | 快速切换            | `Ctrl+L`         | 输入路径   |
 | `Space`             | 快速预览            | `F2`             | 重命名     |
 | `F5` / `F6`         | 跨栏复制 / 移动     | `Ctrl+Alt+Space` | Drop Shelf |

@@ -21,6 +21,7 @@ vi.mock("./api", () => ({
   mediaUrl: () => "",
 }));
 vi.mock("./features/Updates", () => ({
+  StartupUpdatePrompt: () => null,
   UpdatePanel: () => {
     const app = useApp();
     return (

@@ -68,7 +68,8 @@ import { ArchiveDialog, canExtract } from "./components/ArchiveDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { Workspaces, WorkspaceEditor } from "./features/Workspaces";
 import { Bookmarks, BookmarkEditor } from "./features/Bookmarks";
-import { Clean, Packages, SystemPage, TrashPage } from "./features/Tools";
+import { Clean, Packages, TrashPage } from "./features/Tools";
+import { SystemPage } from "./features/System";
 import { Agents } from "./features/Agents";
 import { SettingsPage } from "./features/Settings";
 import { MarkdownEditor } from "./features/Markdown";
@@ -83,6 +84,7 @@ import { TaskCenter } from "./features/TaskCenter";
 import { DirectoryCompare } from "./features/DirectoryCompare";
 import { AdvancedSearch } from "./features/AdvancedSearch";
 import { Checksums } from "./features/Checksums";
+import { StartupUpdatePrompt } from "./features/Updates";
 import { AboutPage } from "./features/About";
 import { RemoteStoragePage } from "./features/RemoteStorage";
 import { LanTransfer } from "./features/LanTransfer";
@@ -101,6 +103,10 @@ import {
 import { ViewMemoryContext, useViewMemory } from "./hooks/useViewState";
 import { useViewScroll } from "./hooks/useViewScroll";
 import { migrateRepositoryUrl } from "./lib/project";
+import {
+  recentFolders as normalizeRecentFolders,
+  visitFolder,
+} from "./lib/recent-folders";
 
 export default function App() {
   useLanguage();
@@ -200,6 +206,21 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     setActivePane(0);
     navigate({ type: "folder", path });
   };
+  const reopenTab = () => {
+    if (!folderTabs.closed?.length) return;
+    if (folderTabs.items.length >= 12) {
+      notify(t("最多打开 12 个标签页"), true);
+      return;
+    }
+    const action = { type: "reopen" as const, id: crypto.randomUUID() };
+    const next = tabsReducer(folderTabs, action);
+    tabAction(action);
+    setActivePane(0);
+    navigate({
+      type: "folder",
+      path: next.items.find((tab) => tab.id === next.active)!.path,
+    });
+  };
   const closeTab = (id: string) => {
     const next = tabsReducer(folderTabs, { type: "close", id });
     if (next === folderTabs) return;
@@ -243,6 +264,21 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const settingsRef = useRef(settings);
   const settingsRevision = useRef(boot.settings.revision);
   const settingsQueue = useRef(Promise.resolve());
+  const [recentFolders, setRecentFolders] = useState(() =>
+    settings.rememberRecentFolders
+      ? normalizeRecentFolders(boot.session.data?.recentFolders)
+      : [],
+  );
+  const rememberFolder = useCallback(
+    (path: string) => {
+      if (settings.rememberRecentFolders && !standalone)
+        setRecentFolders((current) => visitFolder(current, path));
+    },
+    [settings.rememberRecentFolders, standalone],
+  );
+  useEffect(() => {
+    if (!settings.rememberRecentFolders) setRecentFolders([]);
+  }, [settings.rememberRecentFolders]);
   const [modal, setModal] = useState<ReactNode>(null);
   const [auxModal, setAuxModal] = useState<ReactNode>(null);
   const [toast, setToast] = useState<{
@@ -619,6 +655,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         split,
         folderTabs: folderTabs.items,
         activeTab: folderTabs.active,
+        recentFolders,
         viewState: memory.snapshot(),
       };
       sessionQueue.current = sessionQueue.current
@@ -649,7 +686,16 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       window.removeEventListener("pagehide", save);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [page, dual, rightPath, split, standalone, folderTabs, memory]);
+  }, [
+    page,
+    dual,
+    rightPath,
+    split,
+    standalone,
+    folderTabs,
+    memory,
+    recentFolders,
+  ]);
   useEffect(() => {
     const poll = async () => {
       if (document.hidden) return;
@@ -716,8 +762,10 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       ) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (e.key.toLowerCase() === "t") openTab(page.path);
-        else if (e.key.toLowerCase() === "w") closeTab(folderTabs.active);
+        if (e.key.toLowerCase() === "t") {
+          if (e.shiftKey) reopenTab();
+          else openTab(page.path);
+        } else if (e.key.toLowerCase() === "w") closeTab(folderTabs.active);
         else {
           const index = folderTabs.items.findIndex(
             (t) => t.id === folderTabs.active,
@@ -949,6 +997,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       memory.clear();
       notify(t("已重置浏览位置，下次进入菜单时生效"));
     },
+    recentFolders,
+    rememberFolder,
+    forgetRecentFolder: (path) =>
+      setRecentFolders((current) => current.filter((item) => item !== path)),
+    clearRecentFolders: () => setRecentFolders([]),
     restartForUpdate: async () => {
       const latestJobs = await request<Job[]>("jobs");
       if (
@@ -1348,6 +1401,13 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               role="tablist"
               aria-label={t("目录标签页")}
             >
+              <IconButton
+                label={t("恢复关闭的标签页 (Ctrl Shift T)")}
+                disabled={!folderTabs.closed?.length}
+                onClick={reopenTab}
+              >
+                <RotateCcw size={13} />
+              </IconButton>
               {folderTabs.items.map((tab) => (
                 <div
                   key={tab.id}
@@ -1717,6 +1777,9 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         )}
         {shelf && <Shelf close={() => setShelf(false)} />}
         {switcher && <QuickSwitcher close={() => setSwitcher(false)} />}
+        <StartupUpdatePrompt
+          paused={!!(modal || auxModal || peek || switcher || shelf)}
+        />
         {modal}
         {auxModal}
         {peek && (
@@ -1787,7 +1850,8 @@ function Prompt({
   );
 }
 function QuickSwitcher({ close }: { close: () => void }) {
-  const { navigate, catalog, boot, page, open } = useContextApp();
+  const { navigate, catalog, boot, page, open, recentFolders } =
+    useContextApp();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<Entry[]>([]);
   useEffect(() => {
@@ -1833,6 +1897,28 @@ function QuickSwitcher({ close }: { close: () => void }) {
         <kbd>Esc</kbd>
       </div>
       <div className="switcher-results">
+        {recentFolders
+          .filter(
+            (path) =>
+              path.toLowerCase().includes(q) &&
+              !boot.places.some((place) => place.path === path),
+          )
+          .slice(0, 8)
+          .map((path) => (
+            <button
+              key={path}
+              onClick={() => {
+                close();
+                navigate({ type: "folder", path });
+              }}
+            >
+              <Folder size={17} />
+              <span>{basename(path) || "/"}</span>
+              <small>
+                {t("最近访问目录")} · {path}
+              </small>
+            </button>
+          ))}
         <button
           onClick={() => {
             close();

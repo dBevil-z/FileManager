@@ -19,6 +19,10 @@ export type AppContextValue = {
   switchMenu: (page: Page, reset?: boolean) => void;
   resetViewMemory: () => void;
   restartForUpdate: () => Promise<void>;
+  recentFolders: string[];
+  rememberFolder: (path: string) => void;
+  forgetRecentFolder: (path: string) => void;
+  clearRecentFolders: () => void;
   plugins: PluginItem[];
   jobs: Job[];
   runPlugin: (id: string, selection?: string[], directory?: string) => void;

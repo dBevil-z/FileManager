@@ -117,7 +117,11 @@ export type Settings = {
   theme: "system" | "light" | "dark";
   skin: string;
   reduceMotion: boolean;
+  showSystemImage: boolean;
   rememberNavigation: boolean;
+  rememberRecentFolders: boolean;
+  checkUpdatesOnStartup: boolean;
+  skippedUpdateVersion?: string;
   repositoryUrl: string;
   accent: string;
   folderStyle: "glass" | "plain" | "flat" | "system";
@@ -226,7 +230,10 @@ export const defaultSettings: Settings = {
   theme: "system",
   skin: "graphite",
   reduceMotion: false,
+  showSystemImage: true,
   rememberNavigation: true,
+  rememberRecentFolders: true,
+  checkUpdatesOnStartup: true,
   repositoryUrl: project.repository,
   accent: "#8b73ef",
   folderStyle: "glass",

@@ -180,3 +180,11 @@ it("translates plugin context labels while preserving plugin names", async () =>
   );
   expect(ui.container.textContent).toContain("Plugin · 用户插件");
 });
+
+it("does not record a directory that failed to open", async () => {
+  vi.mocked(request).mockRejectedValue(new Error("Directory unavailable"));
+  const app = appContext();
+  await mount(providers(new ViewMemory(), <FileBrowser {...props} />, app));
+  await settle();
+  expect(app.rememberFolder).not.toHaveBeenCalled();
+});

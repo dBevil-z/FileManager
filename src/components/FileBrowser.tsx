@@ -40,6 +40,7 @@ import {
   FolderOpen,
   FileArchive,
   PackageOpen,
+  FilePlus2,
 } from "lucide-react";
 import { request, desktop, native, errorText } from "../api";
 import { useApp } from "../context";
@@ -61,6 +62,7 @@ import {
 import { FileIcon, SymbolGrid } from "./FileIcon";
 import { BatchToolsDialog } from "./BatchToolsDialog";
 import { TidyRules } from "./TidyRules";
+import { NewFileDialog } from "./NewFileDialog";
 import { ArchiveDialog, canExtract } from "./ArchiveDialog";
 import {
   Badge,
@@ -175,6 +177,9 @@ export function FileBrowser({
       }).then((value) => ({ ...value, show_hidden: hidden })),
     [path, hidden, app.refresh],
   );
+  useEffect(() => {
+    if (active && load.data?.path === path) app.rememberFolder(path);
+  }, [active, load.data?.path, path, app.rememberFolder]);
   useEffect(() => {
     if (!reveal || !active || revealReady === reveal.at) return;
     let alive = true;
@@ -335,6 +340,15 @@ export function FileBrowser({
         app.notify(String(e), true);
       }
     }
+  }
+  function newFile() {
+    app.showModal(
+      <NewFileDialog
+        directory={path}
+        close={() => app.showModal(null)}
+        created={(entry) => setSelected([entry.path])}
+      />,
+    );
   }
   async function copy(
     kind: "copy" | "move",
@@ -775,6 +789,11 @@ export function FileBrowser({
         ]
       : [
           {
+            label: t("新建文件…"),
+            icon: <FilePlus2 size={15} />,
+            action: newFile,
+          },
+          {
             label: t("新建文件夹…"),
             icon: <FolderPlus size={15} />,
             key: "Ctrl N",
@@ -1037,6 +1056,9 @@ export function FileBrowser({
           ))}
         </div>
         <span className="toolbar-separator" />
+        <IconButton label={t("新建文件…")} onClick={newFile}>
+          <FilePlus2 size={16} />
+        </IconButton>
         <IconButton
           label={t("新建文件夹 (Ctrl N)")}
           onClick={() => void newFolder()}

@@ -1,11 +1,16 @@
 export type FolderTab = { id: string; path: string };
-export type FolderTabs = { items: FolderTab[]; active: string };
+export type FolderTabs = {
+  items: FolderTab[];
+  active: string;
+  closed?: FolderTab[];
+};
 export type TabAction =
   | { type: "restore"; state: FolderTabs }
   | { type: "navigate"; path: string }
   | { type: "open"; path: string; id: string }
   | { type: "activate"; id: string }
-  | { type: "close"; id: string };
+  | { type: "close"; id: string }
+  | { type: "reopen"; id: string };
 export function restoreTabs(
   items: unknown,
   active: unknown,
@@ -40,9 +45,19 @@ export function tabsReducer(state: FolderTabs, action: TabAction): FolderTabs {
         t.id === state.active ? { ...t, path: action.path } : t,
       ),
     };
+  if (action.type === "reopen") {
+    const tab = state.closed?.at(-1);
+    if (!tab || state.items.length >= 12) return state;
+    return {
+      items: [...state.items, { id: action.id, path: tab.path }],
+      active: action.id,
+      closed: state.closed!.slice(0, -1),
+    };
+  }
   if (action.type === "open") {
     if (state.items.length >= 12) return state;
     return {
+      ...state,
       items: [...state.items, { id: action.id, path: action.path }],
       active: action.id,
     };
@@ -57,6 +72,7 @@ export function tabsReducer(state: FolderTabs, action: TabAction): FolderTabs {
   const items = state.items.filter((t) => t.id !== action.id);
   return {
     items,
+    closed: [...(state.closed || []).slice(-11), state.items[index]],
     active:
       state.active === action.id
         ? items[Math.min(index, items.length - 1)].id

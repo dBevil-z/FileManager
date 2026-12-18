@@ -2,8 +2,14 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
-## Unreleased
+## 0.2.8 — Updates, recovery and system overview · 2026-12-18
 
+- Redesign About This System with a device illustration, resource gauges and compact storage/details tabs; add hardware/session data and privacy-safe copyable summaries. Match verified Lenovo/Dell/Framework models to official images with a local illustration fallback; allow hiding the image area with a saved preference and omit image captions.
+- Add persistent recent folders with search, favourites, removal, clearing and an opt-out.
+- Create TXT/Markdown/JSON/CSV files from templates with existing-file protection and undo.
+- Export work data and preview/merge JSON backups with duplicate detection and remapped relationships.
+- Check stable releases at startup and offer installation, remind later or skip this version; allow disabling startup checks, keep skipped releases available manually, and keep offline launches quiet.
+- Reopen closed folder tabs with `Ctrl+Shift+T` or the tab-bar button; retain up to 12 closed tabs during the current run.
 - Checksum manifest verification, validated JSON theme import/preview/export, and directory snapshot pagination. See [file tools](docs/file-tools.md).
 - Complete static English interface messages, add a missing-translation check, and declare the Node 24/pnpm development environment.
 

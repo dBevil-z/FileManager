@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Download, ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
 import { desktop, errorText, native } from "../api";
-import { Button, Badge } from "../components/ui";
+import { Button, Badge, Modal, Toggle } from "../components/ui";
 import { useApp } from "../context";
 import { t } from "../i18n";
 import { formatBytes } from "../lib/files";
@@ -24,11 +24,66 @@ type Status = {
   error?: string;
 };
 
-export function UpdatePanel() {
+export function StartupUpdatePrompt({ paused = false }: { paused?: boolean }) {
   const app = useApp();
-  const [status, setStatus] = useState<Status>({ mode: "manual" });
+  const enabled = app.settings.checkUpdatesOnStartup;
+  const check = useRef<Promise<Status | null> | null>(null);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const [presented, setPresented] = useState(false);
+  useEffect(() => {
+    if (!native || !enabled) return;
+    let active = true;
+    // Reuse the request when StrictMode replays the effect.
+    check.current ??= desktop<Status>("update_check").catch(() => null);
+    void check.current.then((result) => {
+      if (active) setStatus(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [enabled]);
+  useEffect(() => {
+    if (status?.update && !paused) setPresented(true);
+  }, [status, paused]);
+  if (
+    !enabled ||
+    (paused && !presented) ||
+    dismissed ||
+    !status?.update ||
+    status.installed ||
+    status.update.version === app.settings.skippedUpdateVersion
+  )
+    return null;
+  const dismiss = () => setDismissed(true);
+  return (
+    <UpdatePanel
+      initialStatus={status}
+      onDismiss={dismiss}
+      onSkip={async (version) => {
+        await app.updateSettings({ skippedUpdateVersion: version });
+        dismiss();
+      }}
+    />
+  );
+}
+
+export function UpdatePanel({
+  initialStatus,
+  onDismiss,
+  onSkip,
+}: {
+  initialStatus?: Status;
+  onDismiss?: () => void;
+  onSkip?: (version: string) => Promise<void>;
+}) {
+  const app = useApp();
+  const [status, setStatus] = useState<Status>(
+    initialStatus || { mode: "manual" },
+  );
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const [error, setError] = useState("");
   const mounted = useRef(true);
   useEffect(() => {
@@ -135,8 +190,71 @@ export function UpdatePanel() {
     progress?.total && progress.downloaded !== undefined
       ? Math.min(100, Math.floor((progress.downloaded / progress.total) * 100))
       : undefined;
-  const busy = status.busy || checking;
-  return (
+  const busy = status.busy || checking || skipping;
+  const actions = (
+    <div className="about-links">
+      {status.installed ? (
+        <Button
+          tone="primary"
+          onClick={() =>
+            void app.restartForUpdate().catch((e) => setError(errorText(e)))
+          }
+        >
+          {t("立即重启")}
+        </Button>
+      ) : (
+        <>
+          {!onDismiss && (
+            <Button disabled={!native || busy} onClick={() => void check()}>
+              <RefreshCw size={13} className={checking ? "spin" : undefined} />
+              {t(checked || error ? "重新检查" : "检查更新")}
+            </Button>
+          )}
+          {status.update && status.mode !== "manual" && (
+            <Button
+              tone="primary"
+              disabled={busy}
+              onClick={() => void install()}
+            >
+              <Download size={13} />
+              {t("下载并安装")}
+            </Button>
+          )}
+        </>
+      )}
+      {onDismiss && (
+        <Button onClick={onDismiss}>
+          {t(busy || status.installed ? "关闭" : "稍后提醒")}
+        </Button>
+      )}
+      {onSkip && status.update && !status.installed && (
+        <Button
+          disabled={!!busy}
+          onClick={() => {
+            setSkipping(true);
+            void onSkip(status.update!.version)
+              .catch((e) => setError(errorText(e)))
+              .finally(() => setSkipping(false));
+          }}
+        >
+          {t("跳过此版本")}
+        </Button>
+      )}
+      {(!onDismiss || status.mode === "manual") && (
+        <Button
+          onClick={() =>
+            void desktop("open_url", { url: project.latest }).catch((e) =>
+              app.notify(errorText(e), true),
+            )
+          }
+        >
+          <ExternalLink size={13} />
+          GitHub Releases
+        </Button>
+      )}
+    </div>
+  );
+  const content = (
     <section className="update-panel" aria-label={t("软件更新")}>
       <div className="update-panel-heading">
         <div className="update-emblem">
@@ -157,7 +275,24 @@ export function UpdatePanel() {
         </Badge>
       </div>
       <p className="update-description">
-        {t("仅在点击检查时连接官方 GitHub Releases，安装前验证签名。")}
+        {t("从官方 GitHub Releases 检查稳定版本，安装前验证签名。")}
+      </p>
+      {!onDismiss && (
+        <div className="update-startup-setting">
+          <span>{t("启动时检查更新")}</span>
+          <Toggle
+            label={t("启动时检查更新")}
+            checked={app.settings.checkUpdatesOnStartup}
+            onChange={(value) =>
+              void app
+                .updateSettings({ checkUpdatesOnStartup: value })
+                .catch(() => {})
+            }
+          />
+        </div>
+      )}
+      <p className="update-description">
+        {t("稍后提醒会在下次启动时再次提示；跳过此版本后仍可手动检查更新。")}
       </p>
       {(status.mode === "deb" || status.mode === "rpm") && (
         <p className="update-description">
@@ -208,45 +343,14 @@ export function UpdatePanel() {
           {error}
         </p>
       )}
-      <div className="about-links">
-        {status.installed ? (
-          <Button
-            tone="primary"
-            onClick={() =>
-              void app.restartForUpdate().catch((e) => setError(errorText(e)))
-            }
-          >
-            {t("立即重启")}
-          </Button>
-        ) : (
-          <>
-            <Button disabled={!native || busy} onClick={() => void check()}>
-              <RefreshCw size={13} className={checking ? "spin" : undefined} />
-              {t(checked || error ? "重新检查" : "检查更新")}
-            </Button>
-            {status.update && status.mode !== "manual" && (
-              <Button
-                tone="primary"
-                disabled={busy}
-                onClick={() => void install()}
-              >
-                <Download size={13} />
-                {t("下载并安装")}
-              </Button>
-            )}
-          </>
-        )}
-        <Button
-          onClick={() =>
-            void desktop("open_url", { url: project.latest }).catch((e) =>
-              app.notify(errorText(e), true),
-            )
-          }
-        >
-          <ExternalLink size={13} />
-          GitHub Releases
-        </Button>
-      </div>
+      {!onDismiss && actions}
     </section>
+  );
+  return onDismiss ? (
+    <Modal title={t("软件更新")} onClose={onDismiss} footer={actions}>
+      {content}
+    </Modal>
+  ) : (
+    content
   );
 }

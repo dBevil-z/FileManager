@@ -52,3 +52,47 @@ describe("folder tabs", () => {
     expect(tabsReducer(v, { type: "activate", id: "unknown" })).toBe(v);
   });
 });
+
+it("reopens closed tabs in reverse order and preserves history when opening a new tab", () => {
+  let state = restoreTabs(
+    [
+      { id: "a", path: "/a" },
+      { id: "b", path: "/b" },
+      { id: "c", path: "/c" },
+    ],
+    "b",
+    "/",
+  );
+  state = tabsReducer(state, { type: "close", id: "b" });
+  state = tabsReducer(state, { type: "close", id: "c" });
+  state = tabsReducer(state, { type: "open", id: "d", path: "/d" });
+  state = tabsReducer(state, { type: "reopen", id: "restored-c" });
+  expect(state.items.at(-1)).toEqual({ id: "restored-c", path: "/c" });
+  expect(state.active).toBe("restored-c");
+  state = tabsReducer(state, { type: "reopen", id: "restored-b" });
+  expect(state.items.at(-1)?.path).toBe("/b");
+  expect(tabsReducer(state, { type: "reopen", id: "empty" })).toBe(state);
+});
+
+it("bounds closed history and does not consume it at the open-tab limit", () => {
+  let state = restoreTabs(null, null, "/");
+  expect(tabsReducer(state, { type: "close", id: "missing" })).toBe(state);
+  expect(tabsReducer(state, { type: "close", id: "initial" })).toBe(state);
+  for (let index = 0; index < 20; index++) {
+    state = tabsReducer(state, {
+      type: "open",
+      id: String(index),
+      path: "/" + index,
+    });
+    state = tabsReducer(state, { type: "close", id: String(index) });
+  }
+  expect(state.closed).toHaveLength(12);
+  for (let index = 0; index < 11; index++)
+    state = tabsReducer(state, {
+      type: "open",
+      id: "new-" + index,
+      path: "/new",
+    });
+  expect(tabsReducer(state, { type: "reopen", id: "full" })).toBe(state);
+  expect(state.closed).toHaveLength(12);
+});

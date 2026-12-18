@@ -231,6 +231,22 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
+              <h3>0.2.8 · FileManager</h3>
+              <ul>
+                <li>
+                  {t(
+                    "启动时提醒更新，可稍后提醒或跳过版本；支持最近目录与恢复关闭的标签页。",
+                  )}
+                </li>
+                <li>
+                  {t("新建文本模板文件，工作资料支持 JSON 备份与合并导入。")}
+                </li>
+                <li>
+                  {t(
+                    "校验清单核对、自定义主题包、大目录分页，以及可关闭设备图片的本机概览。",
+                  )}
+                </li>
+              </ul>
               <h3>0.2.7 · FileManager</h3>
               <ul>
                 <li>

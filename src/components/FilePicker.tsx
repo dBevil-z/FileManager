@@ -87,8 +87,9 @@ export function FilePicker({
             }
             disabled={!selected.length && !directories}
           >
-            {t("选择")}
-            {selected.length ? t(" {0} 项", selected.length) : t("此文件夹")}
+            {selected.length
+              ? t("选择 {0} 项", selected.length)
+              : t(directories ? "选择此文件夹" : "选择文件")}
           </Button>
         </>
       }

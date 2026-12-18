@@ -6,24 +6,20 @@ import {
   Archive,
   ArrowDownToLine,
   ArrowLeft,
-  BatteryMedium,
   Check,
   ChevronLeft,
   ChevronRight,
   Code2,
   Copy,
-  Cpu,
   Download,
   Files,
   HardDrive,
   Layers,
   LoaderCircle,
   Mail,
-  Monitor,
   Package,
   RefreshCw,
   Search,
-  ShieldCheck,
   Sparkles,
   Trash2,
   Video,
@@ -805,183 +801,6 @@ export function Packages() {
     </div>
   );
 }
-export function SystemPage() {
-  const app = useApp();
-  const [hide, setHide] = useViewState("system:hide", true);
-  const data = useAsync(
-    () => request<any>("system_info", { hide_names: hide }),
-    [hide, app.refresh],
-  );
-  const s = data.data;
-  return (
-    <div className="feature-page">
-      <div className="page-heading">
-        <div className="heading-copy">
-          <h2>{t("关于本机")}</h2>
-          <p>{t("你的电脑，一目了然。")}</p>
-        </div>
-        <label className="check-label">
-          <input
-            type="checkbox"
-            checked={hide}
-            onChange={(e) => setHide(e.target.checked)}
-          />
-          {t("隐藏名称")}
-        </label>
-        <IconButton
-          label={t("刷新系统信息")}
-          onClick={() => void data.refresh()}
-        >
-          <RefreshCw size={16} />
-        </IconButton>
-        <Button
-          disabled={!s}
-          onClick={() => void app.saveText(JSON.stringify(s, null, 2))}
-        >
-          <Copy size={13} />
-          {t("复制信息")}
-        </Button>
-      </div>
-      {data.error ? (
-        <ErrorState error={data.error} />
-      ) : !s ? (
-        <Loading />
-      ) : (
-        <>
-          <div className="system-banner">
-            <div className="computer-symbol">
-              <Monitor size={86} strokeWidth={1.1} />
-            </div>
-            <div>
-              <h2>{hide ? t("我的电脑") : s.hostname || t("我的电脑")}</h2>
-              <p>
-                {s.os} · {s.kernel}
-              </p>
-              <p>{s.cpu}</p>
-            </div>
-          </div>
-          <div className="system-grid">
-            <InfoCard
-              title={t("处理器")}
-              icon={<Cpu size={17} />}
-              rows={[
-                [t("型号"), s.cpu || t("未知")],
-                [t("逻辑核心"), String(s.threads)],
-                [
-                  t("已运行"),
-                  s.uptime_seconds
-                    ? t("{0} 小时", Math.floor(s.uptime_seconds / 3600))
-                    : t("未知"),
-                ],
-              ]}
-            />
-            <InfoCard
-              title={t("内存")}
-              icon={<Layers size={17} />}
-              rows={[
-                [t("物理内存"), formatBytes(s.memory.total)],
-                [t("当前可用"), formatBytes(s.memory.available)],
-                [t("交换空间"), formatBytes(s.memory.swap_total)],
-              ]}
-            />
-            {s.disks.map((d: any) => (
-              <div className="info-card" key={d.path}>
-                <h3>
-                  <HardDrive size={17} />
-                  {d.path === "/" ? t("系统磁盘") : d.name}
-                </h3>
-                <div>
-                  <span>{t("文件系统")}</span>
-                  <strong>{d.filesystem}</strong>
-                </div>
-                <div>
-                  <span>{t("容量")}</span>
-                  <strong>{formatBytes(d.disk?.total)}</strong>
-                </div>
-                <div className="storage-bar">
-                  <span
-                    style={{
-                      width: d.disk
-                        ? `${(d.disk.used / d.disk.total) * 100}%`
-                        : "0%",
-                      background: "var(--accent)",
-                    }}
-                  />
-                </div>
-                <div>
-                  <span>{t("可用空间")}</span>
-                  <strong>{formatBytes(d.disk?.free)}</strong>
-                </div>
-              </div>
-            ))}
-            <InfoCard
-              title={t("安全状态")}
-              icon={<ShieldCheck size={17} />}
-              rows={[
-                [
-                  "Secure Boot",
-                  s.security.secure_boot == null
-                    ? t("未能读取")
-                    : s.security.secure_boot
-                      ? t("已启用")
-                      : t("未启用"),
-                ],
-                [
-                  "AppArmor",
-                  s.security.apparmor == null
-                    ? t("未知")
-                    : s.security.apparmor
-                      ? t("已启用")
-                      : t("未启用"),
-                ],
-                [
-                  t("磁盘加密"),
-                  containsCrypt(s.security.disk_encryption)
-                    ? t("检测到加密卷")
-                    : t("当前信息无法确定"),
-                ],
-              ]}
-            />
-            <InfoCard
-              title={t("显示器")}
-              icon={<Monitor size={17} />}
-              rows={
-                s.displays?.length
-                  ? s.displays.map((d: string, i: number) => [
-                      t("显示器 {0}", i + 1),
-                      d,
-                    ])
-                  : [[t("显示信息"), t("当前会话未提供")]]
-              }
-            />
-            {s.batteries.length ? (
-              s.batteries.map((b: any) => (
-                <InfoCard
-                  key={b.name}
-                  title={t("电池")}
-                  icon={<BatteryMedium size={17} />}
-                  rows={[
-                    [b.name, b.capacity == null ? t("未知") : `${b.capacity}%`],
-                    [t("状态"), b.status || t("未知")],
-                  ]}
-                />
-              ))
-            ) : (
-              <InfoCard
-                title={t("电源")}
-                icon={<BatteryMedium size={17} />}
-                rows={[[t("电池"), t("未检测到电池")]]}
-              />
-            )}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-function containsCrypt(v: unknown): boolean {
-  return JSON.stringify(v || {}).includes('"crypt"');
-}
 export function TrashPage() {
   const app = useApp();
   const data = useAsync(() => request<any>("list_trash"), [app.refresh]);
@@ -1133,30 +952,6 @@ function Stat({
       </span>
       <strong>{value}</strong>
       {note && <small>{note}</small>}
-    </div>
-  );
-}
-function InfoCard({
-  title,
-  icon,
-  rows,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  rows: [string, string][];
-}) {
-  return (
-    <div className="info-card">
-      <h3>
-        {icon}
-        {title}
-      </h3>
-      {rows.map(([l, v], i) => (
-        <div key={i}>
-          <span>{l}</span>
-          <strong>{v}</strong>
-        </div>
-      ))}
     </div>
   );
 }

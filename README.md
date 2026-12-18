@@ -67,7 +67,7 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 | Directory space | Count logical file sizes and list the largest files without following links or crossing filesystems. |
 | LAN transfer    | Scan a QR code to download shared files, select ZIP downloads, or upload to the computer. |
 
-[Theme package import/export, checksum manifest verification and directory pagination](docs/file-tools.md) are available. A signed online marketplace remains [planned](ROADMAP.md). The current catalog and local `.fmp` installation work without an online marketplace.
+[Recent folders, file templates, work data backup, theme packages, checksum verification and directory pagination](docs/file-tools.md) are available. A signed online marketplace remains [planned](ROADMAP.md). The current catalog and local `.fmp` installation work without an online marketplace.
 
 ## Get started
 
@@ -77,9 +77,9 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.7_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.7_amd64.AppImage --appimage-extract-and-run`.
-- Check **Settings / About → Software updates** for newer stable releases. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.8_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.8_amd64.AppImage --appimage-extract-and-run`.
+- Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 
 Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc baseline or guarantee every Linux distribution. `SHA256SUMS` and version-bound updater signatures accompany each release.
 
@@ -109,11 +109,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.7_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.8_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.2.7_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.7_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.8_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.8_amd64.AppImage
 ```
 
 Local source builds use `--no-sign` and do not require the maintainer signing key. Official releases are signed by the publishing workflow.
@@ -125,6 +125,7 @@ Choose one installation method to avoid duplicate launchers. Search for **FileMa
 | Shortcut            | Action                    | Shortcut         | Action          |
 | ------------------- | ------------------------- | ---------------- | --------------- |
 | `Ctrl+T` / `Ctrl+W` | Open / close a folder tab | `Ctrl+Tab`       | Next folder tab |
+| `Ctrl+Shift+T` | Reopen the last closed folder tab | | |
 | `Ctrl+K`            | Quick switcher            | `Ctrl+L`         | Enter a path    |
 | `Space`             | Quick preview             | `F2`             | Rename          |
 | `F5` / `F6`         | Copy / move between panes | `Ctrl+Alt+Space` | Drop Shelf      |

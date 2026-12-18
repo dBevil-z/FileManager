@@ -6,7 +6,9 @@ Official repository: [dBevil-z/FileManager](https://github.com/dBevil-z/FileMana
 
 ## Updating in the app
 
-Open **Settings → About and updates → Software updates**, or the update panel on **About FileManager**, and choose **Check for updates**. Checks are on demand; no background check, automatic download or automatic restart is enabled.
+The main window checks the official stable channel once at startup without blocking browsing. Offline or failed checks stay quiet. A newer release opens a prompt with release notes and **Download and install**, **Remind me later**, and **Skip this version** choices. Remind later (including closing the prompt) asks again next launch. Skipping only suppresses that version; a newer release is still offered. The standalone Drop Shelf window never checks.
+
+Disable **Check for updates on startup**, or check manually, in **Settings → About and updates → Software updates** or **About FileManager**. Manual checks also show skipped versions. Downloads, installation and restart require explicit actions. You can close the prompt during a download and return to the update panel to see progress or restart.
 
 A newer stable release shows its notes and a **Download and install** button. Downloads use HTTPS. The embedded public key verifies both the artifact signature and its signed version before installation. Invalid signatures, failed downloads and active background jobs prevent installation. Choose **Restart now** when ready; the app waits for browsing-session persistence and checks background jobs again.
 

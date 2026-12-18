@@ -29,3 +29,27 @@ cargo test -p filemanager-core --test directory_pages directory_pagination_budge
 ```
 
 The test checks page ordering and prints first-page and continuation times. Timings depend on the filesystem and machine; they are not a universal latency guarantee.
+
+## Recent folders
+
+The sidebar keeps the last 20 successfully opened local folders in visit order across restarts. Search paths, validate and open a location, add it to favourites, remove one entry, or confirm clearing history. Recent locations also appear in the `Ctrl+K` switcher. Missing folders remain listed with an error so a disconnected drive can be reattached or its entry removed.
+
+Turn off **Settings → Browsing and restore → Record recent folders** to stop recording and clear history. This preference is independent of navigation memory. Failed opens, preview-only folders, and the standalone Drop Shelf do not add entries.
+
+## New file templates
+
+Use **New file…** in the directory toolbar or empty-space context menu to create TXT, Markdown, JSON or CSV files. Template changes update the default filename while preserving a manually edited name. Markdown starts with a heading, JSON with an empty object, and TXT/CSV are empty.
+
+Creation refreshes the directory and selects the new entry. Existing files and symlinks are preserved; invalid names and write errors remain visible for correction. File creation uses the existing undo mechanism.
+
+## Work data backup and migration
+
+Use **Settings → Work data backup** to export or import a JSON backup, limited to 1 MiB and 2000 entries per section. It includes workspaces and layouts, favourite folders, bookmark collections, bookmarks and smart folders. It stores references; back up actual files separately. Remote connections, credentials, app settings and browsing history are excluded. Backups contain local paths and bookmark URLs, so store them carefully.
+
+Imports validate the format, version, fields, URL protocols and counts, then preview additions and skipped entries. Nothing is saved until **Merge work data** is selected. Existing records are retained with these duplicate rules:
+
+- Favourite folders match by path, collections by name and bookmarks by URL.
+- Workspaces match by name and ordered path list; local layout and other fields are retained.
+- Smart folders match by name, complete filters and remapped scope.
+
+New entries receive new IDs, with collection/bookmark/workspace/search relationships remapped. Dangling references are removed; searches with missing workspaces are skipped. Importing the same backup again does not add duplicates. Failed saves retain the preview for retry. Successful merges can be undone from Task Center operation history. Check paths after migration: importing does not create, move or overwrite referenced files.

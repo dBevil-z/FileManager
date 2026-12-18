@@ -34,6 +34,7 @@ import {
 import { skins } from "../lib/themes";
 import { customSkins } from "../lib/theme-packages";
 import { ThemePackages } from "./ThemePackages";
+import { CatalogBackup } from "./CatalogBackup";
 import { project, repository } from "../lib/project";
 import { UpdatePanel } from "./Updates";
 import { ResourcePanel } from "./Resources";
@@ -257,6 +258,16 @@ export function SettingsPage() {
       </Section>
       <Section title={t("浏览与恢复")}>
         <Row
+          title={t("记录最近访问目录")}
+          description={t("保留最近 20 个成功打开的目录；关闭后清除访问记录。")}
+        >
+          <Toggle
+            label={t("记录最近访问目录")}
+            checked={s.rememberRecentFolders}
+            onChange={(value) => update({ rememberRecentFolders: value })}
+          />
+        </Row>
+        <Row
           title={t("记住浏览位置")}
           description={t(
             "切换菜单后继续上次的目录、筛选和滚动位置，重启后也可恢复。",
@@ -276,6 +287,9 @@ export function SettingsPage() {
         >
           <Button onClick={app.resetViewMemory}>{t("重置位置")}</Button>
         </Row>
+      </Section>
+      <Section title={t("工作资料备份")}>
+        <CatalogBackup />
       </Section>
       <Section title={t("桌面与 Drop Shelf")}>
         <Row

@@ -45,6 +45,8 @@ The current SDK intentionally exposes scoped file operations rather than arbitra
 
 ## 0.5 — More everyday workflows
 
+- [x] Recent folders with privacy controls, new-file templates, and work data backup with relationship-preserving merge (unreleased).
+
 Prefer plugins where the capability model fits:
 
 - [x] ZIP/TAR/TAR.GZ compression and extraction: context menu, safe path/link handling, numbered names, background jobs, cancellation, and undo.

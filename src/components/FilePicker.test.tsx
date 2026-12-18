@@ -45,6 +45,7 @@ it("loads later files from a scoped page and permits selecting the result", asyn
       <FilePicker initial="/demo" filesOnly multiple={false} done={done} />,
     ),
   );
+  expect(button(ui.container, "选择文件").disabled).toBe(true);
   await click(button(ui.container, "载入更多"));
   const row = [...ui.container.querySelectorAll('[role="option"]')].find((v) =>
     v.textContent?.includes("late.theme.json"),

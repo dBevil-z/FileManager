@@ -34,12 +34,14 @@ import {
   GripVertical,
   Puzzle,
   Info,
+  Clock3,
 } from "lucide-react";
 import { useApp } from "../context";
 import type { Page } from "../types";
 import { request } from "../api";
 import { useAsync } from "../hooks/useAsync";
 import { IconButton, Menu } from "./ui";
+import { RecentFolders } from "../features/RecentFolders";
 const placeIcons: Record<string, typeof Folder> = {
   home: Home,
   desktop: Monitor,
@@ -123,6 +125,18 @@ export function Sidebar({
         <kbd>Ctrl K</kbd>
       </button>
       <div className="sidebar-scroll" ref={scrollRef}>
+        {app.settings.rememberRecentFolders && (
+          <button
+            className="sidebar-item"
+            onClick={() =>
+              app.showModal(<RecentFolders close={() => app.showModal(null)} />)
+            }
+          >
+            <Clock3 size={16} />
+            <span>{t("最近访问目录")}</span>
+            <small>{app.recentFolders.length}</small>
+          </button>
+        )}
         {heading(t("搜索"), "search", () => app.switchMenu({ type: "search" }))}
         {!groups.search && (
           <>
