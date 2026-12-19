@@ -51,7 +51,7 @@ import {
   type Revision,
   type Settings,
 } from "./types";
-import { basename, formatBytes, isFolder } from "./lib/files";
+import { basename, formatBytes, isFolder, normalizePath } from "./lib/files";
 import { Sidebar } from "./components/Sidebar";
 import { FileBrowser, command } from "./components/FileBrowser";
 import { PreviewPane, Peek } from "./components/PreviewPane";
@@ -62,8 +62,10 @@ import {
   IconButton,
   Loading,
   Modal,
+  Menu,
 } from "./components/ui";
 import { FileIcon } from "./components/FileIcon";
+import { Breadcrumbs } from "./components/Breadcrumbs";
 import { ArchiveDialog, canExtract } from "./components/ArchiveDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { Workspaces, WorkspaceEditor } from "./features/Workspaces";
@@ -148,7 +150,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const memory = useViewMemory();
   const standalone =
     new URLSearchParams(location.search).get("window") === "shelf";
-  const initialPage: Page =
+  let initialPage: Page =
     boot.settings.data?.rememberNavigation !== false &&
     isPage(boot.session.data?.page)
       ? boot.session.data.page
@@ -157,6 +159,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           path:
             boot.places.find((p) => p.id === "downloads")?.path || boot.home,
         };
+  if (initialPage.type === "folder")
+    initialPage = {
+      ...initialPage,
+      path: normalizePath(initialPage.path, boot.home),
+    };
   const [page, setPage] = useState<Page>(initialPage);
   const [activeMenu, setActiveMenu] = useState<Page>(() => {
     const saved = memory.get<unknown>("menu:active");
@@ -179,58 +186,91 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   useLayoutEffect(() => {
     rememberMenu(memory, activeMenu, page);
   }, [memory, activeMenu, page]);
-  const [folderTabs, tabAction] = useReducer(tabsReducer, undefined, () =>
-    restoreTabs(
+  const [folderTabs, tabAction] = useReducer(tabsReducer, undefined, () => {
+    const restored = restoreTabs(
       boot.session.data?.folderTabs,
       boot.session.data?.activeTab,
       initialPage.type === "folder" ? initialPage.path : boot.home,
-    ),
+    );
+    restored.items = restored.items.map((tab) => ({
+      ...tab,
+      path: normalizePath(tab.path, boot.home),
+    }));
+    return initialPage.type === "folder"
+      ? tabsReducer(restored, { type: "navigate", path: initialPage.path })
+      : restored;
+  });
+  const [tabMenu, setTabMenu] = useState<{
+    id: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const tabMenuIndex = folderTabs.items.findIndex(
+    (tab) => tab.id === tabMenu?.id,
   );
-  useEffect(() => {
-    if (page.type === "folder")
-      tabAction({ type: "navigate", path: page.path });
-  }, [page]);
   const activateTab = (id: string) => {
     const tab = folderTabs.items.find((t) => t.id === id);
-    if (!tab) return;
-    tabAction({ type: "activate", id });
-    setActivePane(0);
-    navigate({ type: "folder", path: tab.path });
+    if (tab)
+      navigate({ type: "folder", path: tab.path }, undefined, undefined, () => {
+        tabAction({ type: "activate", id });
+      });
   };
-  const openTab = (path: string) => {
-    if (folderTabs.items.length >= 12) {
+  const openTab = (path: string, duplicate = false) => {
+    path = normalizePath(path, boot.home);
+    if (
+      folderTabs.items.length >= 12 &&
+      (duplicate || !folderTabs.items.some((tab) => tab.path === path))
+    ) {
       notify(t("最多打开 12 个标签页"), true);
       return;
     }
-    tabAction({ type: "open", path, id: crypto.randomUUID() });
-    setActivePane(0);
-    navigate({ type: "folder", path });
+    navigate({ type: "folder", path }, undefined, undefined, () => {
+      tabAction({
+        type: duplicate ? "duplicate" : "open",
+        path,
+        id: crypto.randomUUID(),
+      });
+    });
   };
   const reopenTab = () => {
     if (!folderTabs.closed?.length) return;
-    if (folderTabs.items.length >= 12) {
+    const action = { type: "reopen" as const, id: crypto.randomUUID() };
+    const next = tabsReducer(folderTabs, action);
+    if (next === folderTabs) {
       notify(t("最多打开 12 个标签页"), true);
       return;
     }
-    const action = { type: "reopen" as const, id: crypto.randomUUID() };
-    const next = tabsReducer(folderTabs, action);
-    tabAction(action);
-    setActivePane(0);
-    navigate({
-      type: "folder",
-      path: next.items.find((tab) => tab.id === next.active)!.path,
-    });
-  };
-  const closeTab = (id: string) => {
-    const next = tabsReducer(folderTabs, { type: "close", id });
-    if (next === folderTabs) return;
-    tabAction({ type: "close", id });
-    if (id === folderTabs.active)
-      navigate({
+    navigate(
+      {
         type: "folder",
-        path: next.items.find((t) => t.id === next.active)!.path,
-      });
+        path: next.items.find((tab) => tab.id === next.active)!.path,
+      },
+      undefined,
+      undefined,
+      () => tabAction(action),
+    );
   };
+  const closeTabs = (ids: string[], all = false) => {
+    const action = {
+      type: "close-many" as const,
+      ids,
+      fallback: all ? { id: crypto.randomUUID(), path: boot.home } : undefined,
+    };
+    const next = tabsReducer(folderTabs, action);
+    if (next === folderTabs) return;
+    if (next.active === folderTabs.active) tabAction(action);
+    else
+      navigate(
+        {
+          type: "folder",
+          path: next.items.find((tab) => tab.id === next.active)!.path,
+        },
+        undefined,
+        undefined,
+        () => tabAction(action),
+      );
+  };
+  const closeTab = (id: string) => closeTabs([id]);
 
   const lastFolder = useRef(
     initialPage.type === "folder"
@@ -344,8 +384,20 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     at: number;
   } | null>(null);
   const navigate = useCallback(
-    (next: Page, revealPath?: string, forcedMenu?: Page) => {
+    (
+      next: Page,
+      revealPath?: string,
+      forcedMenu?: Page,
+      onNavigate?: () => void,
+    ) => {
+      if (next.type === "folder")
+        next = { ...next, path: normalizePath(next.path, boot.home) };
       const proceed = () => {
+        if (onNavigate) onNavigate();
+        else if (next.type === "folder")
+          tabAction({ type: "navigate", path: next.path });
+        if (next.type === "folder") setActivePane(0);
+        setTabMenu(null);
         const current = pageRef.current;
         const previousMenu = menuRef.current;
         rememberMenu(memory, previousMenu, current);
@@ -385,9 +437,28 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   );
   const switchMenu = useCallback(
     (menu: Page, reset = false) => {
+      if (menu.type === "folder") {
+        const target = { ...menu, path: normalizePath(menu.path, boot.home) };
+        if (
+          folderTabs.items.length >= 12 &&
+          !folderTabs.items.some((tab) => tab.path === target.path)
+        ) {
+          notify(t("最多打开 12 个标签页"), true);
+          return;
+        }
+        navigate(target, undefined, target, () => {
+          tabAction({
+            type: "open",
+            path: target.path,
+            id: crypto.randomUUID(),
+          });
+          setActivePane(0);
+        });
+        return;
+      }
       navigate(reset ? menu : resumeMenu(memory, menu), undefined, menu);
     },
-    [navigate, memory],
+    [navigate, memory, boot.home, folderTabs, notify],
   );
   const updateCatalog = useCallback(
     (change: (value: Catalog) => Catalog): Promise<void> => {
@@ -421,12 +492,17 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     [notify],
   );
   const updateSettings = useCallback(
-    (change: Partial<Settings>): Promise<void> => {
+    (
+      change: Partial<Settings> | ((value: Settings) => Partial<Settings>),
+    ): Promise<void> => {
       const task = settingsQueue.current
         .catch(() => {})
         .then(async () => {
           const before = settingsRef.current;
-          const next = { ...before, ...change };
+          const next = {
+            ...before,
+            ...(typeof change === "function" ? change(before) : change),
+          };
           if (native) await desktop("configure", { settings: next });
           const result = await request<Revision<Settings>>("catalog_save", {
             namespace: "settings",
@@ -747,7 +823,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     const k = (e: KeyboardEvent) => {
       if (
         (e.target as HTMLElement).closest(
-          'input,textarea,[contenteditable="true"]',
+          'input,textarea,[contenteditable="true"],[role="menu"]',
         )
       )
         return;
@@ -764,7 +840,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         e.stopImmediatePropagation();
         if (e.key.toLowerCase() === "t") {
           if (e.shiftKey) reopenTab();
-          else openTab(page.path);
+          else openTab(page.path, true);
         } else if (e.key.toLowerCase() === "w") closeTab(folderTabs.active);
         else {
           const index = folderTabs.items.findIndex(
@@ -1096,7 +1172,14 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       const items = layout.tabs
         .slice(0, 12)
         .flatMap((path, index) =>
-          directories[index] ? [{ id: "workspace-" + index, path }] : [],
+          directories[index]
+            ? [
+                {
+                  id: "workspace-" + index,
+                  path: normalizePath(path, boot.home),
+                },
+              ]
+            : [],
         );
       if (!items.length) {
         notify(t("布局中的目录均不可用"), true);
@@ -1212,6 +1295,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                     const proceed = () => {
                       setFuture((v) => [{ page, menu: activeMenu }, ...v]);
                       setPast((v) => v.slice(0, -1));
+                      if (previous.page.type === "folder")
+                        tabAction({
+                          type: "navigate",
+                          path: previous.page.path,
+                        });
                       setPage(previous.page);
                       setActiveMenu(previous.menu);
                       pageRef.current = previous.page;
@@ -1240,6 +1328,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                     const next = future[0];
                     const proceed = () => {
                       setPast((v) => [...v, { page, menu: activeMenu }]);
+                      if (next.page.type === "folder")
+                        tabAction({ type: "navigate", path: next.page.path });
                       setPage(next.page);
                       setActiveMenu(next.menu);
                       pageRef.current = next.page;
@@ -1262,7 +1352,17 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 <ChevronRight size={18} />
               </IconButton>
             </div>
-            <h1>{title}</h1>
+            {page.type === "folder" ? (
+              <Breadcrumbs
+                path={dual && activePane === 1 ? rightPath : page.path}
+                onNavigate={(path) => {
+                  if (dual && activePane === 1) setRightPath(path);
+                  else navigate({ type: "folder", path });
+                }}
+              />
+            ) : (
+              <h1>{title}</h1>
+            )}
             {page.type === "folder" && git && (
               <button
                 className="git-status"
@@ -1412,6 +1512,10 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 <div
                   key={tab.id}
                   className={`folder-tab ${folderTabs.active === tab.id ? "active" : ""}`}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setTabMenu({ id: tab.id, x: e.clientX, y: e.clientY });
+                  }}
                 >
                   <button
                     role="tab"
@@ -1419,6 +1523,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                     title={tab.path}
                     onClick={() => activateTab(tab.id)}
                     onKeyDown={(e) => {
+                      if (
+                        e.key === "ContextMenu" ||
+                        (e.shiftKey && e.key === "F10")
+                      ) {
+                        e.preventDefault();
+                        const box = e.currentTarget.getBoundingClientRect();
+                        setTabMenu({ id: tab.id, x: box.left, y: box.bottom });
+                        return;
+                      }
                       if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
                         e.preventDefault();
                         const index = folderTabs.items.findIndex(
@@ -1449,11 +1562,64 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               ))}
               <IconButton
                 label={t("新标签页 (Ctrl T)")}
-                onClick={() => openTab(page.path)}
+                onClick={() => openTab(page.path, true)}
               >
                 <Plus size={15} />
               </IconButton>
             </div>
+          )}
+          {tabMenu && tabMenuIndex >= 0 && (
+            <Menu
+              x={tabMenu.x}
+              y={tabMenu.y}
+              autoFocus
+              close={() => setTabMenu(null)}
+              items={[
+                {
+                  label: t("关闭标签页"),
+                  disabled: folderTabs.items.length === 1,
+                  action: () => closeTab(tabMenu.id),
+                },
+                {
+                  label: t("关闭其他标签页"),
+                  disabled: folderTabs.items.length === 1,
+                  action: () =>
+                    closeTabs(
+                      folderTabs.items
+                        .filter((tab) => tab.id !== tabMenu.id)
+                        .map((tab) => tab.id),
+                    ),
+                },
+                {
+                  label: t("关闭左侧标签页"),
+                  disabled: tabMenuIndex === 0,
+                  action: () =>
+                    closeTabs(
+                      folderTabs.items
+                        .slice(0, tabMenuIndex)
+                        .map((tab) => tab.id),
+                    ),
+                },
+                {
+                  label: t("关闭右侧标签页"),
+                  disabled: tabMenuIndex === folderTabs.items.length - 1,
+                  action: () =>
+                    closeTabs(
+                      folderTabs.items
+                        .slice(tabMenuIndex + 1)
+                        .map((tab) => tab.id),
+                    ),
+                },
+                {
+                  label: t("关闭所有标签页"),
+                  action: () =>
+                    closeTabs(
+                      folderTabs.items.map((tab) => tab.id),
+                      true,
+                    ),
+                },
+              ]}
+            />
           )}
           <div className="main-content" ref={contentRef}>
             {page.type === "folder" ? (

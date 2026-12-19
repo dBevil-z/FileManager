@@ -59,6 +59,24 @@ export function kindLabel(entry: Entry): string {
     )[entry.kind] || t("文件")
   );
 }
+// Match the backend's lexical path decoding without resolving symlinks or opaque byte tokens.
+export function normalizePath(path: string, home: string): string {
+  if (path.startsWith("fileos:bytes:")) return path;
+  const absolute =
+    path === "~"
+      ? home
+      : path.startsWith("~/")
+        ? home + path.slice(1)
+        : path.startsWith("/")
+          ? path
+          : home + "/" + path;
+  const parts: string[] = [];
+  for (const part of absolute.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  return "/" + parts.join("/");
+}
 export const isFolder = (entry: Entry) => entry.is_dir || entry.target_is_dir;
 export const basename = (path: string) =>
   path === "/"

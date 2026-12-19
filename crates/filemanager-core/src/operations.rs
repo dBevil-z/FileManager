@@ -451,6 +451,42 @@ pub fn operate(core: &Core, args: &Value) -> Result<Value> {
     )
 }
 
+pub fn create_document(core: &Core, args: &Value) -> Result<Value> {
+    let template = str_arg(args, "template")?;
+    let content: &[u8] = match template {
+        "docx" => include_bytes!("../templates/blank.docx"),
+        "xlsx" => include_bytes!("../templates/blank.xlsx"),
+        "pptx" => include_bytes!("../templates/blank.pptx"),
+        _ => return Err("不支持的文件模板".into()),
+    };
+    let parent = paths::decode(core, str_arg(args, "directory")?)?;
+    let name = str_arg(args, "name")?;
+    paths::check_name(name)?;
+    if !name.to_lowercase().ends_with(&format!(".{template}")) {
+        return Err(format!("文件名应以 .{template} 结尾"));
+    }
+    let path = parent.join(name);
+    if paths::existing(&path) {
+        return Err("同名文件已存在，请选择其他名称".into());
+    }
+    let mut staged = tempfile::Builder::new()
+        .prefix(".filemanager-")
+        .tempfile_in(&parent)
+        .map_err(err)?;
+    staged.write_all(content).map_err(err)?;
+    staged.as_file().sync_all().map_err(err)?;
+    let journal = Journal::begin(core, "新建文件")?;
+    let steps = vec![UndoStep::Remove {
+        path: paths::encode(&path),
+        fallback: Some(paths::encode(staged.path())),
+        fingerprint: fingerprint(staged.path())?,
+    }];
+    journal.record(&steps)?;
+    rename_noreplace(staged.path(), &path).map_err(err)?;
+    journal.finish(steps)?;
+    Ok(json!({"entry":files::entry(&path)?,"id":journal.id}))
+}
+
 pub fn create_folder(core: &Core, args: &Value) -> Result<Value> {
     let parent = paths::decode(core, str_arg(args, "parent")?)?;
     let name = str_arg(args, "name")?;

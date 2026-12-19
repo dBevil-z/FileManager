@@ -131,11 +131,13 @@ export type Settings = {
   editor: string;
   showTray: boolean;
   startAtLogin: boolean;
+  openShortcut: string;
   shelfShortcut: string;
   shelfOnDrag: boolean;
   shelfOnHover: boolean;
   sounds: boolean;
   shortcuts: Record<string, string>;
+  newFileTemplates: string[];
   indexWorkspaces: boolean;
   indexCollections: boolean;
   indexBookmarks: boolean;
@@ -243,11 +245,13 @@ export const defaultSettings: Settings = {
   editor: "code",
   showTray: true,
   startAtLogin: false,
+  openShortcut: "Control+Alt+E",
   shelfShortcut: "Control+Alt+Space",
   shelfOnDrag: true,
   shelfOnHover: true,
   sounds: false,
   shortcuts: {},
+  newFileTemplates: ["txt", "docx", "xlsx", "pptx", "md", "csv"],
   indexWorkspaces: true,
   indexCollections: true,
   indexBookmarks: true,

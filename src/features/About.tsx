@@ -231,6 +231,20 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
+              <h3>0.2.9 · FileManager</h3>
+              <ul>
+                <li>
+                  {t("目录标签支持复用、批量关闭和恢复，完整路径可点击跳转。")}
+                </li>
+                <li>
+                  {t("新增 Office 空白文档，可在设置中选择新建文件模板。")}
+                </li>
+                <li>
+                  {t(
+                    "新增全局打开窗口快捷键，优化右键子菜单、应用图标和缩略图资源占用。",
+                  )}
+                </li>
+              </ul>
               <h3>0.2.8 · FileManager</h3>
               <ul>
                 <li>

@@ -1,0 +1,120 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import { FileIcon } from "./FileIcon";
+import { desktop } from "../api";
+import { ViewMemory } from "../lib/view-memory";
+import type { Entry } from "../types";
+import { installViewDOM, mount, providers, settle } from "../test/view-ui";
+vi.mock("../api", () => ({
+  native: true,
+  desktop: vi.fn(),
+  request: vi.fn(),
+  mediaUrl: String,
+}));
+const entry = {
+  path: "/tmp/app.desktop",
+  name: "app.desktop",
+  extension: "desktop",
+  kind: "text",
+  modified: 1,
+  size: 100,
+  is_dir: false,
+} as Entry;
+beforeEach(() => {
+  installViewDOM();
+  vi.mocked(desktop).mockReset();
+});
+it("shows desktop icons even with thumbnails disabled and falls back when loading fails", async () => {
+  vi.mocked(desktop).mockResolvedValue("data:image/png;base64,icon");
+  const memory = new ViewMemory();
+  const ui = await mount(providers(memory, <FileIcon entry={entry} />));
+  expect(desktop).toHaveBeenCalledWith("file_icon", { path: entry.path });
+  expect(ui.container.querySelector("img")?.src).toBe(
+    "data:image/png;base64,icon",
+  );
+  await act(async () => {
+    ui.container.querySelector("img")!.dispatchEvent(new Event("error"));
+  });
+  expect(ui.container.querySelector(".document-icon")).not.toBeNull();
+  vi.mocked(desktop).mockRejectedValue(new Error("missing icon"));
+  await ui.render(
+    providers(
+      memory,
+      <FileIcon
+        entry={{ ...entry, path: "/tmp/other.desktop", name: "other.desktop" }}
+        thumbnail
+      />,
+    ),
+  );
+  await settle();
+  expect(ui.container.querySelector("img")).toBeNull();
+  expect(ui.container.querySelector(".document-icon")).not.toBeNull();
+});
+it("ignores responses from a desktop file that is no longer displayed", async () => {
+  let resolve!: (icon: string) => void;
+  vi.mocked(desktop).mockReturnValue(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  const memory = new ViewMemory();
+  const ui = await mount(providers(memory, <FileIcon entry={entry} />));
+  await ui.render(
+    providers(
+      memory,
+      <FileIcon
+        entry={{
+          ...entry,
+          path: "/tmp/readme.txt",
+          name: "readme.txt",
+          extension: "txt",
+        }}
+      />,
+    ),
+  );
+  await act(async () => {
+    resolve("data:image/png;base64,stale");
+  });
+  expect(ui.container.querySelector("img")).toBeNull();
+});
+
+it("releases an offscreen thumbnail and reloads it when visible again", async () => {
+  let callback!: IntersectionObserverCallback;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(fn: IntersectionObserverCallback) {
+        callback = fn;
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const { request } = await import("../api");
+  vi.mocked(request).mockResolvedValue({ thumbnail: "thumbnail-media-id" });
+  const image = {
+    ...entry,
+    name: "photo.png",
+    path: "/tmp/photo.png",
+    kind: "image",
+    extension: "png",
+  };
+  const ui = await mount(
+    providers(new ViewMemory(), <FileIcon entry={image} thumbnail />),
+  );
+  const visibility = (visible: boolean) =>
+    act(async () => {
+      callback(
+        [{ isIntersecting: visible } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+  await visibility(true);
+  expect(ui.container.querySelector("img")).not.toBeNull();
+  await visibility(false);
+  expect(ui.container.querySelector("img")).toBeNull();
+  await visibility(true);
+  expect(ui.container.querySelector("img")).not.toBeNull();
+});

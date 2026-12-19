@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import type { Entry } from "../types";
 import { useApp } from "../context";
-import { request, mediaUrl } from "../api";
+import { desktop, native, mediaUrl } from "../api";
 import { isFolder, kindColors } from "../lib/files";
 const icons: Record<string, typeof File> = {
   pdf: FileText,
@@ -114,10 +114,30 @@ export function FileIcon({
   const { settings, catalog } = useApp();
   const ref = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<PreviewData | null>(null);
+  const [desktopIcon, setDesktopIcon] = useState<string | null>(null);
+  useEffect(() => {
+    setDesktopIcon(null);
+    if (
+      !entry.name.toLowerCase().endsWith(".desktop") ||
+      entry.is_dir ||
+      !native
+    )
+      return;
+    let alive = true;
+    void desktop<string | null>("file_icon", { path: entry.path })
+      .then((icon) => {
+        if (alive) setDesktopIcon(icon);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [entry.path, entry.modified, entry.size]);
   const folder = isFolder(entry);
   useEffect(() => {
     setPreview(null);
     if (
+      entry.name.toLowerCase().endsWith(".desktop") ||
       !thumbnail ||
       settings.thumbnailMode === "icons" ||
       folder ||
@@ -135,16 +155,22 @@ export function FileIcon({
     )
       return;
     let alive = true;
-    const abort = new AbortController();
+    let abort: AbortController | null = null;
     const ob = new IntersectionObserver(
       (rows) => {
         if (rows[0]?.isIntersecting) {
-          ob.disconnect();
-          void loadPreview(entry, true, abort.signal)
+          if (abort) return;
+          const pending = new AbortController();
+          abort = pending;
+          void loadPreview(entry, true, pending.signal)
             .then((p) => {
-              if (alive) setPreview(p);
+              if (alive && !pending.signal.aborted) setPreview(p);
             })
             .catch(() => {});
+        } else {
+          abort?.abort();
+          abort = null;
+          setPreview(null);
         }
       },
       { rootMargin: "120px" },
@@ -152,7 +178,7 @@ export function FileIcon({
     if (ref.current) ob.observe(ref.current);
     return () => {
       alive = false;
-      abort.abort();
+      abort?.abort();
       ob.disconnect();
     };
   }, [
@@ -179,6 +205,14 @@ export function FileIcon({
           symbol={custom?.symbol}
           style={settings.folderStyle}
           small={!thumbnail}
+        />
+      ) : desktopIcon ? (
+        <img
+          className={`desktop-file-icon ${thumbnail ? "large" : ""}`}
+          src={desktopIcon}
+          alt=""
+          draggable={false}
+          onError={() => setDesktopIcon(null)}
         />
       ) : preview?.thumbnail ? (
         <img

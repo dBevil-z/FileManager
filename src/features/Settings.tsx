@@ -39,9 +39,17 @@ import { project, repository } from "../lib/project";
 import { UpdatePanel } from "./Updates";
 import { ResourcePanel } from "./Resources";
 import { shortcutDefaults, shortcutLabels, keyString } from "../lib/shortcuts";
+import { templates } from "../components/NewFileDialog";
 export function SettingsPage() {
   const app = useApp();
   const s = app.settings;
+  const openShortcut = useAsync(
+    () =>
+      native
+        ? desktop<boolean>("open_shortcut_registered")
+        : Promise.resolve(null),
+    [s.openShortcut],
+  );
   const apps = useAsync(
     () => desktop<{ id: string; path: string }[]>("apps"),
     [],
@@ -270,7 +278,7 @@ export function SettingsPage() {
         <Row
           title={t("记住浏览位置")}
           description={t(
-            "切换菜单后继续上次的目录、筛选和滚动位置，重启后也可恢复。",
+            "保留目录标签、筛选和滚动位置，重启后也可恢复；打开目录优先复用同路径标签，侧栏目录没有匹配标签则新建。",
           )}
         >
           <Toggle
@@ -357,7 +365,64 @@ export function SettingsPage() {
           </Button>
         </Row>
       </Section>
+      <Section title={t("新建文件类型")}>
+        <p className="muted new-file-hint">
+          {t("勾选后显示在右键新建菜单和新建文件窗口中。")}
+        </p>
+        <div className="new-file-options">
+          {templates.map((template) => (
+            <label className="check-label" key={template.id}>
+              <input
+                type="checkbox"
+                checked={s.newFileTemplates.includes(template.id)}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  void app
+                    .updateSettings((current) => ({
+                      newFileTemplates: checked
+                        ? [
+                            ...new Set([
+                              ...current.newFileTemplates,
+                              template.id,
+                            ]),
+                          ]
+                        : current.newFileTemplates.filter(
+                            (id) => id !== template.id,
+                          ),
+                    }))
+                    .catch(() => {});
+                }}
+              />
+              {t(template.label)}
+            </label>
+          ))}
+        </div>
+      </Section>
       <Section title={t("快捷键")}>
+        <Row
+          title={t("全局打开文件管理器")}
+          description={
+            <>
+              {t(
+                "应用需在后台运行；若系统已占用 Win+E，请改用其他组合键。Wayland 请在系统快捷键中绑定 filemanager。",
+              )}
+              {openShortcut.data === false && (
+                <>
+                  <br />
+                  <span role="status" className="danger-text">
+                    {t(
+                      "全局打开快捷键未启用，请更换组合键；Wayland 请在系统快捷键中绑定 filemanager。",
+                    )}
+                  </span>
+                </>
+              )}
+            </>
+          }
+        >
+          <button className="shortcut-key" onClick={() => setEditing("open")}>
+            {s.openShortcut}
+          </button>
+        </Row>
         {Object.entries(shortcutLabels).map(([id, label]) => (
           <Row key={id} title={t(label)}>
             <button className="shortcut-key" onClick={() => setEditing(id)}>
@@ -368,7 +433,11 @@ export function SettingsPage() {
         <Row title={t("恢复快捷键")}>
           <Button
             onClick={() =>
-              update({ shortcuts: {}, shelfShortcut: "Control+Alt+Space" })
+              update({
+                shortcuts: {},
+                openShortcut: "Control+Alt+E",
+                shelfShortcut: "Control+Alt+Space",
+              })
             }
           >
             {t("恢复默认")}
@@ -562,7 +631,7 @@ function Row({
   children,
 }: {
   title: string;
-  description?: string;
+  description?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -578,13 +647,16 @@ function Row({
 function ShortcutEditor({ id, close }: { id: string; close: () => void }) {
   const app = useApp();
   const [value, setValue] = useState(
-    id === "shelf"
-      ? app.settings.shelfShortcut
-      : app.settings.shortcuts[id] || shortcutDefaults[id],
+    id === "open"
+      ? app.settings.openShortcut
+      : id === "shelf"
+        ? app.settings.shelfShortcut
+        : app.settings.shortcuts[id] || shortcutDefaults[id],
   );
   const all = {
     ...shortcutDefaults,
     ...app.settings.shortcuts,
+    open: app.settings.openShortcut,
     shelf: app.settings.shelfShortcut,
   };
   const conflict = Object.entries(all).find(
@@ -601,13 +673,19 @@ function ShortcutEditor({ id, close }: { id: string; close: () => void }) {
             tone="primary"
             disabled={!value || !!conflict}
             onClick={async () => {
-              if (id === "shelf")
-                await app.updateSettings({ shelfShortcut: value });
-              else
-                await app.updateSettings({
-                  shortcuts: { ...app.settings.shortcuts, [id]: value },
-                });
-              close();
+              try {
+                if (id === "open")
+                  await app.updateSettings({ openShortcut: value });
+                else if (id === "shelf")
+                  await app.updateSettings({ shelfShortcut: value });
+                else
+                  await app.updateSettings({
+                    shortcuts: { ...app.settings.shortcuts, [id]: value },
+                  });
+                close();
+              } catch {
+                /* updateSettings displays the error. */
+              }
             }}
           >
             {t("保存")}
@@ -616,7 +694,13 @@ function ShortcutEditor({ id, close }: { id: string; close: () => void }) {
       }
     >
       <Field
-        label={id === "shelf" ? "Drop Shelf" : t(shortcutLabels[id])}
+        label={
+          id === "open"
+            ? t("全局打开文件管理器")
+            : id === "shelf"
+              ? "Drop Shelf"
+              : t(shortcutLabels[id])
+        }
         hint={t("点击输入框，然后按下组合键。")}
       >
         <input
@@ -633,9 +717,11 @@ function ShortcutEditor({ id, close }: { id: string; close: () => void }) {
       {conflict && (
         <p className="inline-warning">
           {t("这个组合键已分配给")}{" "}
-          {conflict[0] === "shelf"
-            ? "Drop Shelf"
-            : t(shortcutLabels[conflict[0]])}
+          {conflict[0] === "open"
+            ? t("全局打开文件管理器")
+            : conflict[0] === "shelf"
+              ? "Drop Shelf"
+              : t(shortcutLabels[conflict[0]])}
           。
         </p>
       )}

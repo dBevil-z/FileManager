@@ -3,6 +3,7 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { NewFileDialog } from "./NewFileDialog";
 import { request } from "../api";
+import { defaultSettings } from "../types";
 import { ViewMemory } from "../lib/view-memory";
 import {
   appContext,
@@ -29,7 +30,12 @@ async function select(node: HTMLSelectElement, value: string) {
   });
 }
 it("creates the selected template and reports the entry without opening another application", async () => {
-  const app = appContext();
+  const app = appContext({
+    settings: {
+      ...defaultSettings,
+      newFileTemplates: [...defaultSettings.newFileTemplates, "json"],
+    },
+  });
   const close = vi.fn(),
     created = vi.fn();
   const entry = { path: "/files/untitled.json", name: "untitled.json" };
@@ -81,4 +87,87 @@ it("keeps a custom name on template changes and lets a collision be corrected", 
     text: "# ",
   });
   expect(close).toHaveBeenCalledOnce();
+});
+
+it("starts with the template selected in the context submenu", async () => {
+  const ui = await mount(
+    providers(
+      new ViewMemory(),
+      <NewFileDialog
+        directory="/files"
+        initialTemplate="html"
+        close={vi.fn()}
+        created={vi.fn()}
+      />,
+      appContext({
+        settings: {
+          ...defaultSettings,
+          newFileTemplates: [...defaultSettings.newFileTemplates, "html"],
+        },
+      }),
+    ),
+  );
+  expect(ui.container.querySelector("select")?.value).toBe("html");
+  expect(ui.container.querySelector("input")?.value).toBe("untitled.html");
+  vi.mocked(request).mockResolvedValue({
+    entry: { path: "/files/untitled.html" },
+  });
+  await click(button(ui.container, "创建"));
+  expect(request).toHaveBeenCalledWith(
+    "create_text",
+    expect.objectContaining({
+      name: "untitled.html",
+      text: expect.stringContaining("<!doctype html>"),
+    }),
+  );
+});
+
+it.each(["docx", "xlsx", "pptx"])(
+  "creates a real %s template and requires a matching extension",
+  async (kind) => {
+    const ui = await mount(
+      providers(
+        new ViewMemory(),
+        <NewFileDialog
+          directory="/files"
+          initialTemplate={kind}
+          close={vi.fn()}
+          created={vi.fn()}
+        />,
+      ),
+    );
+    await input(ui.container.querySelector("input")!, "wrong.txt");
+    expect(button(ui.container, "创建").disabled).toBe(true);
+    await input(ui.container.querySelector("input")!, `report.${kind}`);
+    vi.mocked(request).mockResolvedValue({
+      entry: { path: `/files/report.${kind}` },
+    });
+    await click(button(ui.container, "创建"));
+    expect(request).toHaveBeenCalledWith("create_document", {
+      directory: "/files",
+      name: `report.${kind}`,
+      template: kind,
+    });
+  },
+);
+
+it("hides disabled templates in the dialog and prevents creation when all are disabled", async () => {
+  const memory = new ViewMemory();
+  const app = appContext();
+  const dialog = (
+    <NewFileDialog directory="/files" close={vi.fn()} created={vi.fn()} />
+  );
+  const ui = await mount(providers(memory, dialog, app));
+  expect(
+    [...ui.container.querySelectorAll("option")].map((o) => o.value),
+  ).toEqual(app.settings.newFileTemplates);
+  await ui.render(
+    providers(memory, dialog, {
+      ...app,
+      settings: { ...app.settings, newFileTemplates: [] },
+    }),
+  );
+  expect(button(ui.container, "创建").disabled).toBe(true);
+  await click(button(ui.container, "创建"));
+  expect(request).not.toHaveBeenCalled();
 });

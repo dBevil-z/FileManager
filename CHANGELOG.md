@@ -2,6 +2,14 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.2.9 — Directory tabs, Office templates and desktop refinements · 2026-12-19
+
+- Reuse directory tabs across entry points, retain intentional duplicates, and add close-other/left/right/all tab actions with closed-tab recovery.
+- Show full clickable breadcrumbs and improve current-folder context menus, nested New actions, keyboard navigation and edge placement.
+- Create valid blank Word/Excel/PowerPoint documents with undo and existing-file protection; configure visible office/text/code templates in Settings.
+- Add a configurable global main-window shortcut, minimized-window restoration and shortcut-conflict status, retaining system-owned keys and Wayland guidance.
+- Resolve native desktop-entry icons without executing launchers, release offscreen thumbnails and reduce default WebKit GPU painting workers while preserving explicit configuration.
+
 ## 0.2.8 — Updates, recovery and system overview · 2026-12-18
 
 - Redesign About This System with a device illustration, resource gauges and compact storage/details tabs; add hardware/session data and privacy-safe copyable summaries. Match verified Lenovo/Dell/Framework models to official images with a local illustration fallback; allow hiding the image area with a saved preference and omit image captions.

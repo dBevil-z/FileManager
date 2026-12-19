@@ -43,7 +43,7 @@ See the [feature matrix](docs/features.md) for implementation evidence and platf
 
 ### Continue where you left off
 
-Switching menus restores the last directory or detail page, along with filters, view controls, selection, and scroll position. Remote storage remembers the connection, Bucket, directory, and page. These positions also survive a restart; completed scan results remain available only while the backend retains them during the current run.
+Opening a directory reuses a tab at the same path, including Places, favourites, quick access, recent folders, folder navigation, and external requests. Sidebar directory links open a new tab if needed, preserving the original directory, filters, selection, and scroll position. The + button and Ctrl+T can still deliberately create a duplicate tab. Right-click a tab to close it, other tabs, tabs to either side, or all tabs. Closing all leaves a fresh Home tab; Ctrl+Shift+T restores closed directories one at a time. Other menus restore their last detail page, filters, view controls, selection, and scroll position. Remote storage remembers the connection, Bucket, directory, and page. These positions also survive a restart; completed scan results remain available only while the backend retains them during the current run.
 
 Use **Settings → Browsing and restore** to disable this behavior or reset menu positions. Inactive pages release their previews. Durable UI snapshots are limited to 256 KiB / 256 entries; remote list metadata is cached for at most four minutes, four locations, and 2 MiB. Credentials and server cursors are never written into UI snapshots.
 
@@ -77,8 +77,8 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.8_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.8_amd64.AppImage --appimage-extract-and-run`.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.9_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.9_amd64.AppImage --appimage-extract-and-run`.
 - Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 
 Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc baseline or guarantee every Linux distribution. `SHA256SUMS` and version-bound updater signatures accompany each release.
@@ -109,11 +109,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.8_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.9_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.2.8_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.8_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.9_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.9_amd64.AppImage
 ```
 
 Local source builds use `--no-sign` and do not require the maintainer signing key. Official releases are signed by the publishing workflow.
@@ -130,7 +130,7 @@ Choose one installation method to avoid duplicate launchers. Search for **FileMa
 | `Space`             | Quick preview             | `F2`             | Rename          |
 | `F5` / `F6`         | Copy / move between panes | `Ctrl+Alt+Space` | Drop Shelf      |
 
-Shortcuts can be customized in Settings. Global shortcuts and drag-and-drop depend on the desktop session; Wayland behavior is still being verified.
+Shortcuts can be customized in Settings. `Control+Alt+E` shows the main window while the app is running in the background; login startup is available in Settings. Win+E is commonly owned by Dolphin and is not taken over. Conflicts are shown as inactive in Settings, where you can choose another combination. On Wayland, bind `filemanager` in system shortcuts; a system binding can also launch the app when it is not running. Global shortcuts and drag-and-drop depend on the desktop session.
 
 ## Plugins
 
@@ -179,6 +179,8 @@ scripts/                   User installation and plugin packaging
 ## Performance and local data
 
 Version 0.2 separates thumbnails from detail previews, limits cache bytes and completed job results, serializes large image work, and releases idle Shelf/converter resources. One local post-install sample measured about **198 MiB PSS** for the complete application process tree. This is a measured example, not a fixed memory limit. The [validation record](docs/verification.md) describes the workload, RSS/PSS distinction, and remaining long-run checks.
+
+Linux uses one WebKit GPU painting worker by default while retaining hardware acceleration; an existing `WEBKIT_SKIA_GPU_PAINTING_THREADS` value is preserved. Thumbnails outside the viewport are released and restored from the bounded preview cache when scrolling back.
 
 New installations store data under `${XDG_DATA_HOME:-~/.local/share}/filemanager`. An existing `fileos/fileos.sqlite` is reused in place so catalogs and absolute undo backup paths remain valid. `FILEMANAGER_DATA_DIR` overrides storage; `FILEMANAGER_TEST_HOME` isolates test home/Trash paths.
 

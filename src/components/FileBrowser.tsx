@@ -62,7 +62,8 @@ import {
 import { FileIcon, SymbolGrid } from "./FileIcon";
 import { BatchToolsDialog } from "./BatchToolsDialog";
 import { TidyRules } from "./TidyRules";
-import { NewFileDialog } from "./NewFileDialog";
+import { NewFileDialog, templates } from "./NewFileDialog";
+import { Breadcrumbs } from "./Breadcrumbs";
 import { ArchiveDialog, canExtract } from "./ArchiveDialog";
 import {
   Badge,
@@ -106,6 +107,9 @@ export function FileBrowser({
   togglePreview,
 }: BrowserProps) {
   const app = useApp();
+  const newTemplates = templates.filter((template) =>
+    app.settings.newFileTemplates.includes(template.id),
+  );
   const scope = viewKey("folder", memoryKey, path);
   const [view, setView] = useViewState<View>(
     scope + ":view",
@@ -341,10 +345,12 @@ export function FileBrowser({
       }
     }
   }
-  function newFile() {
+  function newFile(template = newTemplates[0]?.id) {
+    if (!template) return;
     app.showModal(
       <NewFileDialog
         directory={path}
+        initialTemplate={template}
         close={() => app.showModal(null)}
         created={(entry) => setSelected([entry.path])}
       />,
@@ -485,7 +491,7 @@ export function FileBrowser({
     const key = (event: KeyboardEvent) => {
       if (
         (event.target as HTMLElement).closest(
-          'input,textarea,[contenteditable="true"],.modal,.peek-backdrop',
+          'input,textarea,[contenteditable="true"],.modal,.peek-backdrop,[role="menu"]',
         )
       )
         return;
@@ -571,12 +577,27 @@ export function FileBrowser({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [active, entries, selection, path, selected, width, size, view]);
+  function favourite(folder: string, name: string) {
+    void app
+      .updateCatalog((v) => ({
+        ...v,
+        favourites: [
+          ...v.favourites.filter((f) => f.path !== folder),
+          { id: crypto.randomUUID(), name, path: folder },
+        ],
+      }))
+      .catch((e) => app.notify(String(e), true));
+  }
   function context(event: React.MouseEvent, entry?: Entry) {
     event.preventDefault();
     event.stopPropagation();
     onActivate();
-    const items: Entry[] =
-      entry && !selected.includes(entry.path) ? [entry] : selection;
+    const items: Entry[] = entry
+      ? selected.includes(entry.path)
+        ? selection
+        : [entry]
+      : [];
+    if (!entry) setSelected([]);
     if (entry && !selected.includes(entry.path)) setSelected([entry.path]);
     const paths = items.map((e) => e.path);
     const target = entry || items[0];
@@ -725,18 +746,7 @@ export function FileBrowser({
                 {
                   label: t("加入收藏"),
                   icon: <Star size={15} />,
-                  action: () =>
-                    void app.updateCatalog((v) => ({
-                      ...v,
-                      favourites: [
-                        ...v.favourites.filter((f) => f.path !== target.path),
-                        {
-                          id: crypto.randomUUID(),
-                          name: target.name,
-                          path: target.path,
-                        },
-                      ],
-                    })),
+                  action: () => favourite(target.path, target.name),
                 },
                 {
                   label: t("颜色与符号…"),
@@ -789,15 +799,32 @@ export function FileBrowser({
         ]
       : [
           {
-            label: t("新建文件…"),
+            label: t("新建"),
             icon: <FilePlus2 size={15} />,
-            action: newFile,
+            children: [
+              {
+                label: t("文件夹"),
+                icon: <FolderPlus size={15} />,
+                key: "Ctrl N",
+                action: () => void newFolder(),
+              },
+              { separator: true, label: "" },
+              ...newTemplates.map((template) => ({
+                label: t(template.label),
+                action: () => newFile(template.id),
+              })),
+            ],
           },
           {
-            label: t("新建文件夹…"),
-            icon: <FolderPlus size={15} />,
-            key: "Ctrl N",
-            action: () => void newFolder(),
+            label: t("加入收藏"),
+            icon: <Star size={15} />,
+            action: () =>
+              favourite(path, basename(load.data?.display_path || path) || "/"),
+          },
+          {
+            label: t("复制路径"),
+            icon: <Link2 size={15} />,
+            action: () => void app.saveText(path),
           },
           {
             label: t("粘贴"),
@@ -1056,7 +1083,11 @@ export function FileBrowser({
           ))}
         </div>
         <span className="toolbar-separator" />
-        <IconButton label={t("新建文件…")} onClick={newFile}>
+        <IconButton
+          label={t("新建文件…")}
+          disabled={!newTemplates.length}
+          onClick={() => newFile()}
+        >
           <FilePlus2 size={16} />
         </IconButton>
         <IconButton
@@ -1385,6 +1416,7 @@ function PathBar({
   useEffect(() => setValue(path), [path]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).closest('[role="menu"]')) return;
       if (active && (e.ctrlKey || e.metaKey) && e.key === "l") {
         e.preventDefault();
         setEditing(true);
@@ -1412,26 +1444,6 @@ function PathBar({
     );
     return () => clearTimeout(localValue);
   }, [editing, value]);
-  const base = [...app.boot.places]
-    .filter(
-      (place) =>
-        place.path !== "/" &&
-        (path === place.path || path.startsWith(place.path + "/")),
-    )
-    .sort((a, b) => b.path.length - a.path.length)[0];
-  const opaque = path.startsWith("fileos:bytes:");
-  const tail = (base ? path.slice(base.path.length) : path)
-    .split("/")
-    .filter(Boolean);
-  const crumbs = opaque
-    ? [{ name: displayPath ? basename(displayPath) : t("目录"), path }]
-    : [
-        ...(base ? [{ name: t(base.name), path: base.path }] : []),
-        ...tail.map((name, i) => ({
-          name,
-          path: `${base?.path || ""}/${tail.slice(0, i + 1).join("/")}`,
-        })),
-      ];
   return (
     <div className="path-bar" onDoubleClick={() => setEditing(true)}>
       {editing ? (
@@ -1507,17 +1519,11 @@ function PathBar({
         </form>
       ) : (
         <>
-          <button title={t("文件系统")} onClick={() => onNavigate("/")}>
-            <LayoutGrid size={13} />
-          </button>
-          {crumbs.map((part) => (
-            <span key={part.path}>
-              <ChevronRight size={11} />
-              <button title={part.name} onClick={() => onNavigate(part.path)}>
-                {part.name}
-              </button>
-            </span>
-          ))}
+          <Breadcrumbs
+            path={path}
+            displayPath={displayPath}
+            onNavigate={onNavigate}
+          />
           <button
             className="path-edit"
             title={t("输入路径 (Ctrl L)")}

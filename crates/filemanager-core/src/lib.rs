@@ -134,6 +134,7 @@ impl Core {
                 | "plugin_install"
                 | "plugin_manage"
                 | "create_text"
+                | "create_document"
         );
         let _guard = if mutating {
             Some(self.mutation.lock().map_err(err)?)
@@ -237,6 +238,7 @@ impl Core {
                     &json!({"path":paths::encode(&path),"text":str_arg(&args,"text")?}),
                 )
             }
+            "create_document" => operations::create_document(self, &args),
             "operate" => operations::operate(self, &args),
             "batch_tools" => batch_tools::run(self, &args),
             "archive_inspect" => archives::inspect(self, &args),

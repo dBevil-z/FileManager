@@ -237,6 +237,25 @@ pub async fn action(
                 .await
                 .map_err(err)?
         }
+        "file_icon" => {
+            let path = paths::decode(&core, filemanager_core::str_arg(&args, "path")?)?;
+            if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_none_or(|ext| !ext.eq_ignore_ascii_case("desktop"))
+            {
+                return Ok(Value::Null);
+            }
+            // Parse only Icon; never launch commands from an untrusted desktop entry.
+            on_main(&app, move || desktop_icon(&path)).await
+        }
+        "open_shortcut_registered" => Ok(json!(
+            app.state::<NativeState>()
+                .registered_open_shortcut
+                .lock()
+                .map_err(err)?
+                .is_some()
+        )),
         "shelf_shortcut_local" => Ok(json!(
             app.state::<NativeState>()
                 .registered_shortcut
@@ -299,28 +318,93 @@ pub async fn action(
         }
     }
 }
-fn configure_shortcut(app: &tauri::AppHandle, settings: &Value) -> Result<()> {
+fn desktop_icon(path: &std::path::Path) -> Result<Value> {
+    let key = glib::KeyFile::new();
+    let metadata = std::fs::metadata(path).map_err(err)?;
+    if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+        return Ok(Value::Null);
+    }
+    key.load_from_file(path, glib::KeyFileFlags::NONE)
+        .map_err(err)?;
+    let name = key.string("Desktop Entry", "Icon").map_err(err)?;
+    let pixbuf = if std::path::Path::new(name.as_str()).is_absolute() {
+        let metadata = std::fs::metadata(name.as_str()).map_err(err)?;
+        if !metadata.is_file() || metadata.len() > 16 * 1024 * 1024 {
+            return Ok(Value::Null);
+        }
+        Some(
+            gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(name.as_str(), 64, 64, true)
+                .map_err(err)?,
+        )
+    } else {
+        gtk::IconTheme::default()
+            .ok_or("Icon theme unavailable")?
+            .load_icon(name.as_str(), 64, gtk::IconLookupFlags::FORCE_SIZE)
+            .map_err(err)?
+    };
+    let Some(pixbuf) = pixbuf else {
+        return Ok(Value::Null);
+    };
+    let png = pixbuf.save_to_bufferv("png", &[]).map_err(err)?;
+    Ok(json!(format!(
+        "data:image/png;base64,{}",
+        glib::base64_encode(&png)
+    )))
+}
+
+fn shortcut(settings: &Value, open: bool) -> &str {
+    settings[if open {
+        "openShortcut"
+    } else {
+        "shelfShortcut"
+    }]
+    .as_str()
+    .unwrap_or(if open {
+        "Control+Alt+E"
+    } else {
+        "Control+Alt+Space"
+    })
+}
+
+fn configure_shortcut(app: &tauri::AppHandle, settings: &Value, open: bool) -> Result<()> {
     let state = app.state::<NativeState>();
-    let mut registered = state.registered_shortcut.lock().map_err(err)?;
+    let mut registered = if open {
+        &state.registered_open_shortcut
+    } else {
+        &state.registered_shortcut
+    }
+    .lock()
+    .map_err(err)?;
     if gdk::Display::default().is_some_and(|display| display.type_().name().contains("Wayland")) {
+        if open {
+            return Err("Wayland 请在系统快捷键中绑定 filemanager".into());
+        }
         return Ok(());
     }
-    let shortcut = settings["shelfShortcut"]
-        .as_str()
-        .unwrap_or("Control+Alt+Space");
+    let shortcut = shortcut(settings, open);
     if registered.as_deref() == Some(shortcut) {
         return Ok(());
     }
     app.global_shortcut()
-        .on_shortcut(shortcut, |app, _, event| {
+        .on_shortcut(shortcut, move |app, _, event| {
             if event.state == ShortcutState::Pressed {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
-                    let _ = crate::shelf::toggle(&handle, true);
+                    if open {
+                        crate::integration::route(&handle, json!({}));
+                    } else {
+                        let _ = crate::shelf::toggle(&handle, true);
+                    }
                 });
             }
         })
-        .map_err(|e| format!("Drop Shelf 全局快捷键注册失败，请在设置中更换：{e}"))?;
+        .map_err(|e| {
+            eprintln!("Global shortcut {shortcut}: {e}");
+            format!(
+                "{} 全局快捷键 {shortcut} 已被占用或不可用，请在设置中更换组合键",
+                if open { "FileManager" } else { "Drop Shelf" }
+            )
+        })?;
     if let Some(old) = registered.replace(shortcut.to_owned()) {
         let _ = app.global_shortcut().unregister(old.as_str());
     }
@@ -384,7 +468,7 @@ fn configure_tray(app: &tauri::AppHandle, settings: &Value) -> Result<()> {
 pub fn initialize(app: &tauri::AppHandle, settings: Value) -> Vec<String> {
     let mut warnings = Vec::new();
     for result in [
-        configure_shortcut(app, &settings),
+        configure_shortcut(app, &settings, false),
         configure_tray(app, &settings),
         configure_autostart(app, &settings),
     ] {
@@ -392,6 +476,8 @@ pub fn initialize(app: &tauri::AppHandle, settings: Value) -> Vec<String> {
             warnings.push(e);
         }
     }
+    // Opening is optional; a desktop-owned key is reported in Settings, not on every startup.
+    let _ = configure_shortcut(app, &settings, true);
     if let Ok(mut current) = app.state::<NativeState>().settings.lock() {
         *current = settings;
     }
@@ -404,8 +490,14 @@ pub fn initialize(app: &tauri::AppHandle, settings: Value) -> Vec<String> {
 pub fn configure(app: &tauri::AppHandle, settings: Value) -> Result<()> {
     let state = app.state::<NativeState>();
     let before = state.settings.lock().map_err(err)?.clone();
-    if before["shelfShortcut"] != settings["shelfShortcut"] {
-        configure_shortcut(app, &settings)?;
+    if shortcut(&before, false) != shortcut(&settings, false) {
+        configure_shortcut(app, &settings, false)?;
+    }
+    if shortcut(&before, true) != shortcut(&settings, true) {
+        if let Err(error) = configure_shortcut(app, &settings, true) {
+            let _ = configure_shortcut(app, &before, false);
+            return Err(error);
+        }
     }
     if before["startAtLogin"] != settings["startAtLogin"] {
         configure_autostart(app, &settings)?;
@@ -639,8 +731,44 @@ fn read_file_clipboard(cb: &gtk::Clipboard) -> Result<Value> {
 mod tests {
     use super::*;
     #[test]
+    fn missing_shortcut_settings_match_explicit_defaults() {
+        let legacy = json!({"theme":"dark"});
+        let saved = json!({"theme":"light","openShortcut":"Control+Alt+E","shelfShortcut":"Control+Alt+Space"});
+        assert_eq!(shortcut(&legacy, true), shortcut(&saved, true));
+        assert_eq!(shortcut(&legacy, false), shortcut(&saved, false));
+        assert_ne!(
+            shortcut(&legacy, true),
+            shortcut(&json!({"openShortcut":"Super+E"}), true)
+        );
+    }
+
+    #[test]
     fn native_clipboard_formats_round_trip_without_touching_the_user_clipboard() {
         gtk::init().expect("GTK requires the desktop DISPLAY for this integration test");
+        let temp = tempfile::tempdir().unwrap();
+        let icon = temp.path().join("test.png");
+        std::fs::write(&icon, include_bytes!("../icons/32x32.png")).unwrap();
+        let entry = temp.path().join("test.desktop");
+        let marker = temp.path().join("must-not-execute");
+        std::fs::write(&entry, format!("[Desktop Entry]\nIcon={}\nExec=touch {}\n[Desktop Action Other]\nIcon=missing-icon\n", icon.display(), marker.display())).unwrap();
+        assert!(
+            desktop_icon(&entry)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,iVBOR")
+        );
+        assert!(!marker.exists());
+        std::fs::write(&entry, "[Desktop Entry]\nIcon=folder\n").unwrap();
+        assert!(
+            desktop_icon(&entry)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        std::fs::write(&entry, "[Desktop Entry]\nName=Missing icon\n").unwrap();
+        assert!(desktop_icon(&entry).is_err());
         let cb = gtk::Clipboard::get(&gdk::Atom::intern("FILEMANAGER_ISOLATED_TEST_SELECTION"));
         let path = std::path::PathBuf::from("/tmp/中文 ' quote\n.txt");
         let uri = url::Url::from_file_path(&path).unwrap().to_string();

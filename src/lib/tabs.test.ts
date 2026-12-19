@@ -91,8 +91,97 @@ it("bounds closed history and does not consume it at the open-tab limit", () => 
     state = tabsReducer(state, {
       type: "open",
       id: "new-" + index,
-      path: "/new",
+      path: "/new/" + index,
     });
   expect(tabsReducer(state, { type: "reopen", id: "full" })).toBe(state);
   expect(state.closed).toHaveLength(12);
+});
+
+it("reuses an existing directory when navigating and opening from another entry", () => {
+  const state = restoreTabs(
+    [
+      { id: "a", path: "/a" },
+      { id: "b", path: "/b" },
+    ],
+    "a",
+    "/",
+  );
+  for (const action of [
+    { type: "navigate" as const, path: "/b" },
+    { type: "open" as const, id: "new", path: "/b" },
+  ]) {
+    const next = tabsReducer(state, action);
+    expect(next.active).toBe("b");
+    expect(next.items).toEqual(state.items);
+  }
+});
+
+it.each([
+  [["a", "b"], ["c", "d"], "c"],
+  [["c", "d"], ["a", "b"], "b"],
+  [["a", "c", "d"], ["b"], "b"],
+])(
+  "closes a group and keeps or selects an adjacent active tab",
+  (ids, remaining, active) => {
+    const state = restoreTabs(
+      ["a", "b", "c", "d"].map((id) => ({ id, path: "/" + id })),
+      "b",
+      "/",
+    );
+    const next = tabsReducer(state, { type: "close-many", ids });
+    expect(next.items.map((tab) => tab.id)).toEqual(remaining);
+    expect(next.active).toBe(active);
+    expect(next.closed?.map((tab) => tab.id)).toEqual(ids);
+    const reopened = tabsReducer(next, { type: "reopen", id: "restored" });
+    expect(reopened.items.at(-1)?.path).toBe("/" + ids.at(-1));
+  },
+);
+
+it("closes every tab into a fresh fallback and keeps the old tabs reopenable", () => {
+  const state = restoreTabs(
+    [
+      { id: "a", path: "/a" },
+      { id: "b", path: "/b" },
+    ],
+    "a",
+    "/",
+  );
+  const ids = ["a", "b"];
+  const fallback = { id: "home", path: "/home" };
+  expect(tabsReducer(state, { type: "close-many", ids })).toBe(state);
+  const next = tabsReducer(state, { type: "close-many", ids, fallback });
+  expect(next.items).toEqual([fallback]);
+  expect(next.active).toBe("home");
+  expect(next.closed).toEqual(state.items);
+  expect(tabsReducer(next, { type: "close-many", ids: ["missing"] })).toBe(
+    next,
+  );
+});
+
+it("keeps explicit duplicate tabs and reuses matching directories at the tab limit", () => {
+  let state = restoreTabs(null, null, "/home");
+  state = tabsReducer(state, {
+    type: "duplicate",
+    id: "duplicate",
+    path: "/home",
+  });
+  expect(state.items).toHaveLength(2);
+  expect(state.active).toBe("duplicate");
+  expect(
+    tabsReducer(state, { type: "open", id: "ignored", path: "/home" }).active,
+  ).toBe("duplicate");
+  for (let i = 0; i < 10; i++)
+    state = tabsReducer(state, { type: "open", id: String(i), path: "/" + i });
+  const reused = tabsReducer(state, {
+    type: "open",
+    id: "ignored",
+    path: "/home",
+  });
+  expect(reused.items).toEqual(state.items);
+  expect(reused.active).toBe("initial");
+  state = { ...state, closed: [{ id: "closed", path: "/home" }] };
+  const reopened = tabsReducer(state, { type: "reopen", id: "ignored" });
+  expect(reopened.items).toEqual(state.items);
+  expect(reopened.active).toBe("initial");
+  expect(reopened.closed).toEqual([]);
 });

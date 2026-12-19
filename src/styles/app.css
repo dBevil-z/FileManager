@@ -338,6 +338,68 @@
   color: var(--muted);
   font-size: 10px;
 }
+.new-file-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  padding: 16px 18px;
+}
+.new-file-options > .check-label {
+  margin: 0;
+  padding: 5px 0;
+}
+.new-file-hint {
+  padding: 14px 18px 0;
+  margin: 0;
+}
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+.breadcrumbs > span {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+}
+.breadcrumbs button {
+  flex-shrink: 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+.breadcrumbs button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.breadcrumbs button[aria-current] {
+  color: var(--text);
+}
+.app-toolbar > .breadcrumbs {
+  flex: 0 1 auto;
+  margin-left: 10px;
+  font-size: 12px;
+}
+.path-bar > .breadcrumbs {
+  flex: 1;
+}
+.path-bar .path-edit:focus-visible {
+  opacity: 1;
+}
+.desktop-file-icon {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+.desktop-file-icon.large {
+  width: 64px;
+  height: 64px;
+}
 .path-bar {
   min-height: 31px;
   height: 31px;

@@ -14,6 +14,7 @@ pub struct NativeState {
     tray_actions: Mutex<std::collections::HashMap<String, Value>>,
     pending_route: Mutex<Option<Value>>,
     registered_shortcut: Mutex<Option<String>>,
+    registered_open_shortcut: Mutex<Option<String>>,
     startup_warnings: Mutex<Vec<String>>,
 }
 
@@ -71,11 +72,20 @@ fn data_dir() -> PathBuf {
             }
         })
 }
-pub fn run() {
+fn configure_process() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 2);
     }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
+        // Before GTK starts threads: retain GPU rendering without a second GL resource cache.
+        unsafe { std::env::set_var("WEBKIT_SKIA_GPU_PAINTING_THREADS", "1") };
+    }
+}
+
+pub fn run() {
+    configure_process();
     let args = integration::arguments();
     if integration::static_cli(&args) {
         return;
@@ -173,4 +183,38 @@ pub fn run() {
     builder
         .run(tauri::generate_context!())
         .expect("FileManager desktop runtime");
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod process_tests {
+    #[test]
+    fn graphics_defaults_preserve_explicit_environment() {
+        const KEY: &str = "WEBKIT_SKIA_GPU_PAINTING_THREADS";
+        if std::env::var_os("FILEMANAGER_TEST_GRAPHICS_CHILD").is_some() {
+            super::configure_process();
+            println!("graphics-threads={}", std::env::var(KEY).unwrap());
+            return;
+        }
+        // Each check runs before any GTK threads, without mutating the test runner's environment.
+        for inherited in [None, Some("3")] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "--exact",
+                    "process_tests::graphics_defaults_preserve_explicit_environment",
+                    "--nocapture",
+                ])
+                .env("FILEMANAGER_TEST_GRAPHICS_CHILD", "1")
+                .env_remove(KEY);
+            if let Some(value) = inherited {
+                command.env(KEY, value);
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stdout)
+                    .contains(&format!("graphics-threads={}", inherited.unwrap_or("1")))
+            );
+        }
+    }
 }

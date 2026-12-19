@@ -32,7 +32,9 @@ export type AppContextValue = {
   openTab: (path: string) => void;
   navigate: (page: Page) => void;
   updateCatalog: (change: (value: Catalog) => Catalog) => Promise<void>;
-  updateSettings: (change: Partial<Settings>) => Promise<void>;
+  updateSettings: (
+    change: Partial<Settings> | ((value: Settings) => Partial<Settings>),
+  ) => Promise<void>;
   notify: (message: string, error?: boolean) => void;
   prompt: (
     title: string,

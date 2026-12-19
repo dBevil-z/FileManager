@@ -135,7 +135,7 @@ const lastDirectory = () =>
     path: string;
   };
 
-it("resumes nested local folders, visible filters, selection, scroll and session after switching menus", async () => {
+it("opens place roots in separate tabs and preserves the original directory state", async () => {
   const ui = await mount(<App />);
   await deep(ui.container);
   await click(button(ui.container, "筛选文件 (Ctrl F)"));
@@ -152,6 +152,18 @@ it("resumes nested local folders, visible filters, selection, scroll and session
   await click(button(ui.container.querySelector(".sidebar")!, "文档"));
   expect(lastDirectory().path).toBe("/home/demo/Documents");
   await click(button(ui.container.querySelector(".sidebar")!, "下载"));
+  expect(lastDirectory().path).toBe(download);
+  expect(ui.container.querySelectorAll('[role="tab"]')).toHaveLength(3);
+  await click(button(ui.container.querySelector(".sidebar")!, "文档"));
+  expect(lastDirectory().path).toBe("/home/demo/Documents");
+  await click(button(ui.container.querySelector(".sidebar")!, "下载"));
+  expect(lastDirectory().path).toBe(download);
+  expect(ui.container.querySelectorAll('[role="tab"]')).toHaveLength(3);
+  await click(
+    ui.container.querySelector(
+      `[role="tab"][title="${download}/projects/assets"]`,
+    ),
+  );
   expect(lastDirectory().path).toBe(download + "/projects/assets");
   expect(
     ui.container.querySelector<HTMLInputElement>(".browser-filter input")
@@ -247,17 +259,23 @@ it("keeps the unsaved Markdown guard and returns to its parent directory", async
     "dblclick",
   );
   await input(ui.container.querySelector("textarea")!, "# Unsaved test draft");
+  const previousTabs = session.folderTabs;
   await click(button(ui.container.querySelector(".sidebar")!, "文档"));
   expect(ui.container.textContent).toContain("文稿尚未保存");
   await click(button(document.body, "取消"));
+  expect(session.folderTabs).toEqual(previousTabs);
   expect(ui.container.querySelector("textarea")?.value).toBe(
     "# Unsaved test draft",
   );
   await click(button(ui.container.querySelector(".sidebar")!, "文档"));
   await click(button(document.body, "确认"));
   expect(lastDirectory().path).toBe("/home/demo/Documents");
+  expect(session.folderTabs).toEqual([
+    ...(previousTabs as object[]),
+    expect.objectContaining({ path: "/home/demo/Documents" }),
+  ]);
   await click(button(ui.container.querySelector(".sidebar")!, "下载"));
-  expect(lastDirectory().path).toBe(download + "/projects/assets");
+  expect(lastDirectory().path).toBe(download);
   expect(ui.container.querySelector("textarea")).toBeNull();
   await settle();
   await ui.unmount();
@@ -397,4 +415,340 @@ it("persists the device image preference independently of navigation memory", as
     restored.container.querySelector(".system-device-story.without-image"),
   ).toBeNull();
   expect(restored.container.querySelector("figcaption")).toBeNull();
+});
+
+it("keeps both template choices when the second click happens before the first save finishes", async () => {
+  const original = rpc.getMockImplementation()!;
+  let release!: () => void;
+  const firstSave = new Promise<void>((done) => {
+    release = done;
+  });
+  let saves = 0;
+  rpc.mockImplementation(async (op, args: any) => {
+    if (op === "catalog_save" && args.namespace === "settings" && saves++ === 0)
+      await firstSave;
+    return original(op, args);
+  });
+  const ui = await mount(<App />);
+  await click(button(ui.container.querySelector(".sidebar")!, "设置"));
+  const options = [
+    ...ui.container.querySelectorAll<HTMLInputElement>(
+      ".new-file-options input",
+    ),
+  ];
+  const option = (name: string) =>
+    options.find((input) => input.parentElement!.textContent?.trim() === name)!;
+  await act(async () => {
+    option("Python").click();
+    option("JavaScript").click();
+  });
+  await act(async () => {
+    release();
+  });
+  await settle();
+  const settings = rpc.mock.calls
+    .filter(
+      ([op, args]) => op === "catalog_save" && args?.namespace === "settings",
+    )
+    .at(-1)![1]!.data as Settings;
+  expect(settings.newFileTemplates).toContain("py");
+  expect(settings.newFileTemplates).toContain("js");
+  expect(option("Python").checked).toBe(true);
+  expect(option("JavaScript").checked).toBe(true);
+});
+
+it("reuses the active matching place tab and respects the tab limit without replacing a directory", async () => {
+  data.session.data = {
+    page: { type: "folder", path: download + "/projects/assets" },
+    folderTabs: Array.from({ length: 12 }, (_, i) => ({
+      id: String(i),
+      path:
+        i === 0
+          ? download + "/projects/assets"
+          : i === 1
+            ? "/home/demo/Documents"
+            : "/tmp/folder" + i,
+    })),
+    activeTab: "0",
+  };
+  const ui = await mount(<App />);
+  await click(button(ui.container.querySelector(".sidebar")!, "文档"));
+  expect(lastDirectory().path).toBe("/home/demo/Documents");
+  expect(ui.container.querySelectorAll('[role="tab"]')).toHaveLength(12);
+  const previousTabs = session.folderTabs;
+  await click(button(ui.container.querySelector(".sidebar")!, "主目录"));
+  expect(lastDirectory().path).toBe("/home/demo/Documents");
+  expect(session.folderTabs).toEqual(previousTabs);
+  expect(ui.container.textContent).toContain("最多打开 12 个标签页");
+});
+
+it("opens every standard place at its own root and reuses its existing tab", async () => {
+  data.places = [
+    { id: "home", name: "主目录", path: "/home/demo" },
+    { id: "desktop", name: "桌面", path: "/home/demo/Desktop" },
+    { id: "documents", name: "文档", path: "/home/demo/Documents" },
+    { id: "downloads", name: "下载", path: download },
+    { id: "pictures", name: "图片", path: "/home/demo/Pictures" },
+    { id: "music", name: "音乐", path: "/home/demo/Music" },
+    { id: "videos", name: "视频", path: "/home/demo/Videos" },
+  ];
+  const ui = await mount(<App />);
+  await deep(ui.container);
+  for (const place of data.places) {
+    await click(button(ui.container.querySelector(".sidebar")!, place.name));
+    expect(lastDirectory().path).toBe(place.path);
+  }
+  expect(ui.container.querySelectorAll('[role="tab"]')).toHaveLength(8);
+  for (const place of data.places) {
+    await click(button(ui.container.querySelector(".sidebar")!, place.name));
+    expect(lastDirectory().path).toBe(place.path);
+  }
+  expect(ui.container.querySelectorAll('[role="tab"]')).toHaveLength(8);
+});
+
+it("keeps the selected duplicate place tab and leaves tabs intact when navigation is cancelled", async () => {
+  data.session.data = {
+    page: { type: "folder", path: download },
+    folderTabs: [
+      { id: "first", path: download },
+      { id: "second", path: download },
+      { id: "documents", path: "/home/demo/Documents" },
+    ],
+    activeTab: "second",
+  };
+  const ui = await mount(<App />);
+  await click(button(ui.container.querySelector(".sidebar")!, "下载"));
+  expect(session.activeTab).toBe("second");
+  await deep(ui.container);
+  await click(
+    ui.container.querySelector('[data-path$="/notes.md"]'),
+    "dblclick",
+  );
+  await input(ui.container.querySelector("textarea")!, "# Unsaved");
+  const previousTabs = session.folderTabs;
+  await click(button(ui.container.querySelector(".sidebar")!, "文档"));
+  await click(button(document.body, "取消"));
+  expect(session.folderTabs).toEqual(previousTabs);
+  expect(session.activeTab).toBe("second");
+  expect(ui.container.querySelector("textarea")?.value).toBe("# Unsaved");
+});
+
+it("reuses directory tabs from favourites, quick access, folder opening, breadcrumbs and recent folders", async () => {
+  const projects = download + "/projects";
+  const assets = projects + "/assets";
+  data.catalog.data!.favourites = [
+    { id: "project", name: "项目收藏", path: projects },
+  ];
+  data.catalog.data!.quickAccess = [assets];
+  data.session.data = {
+    page: { type: "folder", path: download },
+    folderTabs: [
+      { id: "downloads", path: download },
+      { id: "projects", path: projects },
+      { id: "assets", path: assets },
+    ],
+    activeTab: "downloads",
+    recentFolders: [projects],
+  };
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args: any = {}) =>
+    op === "file_info" ? (entry(args.path) as any) : original(op, args),
+  );
+  const ui = await mount(<App />);
+  const tabs = session.folderTabs;
+  await click(button(ui.container.querySelector(".sidebar")!, "项目收藏"));
+  expect(session.activeTab).toBe("projects");
+  await click(button(ui.container.querySelector(".sidebar")!, "assets"));
+  expect(session.activeTab).toBe("assets");
+  await click(
+    ui.container.querySelector(
+      `.app-toolbar .breadcrumbs button[title="${download}"]`,
+    ),
+  );
+  expect(session.activeTab).toBe("downloads");
+  await click(
+    ui.container.querySelector(`[data-path="${projects}"]`),
+    "dblclick",
+  );
+  expect(session.activeTab).toBe("projects");
+  await click(button(ui.container.querySelector(".sidebar")!, "下载"));
+  await click(
+    ui.container.querySelector(`[data-path="${projects}"]`),
+    "contextmenu",
+  );
+  await click(
+    button(ui.container.querySelector('[role="menu"]')!, "在新标签页打开"),
+  );
+  expect(session.activeTab).toBe("projects");
+  await click(button(ui.container.querySelector(".sidebar")!, "下载"));
+  await click(button(ui.container, "最近访问目录"));
+  await click(
+    ui.container.querySelector(
+      `[role="dialog"] button.job-link[title="${projects}"]`,
+    ),
+  );
+  expect(session.activeTab).toBe("projects");
+  expect(session.folderTabs).toEqual(tabs);
+});
+
+it.each([
+  ["关闭其他标签页", ["b"], "b"],
+  ["关闭左侧标签页", ["b", "c", "d"], "c"],
+  ["关闭右侧标签页", ["a", "b"], "b"],
+  ["关闭所有标签页", null, null],
+])(
+  "supports %s on the clicked tab and allows reopening",
+  async (label, remaining, active) => {
+    data.session.data = {
+      page: { type: "folder", path: "/tmp/c" },
+      folderTabs: ["a", "b", "c", "d"].map((id) => ({
+        id,
+        path: "/tmp/" + id,
+      })),
+      activeTab: "c",
+    };
+    const ui = await mount(<App />);
+    await click(
+      ui.container.querySelector('[role="tab"][title="/tmp/b"]'),
+      "contextmenu",
+    );
+    expect(session.activeTab).toBe("c");
+    await click(button(ui.container.querySelector('[role="menu"]')!, label));
+    const tabs = session.folderTabs as { id: string; path: string }[];
+    if (remaining) {
+      expect(tabs.map((tab) => tab.id)).toEqual(remaining);
+      expect(session.activeTab).toBe(active);
+    } else {
+      expect(tabs).toEqual([{ id: expect.any(String), path: data.home }]);
+      expect(session.activeTab).toBe(tabs[0].id);
+    }
+    expect(ui.container.querySelector('[role="menu"]')).toBeNull();
+    expect(lastDirectory().path).toBe(
+      tabs.find((tab) => tab.id === session.activeTab)!.path,
+    );
+    await click(button(ui.container, "恢复关闭的标签页 (Ctrl Shift T)"));
+    expect(ui.container.querySelectorAll('[role="tab"]')).toHaveLength(
+      tabs.length + 1,
+    );
+  },
+);
+
+it("disables empty tab ranges and supports the keyboard context menu", async () => {
+  const ui = await mount(<App />);
+  const tab = ui.container.querySelector('[role="tab"]')!;
+  await act(async () => {
+    tab.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "F10",
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await settle();
+  const menu = ui.container.querySelector('[role="menu"]')!;
+  for (const label of [
+    "关闭标签页",
+    "关闭其他标签页",
+    "关闭左侧标签页",
+    "关闭右侧标签页",
+  ])
+    expect(button(menu, label).disabled).toBe(true);
+  expect(button(menu, "关闭所有标签页").disabled).toBe(false);
+});
+
+it.each(["/home/demo/Downloads/", "~/Downloads", "Downloads/./../Downloads"])(
+  "normalizes %s from the path bar before matching tabs",
+  async (alias) => {
+    data.session.data = {
+      page: { type: "folder", path: "/tmp/other" },
+      folderTabs: [
+        { id: "downloads", path: download },
+        { id: "other", path: "/tmp/other" },
+      ],
+      activeTab: "other",
+    };
+    const ui = await mount(<App />);
+    await click(ui.container.querySelector(".path-bar"), "dblclick");
+    await input(ui.container.querySelector(".path-bar input")!, alias);
+    await act(async () => {
+      ui.container
+        .querySelector(".path-bar form")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+    await settle();
+    expect(session.activeTab).toBe("downloads");
+    expect(session.page).toEqual({ type: "folder", path: download });
+    expect(session.folderTabs).toEqual([
+      { id: "downloads", path: download },
+      { id: "other", path: "/tmp/other" },
+    ]);
+  },
+);
+
+it("keeps menu keyboard events out of file selection, navigation and tab shortcuts", async () => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args: any = {}) => {
+    const result = (await original(op, args)) as any;
+    if (op === "list_directory" && args.path === download) {
+      result.entries.push(entry(download + "/z-other"));
+      result.total = result.entries.length;
+    }
+    return result;
+  });
+  const ui = await mount(<App />);
+  await click(ui.container.querySelector(`[data-path="${download}/projects"]`));
+  await click(ui.container.querySelector('[role="tab"]'), "contextmenu");
+  const menu = ui.container.querySelector('[role="menu"]')!;
+  await act(async () => {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(
+    ui.container
+      .querySelector(`[data-path="${download}/projects"]`)
+      ?.getAttribute("aria-selected"),
+  ).toBe("true");
+  const enter = new KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => {
+    document.activeElement!.dispatchEvent(enter);
+  });
+  expect(enter.defaultPrevented).toBe(false);
+  expect(session.page).toEqual({ type: "folder", path: download });
+  await act(async () => {
+    button(menu, "关闭所有标签页").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "t",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(ui.container.querySelectorAll('[role="tab"]')).toHaveLength(1);
+  expect(ui.container.querySelector('[role="menu"]')).not.toBeNull();
+  await act(async () => {
+    button(menu, "关闭所有标签页").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "l",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(ui.container.querySelector(".path-bar input")).toBeNull();
 });

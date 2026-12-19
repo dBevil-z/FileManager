@@ -45,7 +45,7 @@
 
 ### 继续上次浏览
 
-切换菜单后恢复上次的目录或详情页，以及筛选、视图、选择和滚动位置。远程存储还会记住连接、Bucket、目录和页码。位置可在重启后继续恢复；清理扫描结果只在本次运行内、后端仍保留结果时恢复。
+打开目录时会优先复用停留在同一路径的标签，包括侧栏位置、收藏、快速访问、最近目录、文件夹打开和外部唤起。侧栏目录入口没有匹配标签时新建标签，保留原标签的目录、筛选、选择和滚动位置；“+ / Ctrl+T”仍可主动新建同路径标签。标签右键支持关闭当前、其他、左侧、右侧和全部标签；关闭全部后留下一个新的主目录标签，Ctrl+Shift+T 可逐个恢复关闭的目录。其他菜单继续恢复上次的详情页、筛选、视图、选择和滚动位置。远程存储还会记住连接、Bucket、目录和页码。位置可在重启后继续恢复；清理扫描结果只在本次运行内、后端仍保留结果时恢复。
 
 在 **设置 → 浏览与恢复** 中可关闭记忆或重置各菜单位置。离开页面仍释放预览；持久化状态最多 256 KiB / 256 项，远程列表元数据最多缓存四分钟、四个位置和 2 MiB。凭据与服务端游标不会写入界面状态快照。
 
@@ -79,8 +79,8 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.8_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.8_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.9_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.9_amd64.AppImage --appimage-extract-and-run`。
 - 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本；可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
@@ -111,11 +111,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.8_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.9_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.2.8_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.8_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.9_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.9_amd64.AppImage
 ```
 
 本地源码构建使用 `--no-sign`，无需维护者私钥；正式发行版由发布工作流签名。
@@ -127,12 +127,12 @@ chmod +x target/release/bundle/appimage/FileManager_0.2.8_amd64.AppImage
 | 快捷键              | 操作                | 快捷键           | 操作       |
 | ------------------- | ------------------- | ---------------- | ---------- |
 | `Ctrl+T` / `Ctrl+W` | 新建 / 关闭目录标签 | `Ctrl+Tab`       | 下一标签   |
-| `Ctrl+Shift+T` | 恢复最近关闭的目录标签 | | |
+| `Ctrl+Shift+T` | 恢复最近关闭的目录标签 | `Ctrl+Alt+E` | 全局打开窗口 |
 | `Ctrl+K`            | 快速切换            | `Ctrl+L`         | 输入路径   |
 | `Space`             | 快速预览            | `F2`             | 重命名     |
 | `F5` / `F6`         | 跨栏复制 / 移动     | `Ctrl+Alt+Space` | Drop Shelf |
 
-可在设置中修改快捷键。全局快捷键与跨应用拖放依赖桌面会话，Wayland 行为仍在验证中。
+可在设置中修改快捷键。`Ctrl+Alt+E` 需要应用在后台运行，可配合登录启动使用；`Win+E` 通常由 Dolphin 占用，不会自动接管；快捷键冲突会在设置中显示未启用，可在那里更换组合键。Wayland 请在系统快捷键中将所需组合键绑定到 `filemanager`，也可在应用未运行时启动它。全局快捷键与跨应用拖放依赖桌面会话。
 
 ## 插件
 
@@ -181,6 +181,8 @@ scripts/                   用户安装与插件打包
 ## 性能与本地数据
 
 0.2 将缩略图和详情预览分离，限制缓存字节与已完成任务结果，串行处理大图，并释放闲置 Shelf/转换器资源。一组本机安装后采样的完整进程树约为 **198 MiB PSS**；这是具体测量，并非固定内存上限。[验证记录](docs/verification.zh-CN.md)说明了测试负载、RSS/PSS 差异和长期观察范围。
+
+Linux 默认使用一个 WebKit GPU 绘制线程并保留硬件加速；已有的 `WEBKIT_SKIA_GPU_PAINTING_THREADS` 环境配置会保留。离开视口的缩略图会释放，滚回时从有上限的预览缓存恢复。
 
 新安装的数据位于 `${XDG_DATA_HOME:-~/.local/share}/filemanager`。检测到旧版 `fileos/fileos.sqlite` 时原位复用，以保持目录集合与绝对撤销备份路径有效。`FILEMANAGER_DATA_DIR` 覆盖状态目录；`FILEMANAGER_TEST_HOME` 用于隔离测试 Home/Trash。
 

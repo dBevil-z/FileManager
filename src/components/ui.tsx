@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import {
   useEffect,
+  useState,
   useRef,
   useId,
   Children,
@@ -9,7 +10,14 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { X, LoaderCircle, AlertCircle, ChevronDown, Check } from "lucide-react";
+import {
+  X,
+  LoaderCircle,
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  Check,
+} from "lucide-react";
 export function IconButton({
   children,
   label,
@@ -185,19 +193,31 @@ export type MenuItem = {
   disabled?: boolean;
   action?: () => void;
   separator?: boolean;
+  children?: MenuItem[];
 };
 export function Menu({
   items,
   x,
   y,
   close,
+  autoFocus = false,
+  anchorLeft,
 }: {
   items: MenuItem[];
   x: number;
   y: number;
   close: () => void;
+  autoFocus?: boolean;
+  anchorLeft?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [submenu, setSubmenu] = useState<{
+    index: number;
+    x: number;
+    y: number;
+    left: number;
+    focus: boolean;
+  } | null>(null);
   useEffect(() => {
     const click = () => close();
     window.addEventListener("pointerdown", click);
@@ -211,9 +231,17 @@ export function Menu({
     window.addEventListener("keydown", k);
     const box = ref.current?.getBoundingClientRect();
     if (box && ref.current) {
-      ref.current.style.left = `${Math.max(8, Math.min(x, window.innerWidth - box.width - 8))}px`;
+      const left =
+        anchorLeft != null && x + box.width > window.innerWidth - 8
+          ? anchorLeft - box.width
+          : x;
+      ref.current.style.left = `${Math.max(8, Math.min(left, window.innerWidth - box.width - 8))}px`;
       ref.current.style.top = `${Math.max(8, Math.min(y, window.innerHeight - box.height - 8))}px`;
     }
+    if (autoFocus)
+      ref.current
+        ?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+        ?.focus();
     return () => {
       window.removeEventListener("pointerdown", click);
       window.removeEventListener("keydown", k);
@@ -226,6 +254,32 @@ export function Menu({
       className="context-menu"
       style={{ left: x, top: y }}
       onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (
+          e.target instanceof HTMLElement &&
+          e.target.closest('[role="menu"]') !== ref.current
+        )
+          return;
+        if (e.key === "ArrowLeft" && autoFocus) {
+          e.preventDefault();
+          close();
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const buttons = [
+            ...ref.current!.querySelectorAll<HTMLButtonElement>(
+              ":scope > button:not(:disabled)",
+            ),
+          ];
+          const index = buttons.indexOf(
+            document.activeElement as HTMLButtonElement,
+          );
+          buttons[
+            (index + (e.key === "ArrowDown" ? 1 : buttons.length - 1)) %
+              buttons.length
+          ]?.focus();
+        }
+      }}
     >
       {items.map((item, i) =>
         item.separator ? (
@@ -236,7 +290,47 @@ export function Menu({
             key={i}
             disabled={item.disabled}
             className={item.danger ? "danger-text" : ""}
-            onClick={() => {
+            aria-haspopup={item.children ? "menu" : undefined}
+            aria-expanded={item.children ? submenu?.index === i : undefined}
+            onMouseEnter={(e) => {
+              if (!item.children || item.disabled) {
+                setSubmenu(null);
+                return;
+              }
+              const box = e.currentTarget.getBoundingClientRect();
+              setSubmenu({
+                index: i,
+                x: box.right,
+                y: box.top,
+                left: box.left,
+                focus: false,
+              });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight" && item.children) {
+                e.preventDefault();
+                const box = e.currentTarget.getBoundingClientRect();
+                setSubmenu({
+                  index: i,
+                  x: box.right,
+                  y: box.top,
+                  left: box.left,
+                  focus: true,
+                });
+              }
+            }}
+            onClick={(e) => {
+              if (item.children) {
+                const box = e.currentTarget.getBoundingClientRect();
+                setSubmenu({
+                  index: i,
+                  x: box.right,
+                  y: box.top,
+                  left: box.left,
+                  focus: true,
+                });
+                return;
+              }
               close();
               item.action?.();
             }}
@@ -244,8 +338,33 @@ export function Menu({
             {item.icon || <span className="menu-icon-space" />}
             <span>{item.label}</span>
             {item.key && <kbd>{item.key}</kbd>}
+            {item.children && <ChevronRight size={13} />}
           </button>
         ),
+      )}
+      {submenu && items[submenu.index]?.children && (
+        <Menu
+          items={items[submenu.index].children!.map((item) => ({
+            ...item,
+            action: () => {
+              close();
+              item.action?.();
+            },
+          }))}
+          x={submenu.x}
+          y={submenu.y}
+          anchorLeft={submenu.left}
+          autoFocus={submenu.focus}
+          close={() => {
+            setSubmenu(null);
+            ref.current
+              ?.querySelectorAll<HTMLButtonElement>(":scope > button")
+              [
+                items.slice(0, submenu.index).filter((item) => !item.separator)
+                  .length
+              ]?.focus();
+          }}
+        />
       )}
     </div>
   );
