@@ -38,14 +38,14 @@ FileManager focuses on Linux desktop workflows. Items below distinguish implemen
 - [ ] Signed online catalog with categories, search, compatibility ranges, source links, release notes, and update notices.
 - [ ] Publisher identity, permission-change review, revocation, and rollback.
 - [ ] SDK type declarations, packaging/validation CLI, fixtures, and compatibility policy.
-- [x] Importable color theme packs with contrast validation, light/dark previews and export (unreleased).
+- [x] Importable color theme packs with contrast validation, light/dark previews and export (0.2.8).
 - [ ] More declarative inputs/results and individually reviewed host capabilities.
 
 The current SDK intentionally exposes scoped file operations rather than arbitrary commands, unrestricted filesystem access, or resident background processes.
 
 ## 0.5 — More everyday workflows
 
-- [x] Recent folders with privacy controls, new-file templates, and work data backup with relationship-preserving merge (unreleased).
+- [x] Recent folders with privacy controls, new-file templates, and work data backup with relationship-preserving merge (0.2.8).
 
 Prefer plugins where the capability model fits:
 
@@ -56,9 +56,9 @@ Prefer plugins where the capability model fits:
 - [x] Saved searches and smart folders based on location, type, size, time and supported text contents (0.2.7).
 - [ ] Tag-based search.
 - [x] Batch image conversion, PDF merge/split, regular-expression rename presets and saved organization rules (0.2.7).
-- [x] SHA256SUMS/SHA512SUMS verification, per-file outcomes and cancellable background jobs (unreleased).
-- [x] Large-directory name snapshots, bounded pagination caches and a 100000-file benchmark; extend long-load budgets next (unreleased).
-- [x] Static English interface coverage and a missing-key check; continue expanding other languages (unreleased).
+- [x] SHA256SUMS/SHA512SUMS verification, per-file outcomes and cancellable background jobs (0.2.8).
+- [x] Large-directory name snapshots, bounded pagination caches and a 100000-file benchmark (0.2.8); extend long-load budgets next.
+- [x] Static English interface coverage and a missing-key check (0.2.8); continue expanding other languages.
 - [ ] Keyboard, accessibility, high-contrast, and display-scaling acceptance checks.
 
 ## Platform boundaries
