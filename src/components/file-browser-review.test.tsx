@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { PreviewPane, Peek } from "./PreviewPane";
 import { FileBrowser } from "./FileBrowser";
 import { request } from "../api";
 import { setLanguage } from "../i18n";
@@ -227,6 +228,9 @@ it("shows office and text by default and keeps folder creation when all file typ
   await click(ui.container.querySelector(".file-scroll"), "contextmenu");
   await click(button(ui.container.querySelector('[role="menu"]')!, "新建"));
   const child = ui.container.querySelectorAll('[role="menu"]')[1]!;
+  expect(
+    child.querySelectorAll('button > svg[aria-hidden="true"]'),
+  ).toHaveLength(1 + app.settings.newFileTemplates.length);
   expect(child.textContent).toContain("Word (.docx)");
   expect(child.textContent).not.toContain("Python");
   await ui.render(
@@ -245,4 +249,146 @@ it("shows office and text by default and keeps folder creation when all file typ
         .querySelectorAll("button"),
     ].map((button) => button.textContent),
   ).toEqual(["文件夹Ctrl N"]);
+});
+
+it("keeps the list interactive during slow reads and coalesces directory changes", async () => {
+  const ui = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />),
+  );
+  const list = ui.container.querySelector(".file-scroll");
+  const change = (detail = props.path) =>
+    window.dispatchEvent(
+      new CustomEvent("filemanager-directory-change", { detail }),
+    );
+  let finish!: (data: unknown) => void;
+  const reads = vi.mocked(request).mockClear();
+  reads.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await act(async () => {
+    change("/other");
+  });
+  expect(reads).not.toHaveBeenCalled();
+  await act(async () => {
+    change();
+    change();
+    change();
+  });
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(ui.container.querySelector(".file-scroll")).toBe(list);
+  await click(ui.container.querySelector('[data-path="/files/a.txt"]'));
+  expect(props.onSelect).toHaveBeenLastCalledWith([a]);
+  await act(async () => {
+    change();
+    change();
+  });
+  expect(reads).toHaveBeenCalledTimes(1);
+  await act(async () => finish({ path: props.path, entries: [b], total: 1 }));
+  await settle();
+  expect(reads).toHaveBeenCalledTimes(2);
+  expect(ui.container.querySelector(".file-scroll")).toBe(list);
+  expect(ui.container.querySelector('[data-path="/files/a.txt"]')).toBeTruthy();
+});
+
+it("refreshes the open overview on a directory update", async () => {
+  const reads = vi.mocked(request);
+  const ui = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />),
+  );
+  reads.mockResolvedValueOnce({ groups: [] });
+  await click(ui.container.querySelector('[aria-label="目录容量与整理"]'));
+  await settle();
+  const before = reads.mock.calls.filter(([op]) => op === "insights").length;
+  expect(before).toBe(1);
+  reads
+    .mockResolvedValueOnce({ path: props.path, entries: [b], total: 1 })
+    .mockResolvedValueOnce({ groups: [] });
+  await act(async () => {
+    window.dispatchEvent(
+      new CustomEvent("filemanager-directory-change", { detail: props.path }),
+    );
+  });
+  await settle();
+  expect(reads.mock.calls.filter(([op]) => op === "insights")).toHaveLength(2);
+});
+
+it("reloads details and quick look for a replacement with unchanged mtime", async () => {
+  const memory = new ViewMemory();
+  const reads = vi.mocked(request);
+  const show = (entry: Entry) =>
+    providers(
+      memory,
+      <>
+        <PreviewPane entry={entry} close={vi.fn()} />
+        <Peek
+          entry={entry}
+          entries={[entry]}
+          change={vi.fn()}
+          close={vi.fn()}
+        />
+      </>,
+    );
+  reads.mockResolvedValueOnce({ text: { text: "first", revision: "1" } });
+  const ui = await mount(show(a));
+  reads.mockResolvedValueOnce({ text: { text: "replacement", revision: "2" } });
+  await ui.render(show({ ...a, inode: 2 }));
+  expect(ui.container.querySelector(".preview-pane")?.textContent).toContain(
+    "replacement",
+  );
+  expect(ui.container.querySelector(".peek-window")?.textContent).toContain(
+    "replacement",
+  );
+});
+
+it("keeps only visible rows mounted in a downloads-sized directory", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(620);
+  const entries = Array.from({ length: 265 }, (_, i) => ({
+    ...entry(i + ".txt"),
+    modified: 1735000000,
+  }));
+  vi.mocked(request).mockResolvedValue({
+    path: props.path,
+    entries,
+    total: entries.length,
+  });
+  const ui = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />),
+  );
+  const items = ui.container.querySelectorAll(".file-item");
+  expect(items.length).toBeGreaterThan(0);
+  expect(items.length).toBeLessThan(60);
+  expect(ui.container.textContent).toContain("265 个项目");
+  const dates = vi.spyOn(Date.prototype, "toLocaleDateString");
+  const scroll = ui.container.querySelector<HTMLElement>(".file-scroll")!;
+  await act(async () => {
+    scroll.scrollTop = 38 * 6;
+    scroll.dispatchEvent(new Event("scroll"));
+  });
+  await settle();
+  expect(ui.container.querySelector('[data-index="25"]')).toBeTruthy();
+  expect(dates.mock.calls.length).toBeLessThanOrEqual(7);
+  vi.restoreAllMocks();
+});
+
+it("keeps the last listing on a snapshot race but shows permission errors", async () => {
+  const ui = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />),
+  );
+  const list = ui.container.querySelector(".file-scroll");
+  const failRefresh = async (message: string) => {
+    vi.mocked(request).mockRejectedValueOnce(message);
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("filemanager-directory-change", { detail: props.path }),
+      );
+    });
+  };
+  await failRefresh("目录列表已过期或改变，请刷新后重试");
+  expect(ui.container.querySelector(".file-scroll")).toBe(list);
+  expect(button(ui.container, "刷新列表")).toBeTruthy();
+  await failRefresh("Permission denied");
+  expect(ui.container.querySelector(".file-scroll")).toBeNull();
+  expect(ui.container.textContent).toContain("Permission denied");
 });

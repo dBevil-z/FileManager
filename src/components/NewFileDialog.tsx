@@ -1,20 +1,58 @@
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
+import {
+  type LucideIcon,
+  Braces,
+  CodeXml,
+  FileCode,
+  FileCode2,
+  FilePenLine,
+  FileSpreadsheet,
+  FileTerminal,
+  FileText,
+  FileType2,
+  Hash,
+  ListTree,
+  PenTool,
+  Presentation,
+  SquareCode,
+  SquareTerminal,
+  Table2,
+} from "lucide-react";
+import { kindColors } from "../lib/files";
 import { request, errorText } from "../api";
 import { useApp } from "../context";
 import { t } from "../i18n";
 import type { Entry } from "../types";
 import { Button, Field, Modal, Select } from "./ui";
 
+function templateIcon(Icon: LucideIcon, color: string) {
+  return (
+    <Icon
+      size={15}
+      color={`color-mix(in srgb, ${color} 78%, var(--text))`}
+      aria-hidden="true"
+    />
+  );
+}
+
 export const templates: {
   id: string;
   label: string;
+  icon: ReactElement;
   name: string;
   text: string;
   office?: boolean;
 }[] = [
-  { id: "txt", label: "纯文本", name: "untitled.txt", text: "" },
+  {
+    id: "txt",
+    icon: templateIcon(FileText, "var(--muted)"),
+    label: "纯文本",
+    name: "untitled.txt",
+    text: "",
+  },
   {
     id: "docx",
+    icon: templateIcon(FilePenLine, kindColors.document),
     label: "Word (.docx)",
     name: "untitled.docx",
     text: "",
@@ -22,6 +60,7 @@ export const templates: {
   },
   {
     id: "xlsx",
+    icon: templateIcon(FileSpreadsheet, kindColors.spreadsheet),
     label: "Excel (.xlsx)",
     name: "untitled.xlsx",
     text: "",
@@ -29,34 +68,92 @@ export const templates: {
   },
   {
     id: "pptx",
+    icon: templateIcon(Presentation, kindColors.presentation),
     label: "PowerPoint (.pptx)",
     name: "untitled.pptx",
     text: "",
     office: true,
   },
-  { id: "md", label: "Markdown", name: "untitled.md", text: "# " },
-  { id: "json", label: "JSON", name: "untitled.json", text: "{}\n" },
-  { id: "csv", label: "CSV", name: "untitled.csv", text: "" },
+  {
+    id: "md",
+    icon: templateIcon(FileType2, kindColors.markdown),
+    label: "Markdown",
+    name: "untitled.md",
+    text: "# ",
+  },
+  {
+    id: "json",
+    icon: templateIcon(Braces, kindColors.code),
+    label: "JSON",
+    name: "untitled.json",
+    text: "{}\n",
+  },
+  {
+    id: "csv",
+    icon: templateIcon(Table2, kindColors.spreadsheet),
+    label: "CSV",
+    name: "untitled.csv",
+    text: "",
+  },
   {
     id: "html",
+    icon: templateIcon(CodeXml, "#e77f54"),
     label: "HTML",
     name: "untitled.html",
     text: '<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Untitled</title></head>\n<body>\n</body>\n</html>\n',
   },
-  { id: "css", label: "CSS", name: "untitled.css", text: "" },
-  { id: "js", label: "JavaScript", name: "untitled.js", text: "" },
-  { id: "ts", label: "TypeScript", name: "untitled.ts", text: "" },
-  { id: "py", label: "Python", name: "untitled.py", text: "" },
-  { id: "sh", label: "Shell", name: "untitled.sh", text: "#!/bin/sh\n" },
-  { id: "yaml", label: "YAML", name: "untitled.yaml", text: "" },
+  {
+    id: "css",
+    icon: templateIcon(Hash, kindColors.document),
+    label: "CSS",
+    name: "untitled.css",
+    text: "",
+  },
+  {
+    id: "js",
+    icon: templateIcon(FileCode2, "#d8ac37"),
+    label: "JavaScript",
+    name: "untitled.js",
+    text: "",
+  },
+  {
+    id: "ts",
+    icon: templateIcon(SquareCode, kindColors.document),
+    label: "TypeScript",
+    name: "untitled.ts",
+    text: "",
+  },
+  {
+    id: "py",
+    icon: templateIcon(FileTerminal, "#579bd0"),
+    label: "Python",
+    name: "untitled.py",
+    text: "",
+  },
+  {
+    id: "sh",
+    icon: templateIcon(SquareTerminal, kindColors.spreadsheet),
+    label: "Shell",
+    name: "untitled.sh",
+    text: "#!/bin/sh\n",
+  },
+  {
+    id: "yaml",
+    icon: templateIcon(ListTree, kindColors.code),
+    label: "YAML",
+    name: "untitled.yaml",
+    text: "",
+  },
   {
     id: "xml",
+    icon: templateIcon(FileCode, kindColors.presentation),
     label: "XML",
     name: "untitled.xml",
     text: '<?xml version="1.0" encoding="UTF-8"?>\n<root />\n',
   },
   {
     id: "svg",
+    icon: templateIcon(PenTool, kindColors.image),
     label: "SVG",
     name: "untitled.svg",
     text: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"></svg>\n',
@@ -86,13 +183,19 @@ export function NewFileDialog({
   const [name, setName] = useState(template.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const suffix = "." + template.id;
+  const matches = name.toLowerCase().endsWith(suffix);
+  const stem = matches ? name.slice(0, -suffix.length) : name;
+  const wrongExtension = template.office && !matches;
+  const tooLong = new TextEncoder().encode(name).length > 255;
   const valid =
     available.some((item) => item.id === template.id) &&
-    !!name.trim() &&
+    !!stem.trim() &&
+    !tooLong &&
     name !== "." &&
     name !== ".." &&
     !/[\/\0]/.test(name) &&
-    (!template.office || name.toLowerCase().endsWith("." + template.id));
+    !wrongExtension;
   async function create() {
     if (busy || !valid) return;
     setBusy(true);
@@ -140,43 +243,70 @@ export function NewFileDialog({
       }
     >
       <form
-        className="workflow-fields"
+        className="workflow-fields new-file-fields"
         onSubmit={(event) => {
           event.preventDefault();
           void create();
         }}
       >
-        <Field label={t("文件模板")}>
-          <Select
-            value={template.id}
-            disabled={busy || !available.length}
-            onChange={(event) => {
-              const next = templates.find(
-                (item) => item.id === event.target.value,
-              )!;
-              setName((value) => (value === template.name ? next.name : value));
-              setTemplate(next);
-            }}
-          >
-            {available.map((item) => (
-              <option value={item.id} key={item.id}>
-                {t(item.label)}
-              </option>
-            ))}
-          </Select>
-        </Field>
         <Field label={t("文件名")}>
           <input
             autoFocus
+            onFocus={({ currentTarget: input }) => {
+              const dot = name.lastIndexOf(".");
+              const end = matches ? stem.length : dot > 0 ? dot : name.length;
+              input.setSelectionRange(0, end);
+              // WebKit may select everything after Tab. Preserve a mouse click or drag.
+              requestAnimationFrame(() => {
+                if (
+                  document.activeElement === input &&
+                  input.value === name &&
+                  input.selectionStart === 0 &&
+                  input.selectionEnd === name.length
+                )
+                  input.setSelectionRange(0, end);
+              });
+            }}
             value={name}
             maxLength={255}
             disabled={busy}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value);
+              setError("");
+            }}
           />
+        </Field>
+        <Field label={t("文件模板")}>
+          <div className="new-file-template">
+            {template.icon}
+            <Select
+              value={template.id}
+              disabled={busy || !available.length}
+              onChange={(event) => {
+                const next = templates.find(
+                  (item) => item.id === event.target.value,
+                )!;
+                if (matches) setName(stem + "." + next.id);
+                setError("");
+                setTemplate(next);
+              }}
+            >
+              {available.map((item) => (
+                <option value={item.id} key={item.id}>
+                  {t(item.label)}
+                </option>
+              ))}
+            </Select>
+          </div>
         </Field>
       </form>
       <p className="muted">{directory}</p>
-      {template.office && (
+      {tooLong && (
+        <p role="alert" className="error-text">
+          {t("文件名不能超过 255 字节。")}
+        </p>
+      )}
+      {wrongExtension && (
         <p className="muted">{t("文件名应以 {0} 结尾。", "." + template.id)}</p>
       )}
       <p className="muted">{t("同名文件会保留，请修改文件名后重试。")}</p>

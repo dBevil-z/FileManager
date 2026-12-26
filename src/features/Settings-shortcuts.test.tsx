@@ -65,6 +65,11 @@ it("defaults to office and text types and saves optional code types", async () =
     ),
   ];
   expect(
+    ui.container.querySelectorAll(
+      '.new-file-options label > svg[aria-hidden="true"]',
+    ),
+  ).toHaveLength(choices.length);
+  expect(
     choices
       .filter((input) => input.checked)
       .map((input) => input.parentElement!.textContent?.trim()),
@@ -126,4 +131,97 @@ it("shows an inactive startup shortcut in Settings without hiding its configured
   expect(ui.container.querySelector('[role="status"]')?.textContent).toContain(
     "全局打开快捷键未启用",
   );
+});
+
+it("opens recent logs on demand, refreshes and copies the displayed lines", async () => {
+  platform.native = true;
+  let lines: string[] = [];
+  vi.mocked(desktop).mockImplementation(
+    async (action) =>
+      (action === "recent_logs"
+        ? lines
+        : action === "update_status"
+          ? { mode: "user", version: "test", supported: true }
+          : []) as any,
+  );
+  const app = appContext();
+  const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  expect(desktop).not.toHaveBeenCalledWith("recent_logs");
+  await click(button(ui.container, "查看最近日志"));
+  const dialog = ui.container.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("暂无日志");
+  expect(button(dialog, "复制日志").disabled).toBe(true);
+  lines = ["WARN  list_directory  540 ms", "INFO  started"];
+  await click(button(dialog, "刷新"));
+  expect(dialog.querySelector("pre")?.textContent).toBe(lines.join("\n"));
+  await click(button(dialog, "复制日志"));
+  expect(app.saveText).toHaveBeenCalledWith(lines.join("\n"));
+  await click(button(dialog, "关闭"));
+  expect(ui.container.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("selects a GPU by stable slot and restarts only after an explicit click", async () => {
+  platform.native = true;
+  vi.mocked(desktop).mockImplementation(
+    async (action) =>
+      (action === "graphics_status"
+        ? {
+            preference: "auto",
+            target: "gpu1",
+            devices: [
+              { id: "gpu0", name: "Intel", protected: true },
+              { id: "gpu1", name: "RTX 4060", protected: false },
+            ],
+          }
+        : action === "update_status"
+          ? { mode: "user", version: "test", supported: true }
+          : []) as any,
+  );
+  const app = appContext();
+  app.settings = { ...app.settings, graphicsDevice: "software" };
+  const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  const menu = ui.container.querySelector<HTMLSelectElement>(
+    'select[aria-label="渲染显卡"]',
+  )!;
+  expect(menu.value).toBe("software");
+  expect(menu.options[1].disabled).toBe(true);
+  expect(
+    menu.closest(".setting-row")?.querySelector("p")?.textContent,
+  ).toContain("RTX 4060");
+  await act(async () => {
+    menu.value = "gpu1";
+    menu.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(app.updateSettings).toHaveBeenCalledWith({ graphicsDevice: "gpu1" });
+  expect(app.restartApp).not.toHaveBeenCalled();
+  await click(button(ui.container, "立即重启"));
+  expect(app.restartApp).toHaveBeenCalledWith("graphics");
+});
+
+it("explains the software default and warns before retrying the discrete GPU", async () => {
+  platform.native = true;
+  vi.mocked(desktop).mockImplementation(
+    async (action) =>
+      (action === "graphics_status"
+        ? {
+            auto_software: true,
+            preference: "auto",
+            target: "software",
+            devices: [{ id: "gpu1", name: "RTX 4060", protected: false }],
+          }
+        : action === "update_status"
+          ? { mode: "user", version: "test", supported: true }
+          : []) as any,
+  );
+  const app = appContext();
+  app.settings = { ...app.settings, graphicsDevice: "gpu1" };
+  const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  const menu = ui.container.querySelector<HTMLSelectElement>(
+    'select[aria-label="渲染显卡"]',
+  )!;
+  expect(menu.options[0].textContent).toBe("自动（软件渲染）");
+  expect(menu.closest(".setting-row")?.textContent).toContain(
+    "独显加速可能导致卡死",
+  );
+  expect(app.restartApp).not.toHaveBeenCalled();
 });

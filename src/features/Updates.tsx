@@ -197,7 +197,7 @@ export function UpdatePanel({
         <Button
           tone="primary"
           onClick={() =>
-            void app.restartForUpdate().catch((e) => setError(errorText(e)))
+            void app.restartApp("update").catch((e) => setError(errorText(e)))
           }
         >
           {t("立即重启")}

@@ -1,3 +1,4 @@
+import { desktop, native } from "./api";
 import { t } from "./i18n";
 import React from "react";
 import ReactDOM from "react-dom/client";
@@ -7,11 +8,19 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 if (new URLSearchParams(location.search).get("window") === "shelf")
   document.documentElement.dataset.shelf = "true";
+function reportError(kind: "script" | "promise" | "render") {
+  if (native) void desktop("ui_error", { kind }).catch(() => {});
+}
+window.addEventListener("error", () => reportError("script"));
+window.addEventListener("unhandledrejection", () => reportError("promise"));
 class ErrorBoundary extends React.Component<
   { children: React.ReactNode },
   { error: string }
 > {
   state = { error: "" };
+  componentDidCatch() {
+    reportError("render");
+  }
   static getDerivedStateFromError(error: unknown) {
     return { error: String(error) };
   }

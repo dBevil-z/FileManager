@@ -18,7 +18,7 @@ export type AppContextValue = {
   activeMenu: Page;
   switchMenu: (page: Page, reset?: boolean) => void;
   resetViewMemory: () => void;
-  restartForUpdate: () => Promise<void>;
+  restartApp: (reason: "update" | "graphics") => Promise<void>;
   recentFolders: string[];
   rememberFolder: (path: string) => void;
   forgetRecentFolder: (path: string) => void;

@@ -8,6 +8,28 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+pub const GRAPHICS_MARKER: &str = "FILEMANAGER_WEBKIT_OVERRIDE";
+
+// Files, terminals and editors opened from FileManager should keep the desktop GPU.
+pub fn graphics_overrides() -> impl Iterator<Item = &'static str> {
+    let managed = std::env::var_os(GRAPHICS_MARKER).is_some();
+    [
+        GRAPHICS_MARKER,
+        "WEBKIT_WEB_RENDER_DEVICE_FILE",
+        "WEBKIT_DISABLE_COMPOSITING_MODE",
+    ]
+    .into_iter()
+    .filter(move |_| managed)
+}
+
+fn external(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    for key in graphics_overrides() {
+        cmd.env_remove(key);
+    }
+    cmd
+}
+
 pub fn which(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|p| {
         std::env::split_paths(&p).map(|d| d.join(name)).find(|p| {
@@ -23,7 +45,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut cmd = Command::new(program);
+    let mut cmd = external(program);
     cmd.args(args)
         .process_group(0)
         .stdout(Stdio::piped())
@@ -92,7 +114,7 @@ where
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 fn launch(program: &str, args: &[OsString]) -> Result<Value> {
-    Command::new(program)
+    external(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

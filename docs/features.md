@@ -52,7 +52,7 @@ The original scope follows the public [FileOS guide](https://fileosmac.com/docs/
 | F44 | Signed application updates    | Fixed official GitHub feed; version-bound signatures; AppImage/deb/user-install artifacts; progress, retries, job guards, session flush and explicit restart. See [updates](releases.md).                                                                                           |
 
 | F45 | Recent folders | Keep the last 20 successful directory visits; search, favourite, remove/clear, restore across restarts and opt out. Recent locations also appear in the quick switcher. |
-| F46 | New file templates | Create TXT/Markdown/JSON/CSV files from the toolbar or empty-space context menu with name protection, retry, selection and undo. |
+| F46 | New file templates | Choose from 16 templates in the toolbar or empty-space context menu. Edit the selected filename stem, retry conflicts, select the new file and undo creation. |
 | F47 | Work data backup | Export JSON, validate and preview a merge, preserve local records, deduplicate and remap related data. References only; see [file tools](file-tools.md). |
 
 Linux sending uses KDE Connect or the mail application. Apple AirDrop and the reference product's store/licensing system are not part of this project. See [validation](verification.md) for test context.

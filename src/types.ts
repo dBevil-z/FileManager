@@ -117,6 +117,7 @@ export type Settings = {
   theme: "system" | "light" | "dark";
   skin: string;
   reduceMotion: boolean;
+  graphicsDevice: string;
   showSystemImage: boolean;
   rememberNavigation: boolean;
   rememberRecentFolders: boolean;
@@ -232,6 +233,7 @@ export const defaultSettings: Settings = {
   theme: "system",
   skin: "graphite",
   reduceMotion: false,
+  graphicsDevice: "auto",
   showSystemImage: true,
   rememberNavigation: true,
   rememberRecentFolders: true,

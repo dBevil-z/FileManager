@@ -77,8 +77,8 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.9_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.9_amd64.AppImage --appimage-extract-and-run`.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.10_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.10_amd64.AppImage --appimage-extract-and-run`.
 - Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 
 Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc baseline or guarantee every Linux distribution. `SHA256SUMS` and version-bound updater signatures accompany each release.
@@ -109,11 +109,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.9_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.10_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.2.9_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.9_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.10_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.10_amd64.AppImage
 ```
 
 Local source builds use `--no-sign` and do not require the maintainer signing key. Official releases are signed by the publishing workflow.
@@ -180,7 +180,9 @@ scripts/                   User installation and plugin packaging
 
 Version 0.2 separates thumbnails from detail previews, limits cache bytes and completed job results, serializes large image work, and releases idle Shelf/converter resources. One local post-install sample measured about **198 MiB PSS** for the complete application process tree. This is a measured example, not a fixed memory limit. The [validation record](docs/verification.md) describes the workload, RSS/PSS distinction, and remaining long-run checks.
 
-Linux uses one WebKit GPU painting worker by default while retaining hardware acceleration; an existing `WEBKIT_SKIA_GPU_PAINTING_THREADS` value is preserved. Thumbnails outside the viewport are released and restored from the bounded preview cache when scrolling back.
+Choose Automatic, a specific GPU or software rendering in **Settings → Appearance → Rendering GPU**, then restart FileManager. Automatic prefers available NVIDIA graphics, then other available devices. Systems with only an integrated GPU use that GPU by default. On systems with Intel `8086:A788` on i915, Automatic uses software rendering. Acceleration on this Intel GPU is disabled. Manually selecting a discrete GPU can still cause scrolling to freeze. If the visible main window misses six polling checks and WebKit reports it as unresponsive, FileManager switches its GPU preference to software rendering for the next launch, preserving any newer selection. It never forces a restart. Choices use PCI slots and fall back automatically if a GPU disappears. A discrete GPU may increase power use.
+
+The selection targets FileManager’s WebKit renderer and leaves the desktop GPU unchanged. Recent logs show the launch target. Actual acceleration depends on the driver. Existing `WEBKIT_WEB_RENDER_DEVICE_FILE`, `WEBKIT_DISABLE_COMPOSITING_MODE` or `WEBKIT_FORCE_COMPOSITING_MODE` overrides take precedence. If the window fails to render, quit fully and run `WEBKIT_DISABLE_COMPOSITING_MODE=1 filemanager` for a software-rendered session. The default is one GPU painting worker unless `WEBKIT_SKIA_GPU_PAINTING_THREADS` is set. Thumbnails outside the viewport are released and restored from the bounded preview cache when scrolling back.
 
 New installations store data under `${XDG_DATA_HOME:-~/.local/share}/filemanager`. An existing `fileos/fileos.sqlite` is reused in place so catalogs and absolute undo backup paths remain valid. `FILEMANAGER_DATA_DIR` overrides storage; `FILEMANAGER_TEST_HOME` isolates test home/Trash paths.
 

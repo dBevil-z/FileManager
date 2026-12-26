@@ -1,7 +1,10 @@
+mod diagnostics;
+mod graphics;
 mod integration;
 mod native;
 mod shelf;
 mod updates;
+use diagnostics::Diagnostics;
 use filemanager_core::{Core, Result};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Mutex};
@@ -9,6 +12,8 @@ use tauri::{Emitter, Manager};
 
 #[derive(Default)]
 pub struct NativeState {
+    main_polled: std::sync::atomic::AtomicBool,
+    main_unresponsive: std::sync::atomic::AtomicBool,
     settings: Mutex<Value>,
     shelf_size: Mutex<Option<tauri::LogicalSize<f64>>>,
     tray_actions: Mutex<std::collections::HashMap<String, Value>>,
@@ -21,18 +26,25 @@ pub struct NativeState {
 #[tauri::command]
 async fn request(
     input: Value,
+    window: tauri::WebviewWindow,
     core: tauri::State<'_, Core>,
     app: tauri::AppHandle,
 ) -> Result<Value> {
     let core = core.inner().clone();
     let op = input["op"].as_str();
+    if op == Some("jobs") && window.label() == "main" {
+        app.state::<NativeState>()
+            .main_polled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let catalog_changed = op == Some("catalog_save")
         && matches!(
             input["args"]["namespace"].as_str(),
             None | Some("catalog" | "settings")
         );
     let update = catalog_changed || matches!(op, Some("undo" | "write_text" | "rename_apply"));
-    let result = tauri::async_runtime::spawn_blocking(move || core.request(input))
+    let log = app.state::<Diagnostics>().inner().clone();
+    let result = tauri::async_runtime::spawn_blocking(move || log.request(&core, input))
         .await
         .map_err(|e| e.to_string())??;
     if update {
@@ -79,9 +91,15 @@ fn configure_process() {
     }
     #[cfg(target_os = "linux")]
     if std::env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
-        // Before GTK starts threads: retain GPU rendering without a second GL resource cache.
         unsafe { std::env::set_var("WEBKIT_SKIA_GPU_PAINTING_THREADS", "1") };
     }
+}
+
+// A restart should restore the session without replaying --background or a launch action.
+fn restart_env() -> tauri::Env {
+    let mut env = tauri::Env::default();
+    env.args_os.truncate(1);
+    env
 }
 
 pub fn run() {
@@ -100,6 +118,11 @@ pub fn run() {
     if integration::cli(&core, &args) {
         return;
     }
+    let stored = core
+        .request(json!({"op":"catalog_get","args":{"namespace":"settings"}}))
+        .expect("FileManager settings")["data"]
+        .clone();
+    let graphics = graphics::configure(stored["graphicsDevice"].as_str().unwrap_or("auto"));
     let media_core = core.clone();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -118,6 +141,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(restart_env())
+        .manage(graphics)
         .manage(core)
         .manage(NativeState::default())
         .manage(updates::UpdateState::default())
@@ -151,7 +176,9 @@ pub fn run() {
         .setup(move |app| {
             let main = app.get_webview_window("main").unwrap();
             let core = app.state::<Core>();
-            let stored = core.request(json!({"op":"catalog_get","args":{"namespace":"settings"}}))?["data"].clone();
+            let diagnostics = Diagnostics::start(&core.data_dir);
+            app.state::<graphics::Graphics>().log(&diagnostics);
+            app.manage(diagnostics);
             let settings = if stored.is_object() { stored } else { json!({"showTray":true,"startAtLogin":false,"shelfShortcut":"Control+Alt+Space","shelfOnDrag":true,"shelfOnHover":true}) };
             let mut warnings = Vec::new();
             if let Err(e) = native::install_drag(&main) { warnings.push(e.to_string()); }
@@ -161,6 +188,7 @@ pub fn run() {
             if let Ok(mut current) = app.state::<NativeState>().startup_warnings.lock() {
                 *current = warnings;
             }
+            diagnostics::watch(main.clone());
             shelf::watch(app.handle());
             integration::start_dbus(app.handle());
             let cwd = std::env::current_dir().unwrap_or_else(|_| core.home_dir.clone());
@@ -187,6 +215,19 @@ pub fn run() {
 
 #[cfg(all(test, target_os = "linux"))]
 mod process_tests {
+    #[test]
+    fn restart_drops_launch_arguments_even_without_a_gpu_override() {
+        use tauri::Manager;
+        let app = tauri::test::mock_builder()
+            .manage(super::restart_env())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        assert_eq!(
+            app.env().args_os,
+            std::env::args_os().take(1).collect::<Vec<_>>()
+        );
+    }
+
     #[test]
     fn graphics_defaults_preserve_explicit_environment() {
         const KEY: &str = "WEBKIT_SKIA_GPU_PAINTING_THREADS";

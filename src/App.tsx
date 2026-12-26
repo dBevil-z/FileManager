@@ -338,6 +338,17 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const [peek, setPeek] = useState<{ entry: Entry; entries: Entry[] } | null>(
     null,
   );
+  const refreshPeek = useCallback((entries: Entry[]) => {
+    setPeek((current) => {
+      if (!current) return null;
+      const entry = entries.find((e) => e.path === current.entry.path);
+      if (!entry || entry === current.entry) return current;
+      return {
+        entry,
+        entries: current.entries.length === 1 ? [entry] : entries,
+      };
+    });
+  }, []);
   const [switcher, setSwitcher] = useState(false);
   const [shelf, setShelf] = useState(false);
   const [localShelfShortcut, setLocalShelfShortcut] = useState(!native);
@@ -808,14 +819,26 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       return;
     }
     let alive = true;
-    void request<any>("git_status", {
-      path: activePane === 1 && dual ? rightPath : page.path,
-    })
-      .then((v) => {
-        if (alive) setGit(v.repository ? v : null);
-      })
-      .catch(() => setGit(null));
+    const path = activePane === 1 && dual ? rightPath : page.path;
+    const refreshGit = () =>
+      request<any>("git_status", { path })
+        .then((v) => {
+          if (alive) setGit(v.repository ? v : null);
+        })
+        .catch(() => {
+          if (alive) setGit(null);
+        });
+    void refreshGit();
+    let timer: number;
+    const changed = (event: Event) => {
+      if ((event as CustomEvent).detail !== path) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refreshGit, 1200);
+    };
+    window.addEventListener("filemanager-directory-change", changed);
     return () => {
+      window.removeEventListener("filemanager-directory-change", changed);
+      window.clearTimeout(timer);
       alive = false;
     };
   }, [page, refresh, activePane, rightPath, dual]);
@@ -983,7 +1006,13 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         listen("filemanager-data-changed", () => {
           void reload().catch(() => {});
         }),
-        listen("filemanager-files-changed", () => refreshAll()),
+        listen<string>("filemanager-files-changed", ({ payload }) =>
+          window.dispatchEvent(
+            new CustomEvent("filemanager-directory-change", {
+              detail: payload,
+            }),
+          ),
+        ),
         listen("filemanager-drag-ended", () => {
           setTimeout(() => (dragState.paths = []), 500);
         }),
@@ -1078,7 +1107,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     forgetRecentFolder: (path) =>
       setRecentFolders((current) => current.filter((item) => item !== path)),
     clearRecentFolders: () => setRecentFolders([]),
-    restartForUpdate: async () => {
+    restartApp: async (reason) => {
       const latestJobs = await request<Job[]>("jobs");
       if (
         latestJobs.some(
@@ -1089,7 +1118,9 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       const restart = async () => {
         await Promise.all([settingsQueue.current, catalogQueue.current]);
         await flushSession.current();
-        await desktop("update_restart");
+        await desktop(
+          reason === "graphics" ? "graphics_restart" : "update_restart",
+        );
       };
       const proceed = () =>
         void restart().catch((e) => notify(errorText(e), true));
@@ -1636,6 +1667,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                       active={activePane === 0 || !dual}
                       onActivate={() => setActivePane(0)}
                       onSelect={setSelection}
+                      onListing={peek ? refreshPeek : undefined}
                       reveal={reveal?.parent === page.path ? reveal : null}
                       showPreview={preview}
                       togglePreview={() => setPreview((v) => !v)}
@@ -1678,6 +1710,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                           active={activePane === 1}
                           onActivate={() => setActivePane(1)}
                           onSelect={setSelection}
+                          onListing={peek ? refreshPeek : undefined}
                           showPreview={preview}
                           togglePreview={() => setPreview((v) => !v)}
                         />

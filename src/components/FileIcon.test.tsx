@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FileIcon } from "./FileIcon";
 import { desktop } from "../api";
 import { ViewMemory } from "../lib/view-memory";
@@ -21,6 +21,10 @@ const entry = {
   size: 100,
   is_dir: false,
 } as Entry;
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
   installViewDOM();
   vi.mocked(desktop).mockReset();
@@ -104,6 +108,7 @@ it("releases an offscreen thumbnail and reloads it when visible again", async ()
   const ui = await mount(
     providers(new ViewMemory(), <FileIcon entry={image} thumbnail />),
   );
+  vi.useFakeTimers();
   const visibility = (visible: boolean) =>
     act(async () => {
       callback(
@@ -112,9 +117,45 @@ it("releases an offscreen thumbnail and reloads it when visible again", async ()
       );
     });
   await visibility(true);
+  await visibility(false);
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(request).not.toHaveBeenCalled();
+  await visibility(true);
+  await act(async () => vi.advanceTimersByTimeAsync(150));
   expect(ui.container.querySelector("img")).not.toBeNull();
   await visibility(false);
   expect(ui.container.querySelector("img")).toBeNull();
   await visibility(true);
+  await act(async () => vi.advanceTimersByTimeAsync(150));
   expect(ui.container.querySelector("img")).not.toBeNull();
+});
+
+it("skips Office thumbnail requests but keeps embedded iWork previews", async () => {
+  const observer = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe = observer;
+      disconnect() {}
+    },
+  );
+  const memory = new ViewMemory();
+  const icon = (extension: string) =>
+    providers(
+      memory,
+      <FileIcon
+        entry={{
+          ...entry,
+          name: "report." + extension,
+          path: "/tmp/report." + extension,
+          kind: "spreadsheet",
+          extension,
+        }}
+        thumbnail
+      />,
+    );
+  const ui = await mount(icon("xlsx"));
+  expect(observer).not.toHaveBeenCalled();
+  await ui.render(icon("numbers"));
+  expect(observer).toHaveBeenCalledOnce();
 });

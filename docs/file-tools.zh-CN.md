@@ -38,7 +38,9 @@ cargo test -p filemanager-core --test directory_pages directory_pagination_budge
 
 ## 新建常用文件
 
-目录工具栏的“新建文件…”和空白处右键菜单提供 TXT、Markdown、JSON、CSV 四种模板。切换模板时只替换默认文件名，保留已手动填写的名称。Markdown 从标题开始，JSON 从空对象开始，TXT/CSV 创建空文件。
+在目录工具栏点击「新建文件…」，或右键点击空白处选择「新建」。在「设置 → 新建文件类型」中可勾选 16 种带图标的模板。默认提供纯文本、Word、Excel、PowerPoint、Markdown 和 CSV。Markdown 从标题开始，JSON 从空对象开始，TXT 和 CSV 创建空文件。
+
+窗口打开时只选中文件主名。切换模板会替换与原模板匹配的后缀，例如 `报告.v2.txt` 切换到 Excel 后变为 `报告.v2.xlsx`。自定义后缀会保留，Office 文件需使用对应后缀。只剩模板后缀时无法创建文件。文件名含后缀最多 255 个 UTF-8 字节。
 
 创建成功后刷新目录并选中新文件。同名文件不覆盖，符号链接、无效名称和写入错误会显示原因；新文件沿用文件操作的撤销机制。
 

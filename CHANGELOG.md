@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.2.10 — Large folders, diagnostics and file creation · 2026-12-26
+
+- Improve wheel scrolling, thumbnail loading and directory refreshes. Refresh previews after a file is replaced at the same path.
+- Choose a rendering GPU for FileManager. Intel `8086:A788` systems with i915 default to software rendering.
+- View and copy the latest 200 local log entries in Settings. Rotation limits the logs to 1 MiB.
+- Show template icons in the New menu and Settings. Put the filename first, preserve its extension by default and prevent accidental extension-only hidden files.
+
 ## 0.2.9 — Directory tabs, Office templates and desktop refinements · 2026-12-19
 
 - Reuse directory tabs across entry points, retain intentional duplicates, and add close-other/left/right/all tab actions with closed-tab recovery.

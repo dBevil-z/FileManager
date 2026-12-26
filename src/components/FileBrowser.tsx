@@ -1,9 +1,10 @@
 import { useViewState } from "../hooks/useViewState";
 import { useViewScroll } from "../hooks/useViewScroll";
+import { smoothWheel } from "../lib/smooth-wheel";
 import { viewKey } from "../lib/view-memory";
 import { getLocale, t } from "../i18n";
 import { dragState } from "../lib/drag";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Grid2X2,
@@ -79,6 +80,33 @@ import {
   type MenuItem,
 } from "./ui";
 type View = "icons" | "list" | "columns";
+const FileItemContent = memo(function FileItemContent({
+  entry,
+  icons,
+}: {
+  entry: Entry;
+  icons: boolean;
+}) {
+  return (
+    <>
+      <FileIcon entry={entry} thumbnail={icons} />
+      <div className="file-name" title={entry.name}>
+        {entry.name}
+      </div>
+      {icons ? (
+        <div className="file-subtitle">
+          {isFolder(entry) ? kindLabel(entry) : formatBytes(entry.size)}
+        </div>
+      ) : (
+        <>
+          <span className="file-date">{shortDate(entry.modified)}</span>
+          <span className="file-kind">{kindLabel(entry)}</span>
+          <span className="file-size">{formatBytes(entry.size)}</span>
+        </>
+      )}
+    </>
+  );
+});
 type BrowserProps = {
   path: string;
   memoryKey?: string;
@@ -86,6 +114,7 @@ type BrowserProps = {
   active: boolean;
   onActivate: () => void;
   onSelect: (entries: Entry[]) => void;
+  onListing?: (entries: Entry[]) => void;
   reveal?: { path: string; at: number } | null;
   showPreview: boolean;
   togglePreview: () => void;
@@ -102,6 +131,7 @@ export function FileBrowser({
   active,
   onActivate,
   onSelect,
+  onListing,
   reveal,
   showPreview,
   togglePreview,
@@ -246,21 +276,52 @@ export function FileBrowser({
     undefined,
     Boolean(reveal),
   );
+  const staleListing =
+    load.data?.path === path &&
+    load.error === "目录列表已过期或改变，请刷新后重试";
+  const ready = load.data?.path === path && (!load.error || staleListing);
+  useEffect(() => {
+    if (
+      native &&
+      ready &&
+      scroll.current &&
+      !app.settings.reduceMotion &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return smoothWheel(scroll.current);
+  }, [ready, path, view, app.settings.reduceMotion]);
+  // Finish the current read before applying changes that arrived during it.
+  const [changedPath, setChangedPath] = useState<string | null>(null);
+  useEffect(() => {
+    if (changedPath === path && !load.loading && !loadingMore) {
+      setChangedPath(null);
+      void load.refresh();
+    }
+  }, [changedPath, path, load.loading, loadingMore, load.refresh]);
+  useEffect(() => {
+    const changed = (event: Event) => {
+      if ((event as CustomEvent).detail === path) setChangedPath(path);
+    };
+    window.addEventListener("filemanager-directory-change", changed);
+    return () =>
+      window.removeEventListener("filemanager-directory-change", changed);
+  }, [path]);
   useEffect(() => {
     if (native) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
       void request<{ stamp: string }>("directory_stamp", { path })
         .then((v) => {
-          if (stamp.current && stamp.current !== v.stamp) void load.refresh();
+          if (stamp.current && stamp.current !== v.stamp) setChangedPath(path);
           stamp.current = v.stamp;
         })
         .catch(() => {});
     }, 2200);
     return () => window.clearInterval(timer);
-  }, [path, load.refresh]);
+  }, [path]);
   useEffect(() => {
     stamp.current = "";
+    setChangedPath(null);
     setColumnEntries([]);
   }, [path]);
   useEffect(() => {
@@ -305,6 +366,72 @@ export function FileBrowser({
   useEffect(() => {
     if (active) onSelect(selection);
   }, [selection, active]);
+  useEffect(() => {
+    if (active && load.data?.path === path) onListing?.(entries);
+  }, [active, load.data, path, entries, onListing]);
+  const columns =
+    view === "icons"
+      ? Math.max(
+          1,
+          Math.floor(
+            (width - 44) /
+              (size === "small" ? 130 : size === "large" ? 248 : 160),
+          ),
+        )
+      : 1;
+  const rows = useMemo(() => {
+    const groups = new Map<string, Entry[]>();
+    for (const entry of entries) {
+      const label = isFolder(entry)
+        ? t("文件夹")
+        : group === "type"
+          ? groupLabel(entry)
+          : group === "date"
+            ? shortDate(entry.modified).replace(/ \d+:\d+$/, "")
+            : t("文件");
+      const bucket = groups.get(label);
+      if (bucket) bucket.push(entry);
+      else groups.set(label, [entry]);
+    }
+    const result: { heading?: string; count?: number; entries?: Entry[] }[] =
+      [];
+    for (const [heading, values] of groups) {
+      if (view !== "list" || group !== "none")
+        result.push({ heading, count: values.length });
+      for (let i = 0; i < values.length; i += columns)
+        result.push({ entries: values.slice(i, i + columns) });
+    }
+    return result;
+  }, [entries, group, view, columns, locale]);
+  const virtualized = view !== "columns" && entries.length > 80;
+  const virtual = useVirtualizer({
+    enabled: virtualized,
+    useFlushSync: false,
+    getItemKey: useCallback(
+      (i: number) => rows[i]?.entries?.[0].path ?? i,
+      [rows, size],
+    ),
+    count: rows.length,
+    getScrollElement: () => scroll.current,
+    estimateSize: (i) =>
+      rows[i]?.heading
+        ? 40
+        : view === "list"
+          ? 38
+          : size === "large"
+            ? 240
+            : size === "small"
+              ? 150
+              : 180,
+    overscan: 4,
+  });
+  const scrollToEntry = useCallback(
+    (entry: Entry, align: "auto" | "center") => {
+      const index = rows.findIndex((row) => row.entries?.includes(entry));
+      if (index >= 0) virtual.scrollToIndex(index, { align });
+    },
+    [rows, virtual],
+  );
   const select = (
     e: Entry,
     event: Pick<React.MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">,
@@ -540,21 +667,11 @@ export function FileBrowser({
       ) {
         event.preventDefault();
         const current = entries.findIndex((e) => e.path === selected.at(-1));
-        const cols =
-          view === "icons"
-            ? Math.max(
-                1,
-                Math.floor(
-                  (width - 40) /
-                    (size === "small" ? 135 : size === "large" ? 240 : 190),
-                ),
-              )
-            : 1;
         const delta =
           event.key === "ArrowDown"
-            ? cols
+            ? columns
             : event.key === "ArrowUp"
-              ? -cols
+              ? -columns
               : event.key === "ArrowLeft"
                 ? -1
                 : 1;
@@ -568,15 +685,26 @@ export function FileBrowser({
             metaKey: false,
             shiftKey: event.shiftKey,
           });
-          container.current
-            ?.querySelector(`[data-index="${index}"]`)
-            ?.scrollIntoView({ block: "nearest" });
+          if (virtualized) scrollToEntry(entries[index], "auto");
+          else
+            container.current
+              ?.querySelector(`[data-index="${index}"]`)
+              ?.scrollIntoView({ block: "nearest" });
         }
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [active, entries, selection, path, selected, width, size, view]);
+  }, [
+    active,
+    entries,
+    selection,
+    path,
+    selected,
+    columns,
+    virtualized,
+    scrollToEntry,
+  ]);
   function favourite(folder: string, name: string) {
     void app
       .updateCatalog((v) => ({
@@ -811,6 +939,7 @@ export function FileBrowser({
               { separator: true, label: "" },
               ...newTemplates.map((template) => ({
                 label: t(template.label),
+                icon: template.icon,
                 action: () => newFile(template.id),
               })),
             ],
@@ -865,56 +994,6 @@ export function FileBrowser({
     });
     setMenu({ x: event.clientX, y: event.clientY, items: menuItems });
   }
-  const columns =
-    view === "icons"
-      ? Math.max(
-          1,
-          Math.floor(
-            (width - 44) /
-              (size === "small" ? 130 : size === "large" ? 248 : 160),
-          ),
-        )
-      : 1;
-  const rows = useMemo(() => {
-    const groups = new Map<string, Entry[]>();
-    for (const entry of entries) {
-      const label = isFolder(entry)
-        ? t("文件夹")
-        : group === "type"
-          ? groupLabel(entry)
-          : group === "date"
-            ? shortDate(entry.modified).replace(/ \d+:\d+$/, "")
-            : t("文件");
-      const bucket = groups.get(label);
-      if (bucket) bucket.push(entry);
-      else groups.set(label, [entry]);
-    }
-    const result: { heading?: string; count?: number; entries?: Entry[] }[] =
-      [];
-    for (const [heading, values] of groups) {
-      if (view !== "list" || group !== "none")
-        result.push({ heading, count: values.length });
-      for (let i = 0; i < values.length; i += columns)
-        result.push({ entries: values.slice(i, i + columns) });
-    }
-    return result;
-  }, [entries, group, view, columns, locale]);
-  const virtual = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scroll.current,
-    estimateSize: (i) =>
-      rows[i]?.heading
-        ? 40
-        : view === "list"
-          ? 38
-          : size === "large"
-            ? 240
-            : size === "small"
-              ? 150
-              : 180,
-    overscan: 4,
-  });
-  const virtualized = entries.length > 300;
   const revealed = useRef(0);
   useEffect(() => {
     if (
@@ -927,11 +1006,8 @@ export function FileBrowser({
     revealed.current = reveal.at;
     setSelected([reveal.path]);
     setAnchor(reveal.path);
-    if (virtualized && view !== "columns") {
-      const index = rows.findIndex((row) =>
-        row.entries?.some((item) => item.path === reveal.path),
-      );
-      if (index >= 0) virtual.scrollToIndex(index, { align: "center" });
+    if (virtualized) {
+      scrollToEntry(entries[entryIndexes.get(reveal.path)!], "center");
     } else {
       requestAnimationFrame(() => {
         const root = container.current;
@@ -943,7 +1019,7 @@ export function FileBrowser({
         node?.scrollIntoView({ block: "nearest" });
       });
     }
-  }, [active, reveal, entryIndexes, rows, virtual, virtualized, view]);
+  }, [active, reveal, entryIndexes, entries, scrollToEntry, virtualized, view]);
   function drag(event: React.DragEvent, entry: Entry) {
     const paths = selection.some((item) => item.path === entry.path)
       ? selection.map((item) => item.path)
@@ -1033,21 +1109,11 @@ export function FileBrowser({
               if (isFolder(entry)) void drop(e, entry.path);
             }}
           >
-            <FileIcon entry={entry} thumbnail={view === "icons"} />
-            <div className="file-name" title={entry.name}>
-              {entry.name}
-            </div>
-            {view === "icons" ? (
-              <div className="file-subtitle">
-                {isFolder(entry) ? kindLabel(entry) : formatBytes(entry.size)}
-              </div>
-            ) : (
-              <>
-                <span className="file-date">{shortDate(entry.modified)}</span>
-                <span className="file-kind">{kindLabel(entry)}</span>
-                <span className="file-size">{formatBytes(entry.size)}</span>
-              </>
-            )}
+            <FileItemContent
+              key={locale}
+              entry={entry}
+              icons={view === "icons"}
+            />
           </div>
         ))}
       </div>
@@ -1186,7 +1252,7 @@ export function FileBrowser({
           </IconButton>
         </div>
       )}
-      {insights && <Insights path={path} />}
+      {insights && <Insights path={path} listing={load.data} />}
       {view === "list" && (
         <div className="list-heading">
           <span>{t("名称")}</span>
@@ -1197,7 +1263,7 @@ export function FileBrowser({
       )}
       {load.loading && !load.data ? (
         <Loading />
-      ) : load.error ? (
+      ) : load.error && !staleListing ? (
         <div className="path-error">
           <ErrorState error={load.error} retry={() => void load.refresh()} />
           <Button
@@ -1236,6 +1302,7 @@ export function FileBrowser({
       ) : (
         <div
           className="file-scroll"
+          data-virtualized={virtualized || undefined}
           ref={scroll}
           role="listbox"
           aria-label={basename(path)}
@@ -1314,8 +1381,9 @@ export function FileBrowser({
         </div>
       )}
       <footer className="pane-status">
-        {pageError && (
+        {(pageError || staleListing) && (
           <Button
+            title={staleListing ? t(load.error) : pageError}
             onClick={() => {
               setPageError("");
               void load.refresh();
@@ -2056,15 +2124,22 @@ function FolderStyle({ entry, close }: { entry: Entry; close: () => void }) {
     </Modal>
   );
 }
-function Insights({ path }: { path: string }) {
+function Insights({
+  path,
+  listing,
+}: {
+  path: string;
+  listing: Directory | null;
+}) {
   const app = useApp();
-  const info = useAsync(
+  const info = useAsync<{
+    groups: { name: string; size: number; count: number }[];
+  } | null>(
     () =>
-      request<{ groups: { name: string; size: number; count: number }[] }>(
-        "insights",
-        { path },
-      ),
-    [path, app.refresh],
+      listing?.path === path
+        ? request("insights", { path })
+        : Promise.resolve(null),
+    [path, listing],
   );
   const total = info.data?.groups.reduce((n, g) => n + g.size, 0) || 0;
   const [screenshotFolder, setScreenshotFolder] = useState("");

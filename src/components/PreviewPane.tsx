@@ -17,6 +17,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useApp } from "../context";
 import { desktop, mediaUrl, request } from "../api";
+import { previewKey } from "../lib/previews";
 import { useAsync } from "../hooks/useAsync";
 import type { Entry } from "../types";
 import { formatBytes, isFolder, kindLabel, shortDate } from "../lib/files";
@@ -30,10 +31,11 @@ export function PreviewPane({
   close: () => void;
 }) {
   const app = useApp();
+  const key = entry && previewKey(entry);
   const data = useAsync(
     (signal) =>
       entry ? loadPreview(entry, false, signal) : Promise.resolve(null),
-    [entry?.path, entry?.modified, app.refresh],
+    [key, app.refresh],
   );
   const size = useAsync(
     () =>
@@ -45,7 +47,7 @@ export function PreviewPane({
             truncated: boolean;
           }>("folder_size", { path: entry.path })
         : Promise.resolve(null),
-    [entry?.path, app.refresh],
+    [key, app.refresh],
   );
   return (
     <aside className="preview-pane">
@@ -325,7 +327,7 @@ export function Peek({
   const index = entries.findIndex((e) => e.path === entry.path);
   const data = useAsync(
     (signal) => loadPreview(entry, false, signal),
-    [entry.path, entry.modified, app.refresh],
+    [previewKey(entry), app.refresh],
   );
   const step = (n: number) => {
     const item = entries[index + n];
@@ -447,7 +449,7 @@ function PdfPages({ entry, first }: { entry: Entry; first: PreviewData }) {
       page === 1
         ? Promise.resolve(first)
         : request<PreviewData>("preview", { path: entry.path, page }),
-    [entry.path, page],
+    [entry.path, page, first],
   );
   return (
     <div className="pdf-pages">

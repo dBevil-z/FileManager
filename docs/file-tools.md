@@ -38,7 +38,9 @@ Turn off **Settings → Browsing and restore → Record recent folders** to stop
 
 ## New file templates
 
-Use **New file…** in the directory toolbar or empty-space context menu to create TXT, Markdown, JSON or CSV files. Template changes update the default filename while preserving a manually edited name. Markdown starts with a heading, JSON with an empty object, and TXT/CSV are empty.
+Choose **New file…** on the toolbar or right-click empty space and select **New**. Under **Settings → New file types**, choose from 16 templates with matching icons. Plain text, Word, Excel, PowerPoint, Markdown and CSV are enabled by default. Markdown starts with a heading, JSON with an empty object, and TXT and CSV files are empty.
+
+The dialog selects only the filename stem. Switching templates replaces a matching extension, so `report.v2.txt` becomes `report.v2.xlsx` when you choose Excel. Custom extensions stay intact. Office documents require the matching extension. The template extension alone is not a valid name. The entire filename must fit within 255 UTF-8 bytes.
 
 Creation refreshes the directory and selects the new entry. Existing files and symlinks are preserved; invalid names and write errors remain visible for correction. File creation uses the existing undo mechanism.
 

@@ -74,7 +74,7 @@ it("checks on demand and shows the current version or a real newer release", asy
 it("keeps installation explicit, displays progress and waits for an explicit restart", async () => {
   const app = appContext({
     confirm: vi.fn(async () => true),
-    restartForUpdate: vi.fn(async () => {}),
+    restartApp: vi.fn(async () => {}),
   });
   const ui = await mount(providers(new ViewMemory(), <UpdatePanel />, app));
   await settle();
@@ -101,10 +101,10 @@ it("keeps installation explicit, displays progress and waits for an explicit res
   await act(async () => finish());
   await settle();
   expect(ui.container.textContent).toContain("重启后生效");
-  expect(app.restartForUpdate).not.toHaveBeenCalled();
+  expect(app.restartApp).not.toHaveBeenCalled();
   await click(button(ui.container, "立即重启"));
   await settle();
-  expect(app.restartForUpdate).toHaveBeenCalledOnce();
+  expect(app.restartApp).toHaveBeenCalledOnce();
 });
 
 it("preserves the installed version on a failed download and offers retry", async () => {

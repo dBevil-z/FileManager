@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod checksums;
 pub mod clean;
 mod directory_cache;
+pub use directory_cache::STALE as STALE_DIRECTORY;
 mod file_copy;
 pub mod files;
 pub mod jobs;

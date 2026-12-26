@@ -79,8 +79,8 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.9_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.9_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.10_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.10_amd64.AppImage --appimage-extract-and-run`。
 - 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本；可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
@@ -111,11 +111,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.9_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.10_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.2.9_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.9_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.10_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.10_amd64.AppImage
 ```
 
 本地源码构建使用 `--no-sign`，无需维护者私钥；正式发行版由发布工作流签名。
@@ -182,7 +182,9 @@ scripts/                   用户安装与插件打包
 
 0.2 将缩略图和详情预览分离，限制缓存字节与已完成任务结果，串行处理大图，并释放闲置 Shelf/转换器资源。一组本机安装后采样的完整进程树约为 **198 MiB PSS**；这是具体测量，并非固定内存上限。[验证记录](docs/verification.zh-CN.md)说明了测试负载、RSS/PSS 差异和长期观察范围。
 
-Linux 默认使用一个 WebKit GPU 绘制线程并保留硬件加速；已有的 `WEBKIT_SKIA_GPU_PAINTING_THREADS` 环境配置会保留。离开视口的缩略图会释放，滚回时从有上限的预览缓存恢复。
+在「设置 → 外观 → 渲染显卡」中选择自动、指定显卡或软件渲染，重启 FileManager 后生效。自动模式优先选择可用的 NVIDIA 独显，再尝试其他可用显卡。单核显设备默认使用核显。检测到 Intel `8086:A788` 搭配 i915 时，自动模式使用软件渲染。该核显禁用加速，手动选择独显仍有滚动卡死的风险。主窗口可见、连续 6 次轮询检查失败且 WebKit 报告无响应时，FileManager 会将下次启动的渲染方式改为软件渲染。如果用户已经选了其他显卡，则保留新选择。不会强制重启。显卡按 PCI 插槽保存，拔除后自动回退。独显可能增加耗电。
+
+仅为 FileManager 的 WebKit 指定渲染设备，不切换桌面显卡。「查看最近日志」会记录启动时选择的目标，实际加速还取决于驱动。启动环境中已有的 `WEBKIT_WEB_RENDER_DEVICE_FILE`、`WEBKIT_DISABLE_COMPOSITING_MODE`、`WEBKIT_FORCE_COMPOSITING_MODE` 优先于应用设置。若启动时显示异常，完全退出后用 `WEBKIT_DISABLE_COMPOSITING_MODE=1 filemanager` 临时使用软件渲染。默认使用一个 GPU 绘制线程，保留已有的 `WEBKIT_SKIA_GPU_PAINTING_THREADS`。离开视口的缩略图会释放，滚回时从有上限的预览缓存恢复。
 
 新安装的数据位于 `${XDG_DATA_HOME:-~/.local/share}/filemanager`。检测到旧版 `fileos/fileos.sqlite` 时原位复用，以保持目录集合与绝对撤销备份路径有效。`FILEMANAGER_DATA_DIR` 覆盖状态目录；`FILEMANAGER_TEST_HOME` 用于隔离测试 Home/Trash。
 

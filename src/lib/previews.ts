@@ -46,12 +46,15 @@ export function clearPreviewCache() {
   epoch++;
   cache.clear();
 }
+export function previewKey(entry: Entry) {
+  return `${entry.path}:${entry.inode}:${entry.device}:${entry.modified}:${entry.size}`;
+}
 export function loadPreview(
   entry: Entry,
   thumbnail = false,
   signal?: AbortSignal,
 ): Promise<PreviewData> {
-  const key = `${thumbnail}:${entry.path}:${entry.inode}:${entry.device}:${entry.modified}:${entry.size}`;
+  const key = `${thumbnail}:${previewKey(entry)}`;
   if (signal?.aborted)
     return Promise.reject(new DOMException("Aborted", "AbortError"));
   const cached = cache.get(key);

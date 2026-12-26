@@ -132,7 +132,7 @@ export function FileIcon({
     return () => {
       alive = false;
     };
-  }, [entry.path, entry.modified, entry.size]);
+  }, [entry.path, entry.inode, entry.device, entry.modified, entry.size]);
   const folder = isFolder(entry);
   useEffect(() => {
     setPreview(null);
@@ -141,33 +141,31 @@ export function FileIcon({
       !thumbnail ||
       settings.thumbnailMode === "icons" ||
       folder ||
-      ![
-        "image",
-        "video",
-        "pdf",
-        "document",
-        "spreadsheet",
-        "presentation",
-        "markdown",
-        "text",
-        "code",
-      ].includes(entry.kind)
+      // Only iWork embeds a thumbnail. Other office formats need full preview.
+      (!["image", "video", "pdf", "markdown", "text", "code"].includes(
+        entry.kind,
+      ) &&
+        !["pages", "numbers", "key"].includes(entry.extension))
     )
       return;
     let alive = true;
     let abort: AbortController | null = null;
+    let timer: number;
     const ob = new IntersectionObserver(
       (rows) => {
         if (rows[0]?.isIntersecting) {
           if (abort) return;
           const pending = new AbortController();
           abort = pending;
-          void loadPreview(entry, true, pending.signal)
-            .then((p) => {
-              if (alive && !pending.signal.aborted) setPreview(p);
-            })
-            .catch(() => {});
+          timer = window.setTimeout(() => {
+            void loadPreview(entry, true, pending.signal)
+              .then((p) => {
+                if (alive && !pending.signal.aborted) setPreview(p);
+              })
+              .catch(() => {});
+          }, 120);
         } else {
+          window.clearTimeout(timer);
           abort?.abort();
           abort = null;
           setPreview(null);
@@ -178,11 +176,14 @@ export function FileIcon({
     if (ref.current) ob.observe(ref.current);
     return () => {
       alive = false;
+      window.clearTimeout(timer);
       abort?.abort();
       ob.disconnect();
     };
   }, [
     entry.path,
+    entry.inode,
+    entry.device,
     entry.modified,
     entry.size,
     thumbnail,

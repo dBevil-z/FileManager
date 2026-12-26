@@ -509,6 +509,27 @@
   position: relative;
   user-select: none;
 }
+/* Only promote the bounded set of visible icon rows. */
+.file-scroll[data-virtualized] .file-row.icons {
+  will-change: transform;
+}
+/* Software compositing repaints every visible shadow on each scroll frame. */
+.file-scroll[data-virtualized]
+  .file-row.icons
+  :is(.glass-folder, .folder-front > span) {
+  filter: none;
+}
+.file-scroll[data-virtualized]
+  .file-row.icons
+  :is(
+    .folder-front,
+    .folder-paper,
+    .document-icon,
+    .text-thumbnail,
+    .file-thumbnail
+  ) {
+  box-shadow: none;
+}
 .file-group-title {
   height: 40px;
   display: flex;
@@ -4851,6 +4872,35 @@ html[data-shelf="true"] .modal.file-picker {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: 10px 14px;
   align-items: end;
+}
+.new-file-fields {
+  grid-template-columns: minmax(0, 1fr) min(44%, 168px);
+}
+.new-file-fields input,
+.new-file-template select {
+  height: 36px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.new-file-template {
+  position: relative;
+}
+.new-file-template > svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 1;
+}
+.new-file-template .select-wrap {
+  width: 100%;
+}
+.new-file-template select {
+  padding-left: 32px;
+}
+.new-file-template select:focus-visible {
+  border-color: var(--accent);
 }
 .workflow-actions {
   grid-column: 1 / -1;

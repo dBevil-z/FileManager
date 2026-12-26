@@ -1,4 +1,4 @@
-use crate::{Core, NativeState};
+use crate::{Core, NativeState, diagnostics};
 use filemanager_core::{Result, err, paths, process};
 use gtk::prelude::*;
 use serde_json::{Value, json};
@@ -62,9 +62,34 @@ fn drag_targets() -> Vec<gtk::TargetEntry> {
 }
 pub fn install_drag(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     let app = window.app_handle().clone();
+    let log = app.state::<crate::Diagnostics>().inner().clone();
+    let label = window.label().to_owned();
     window.with_webview(move |webview| {
         use webkit2gtk::{SettingsExt, WebContextExt, WebViewExt};
         let widget = webview.inner();
+        let status = log.clone();
+        let handle = app.clone();
+        let name = label.clone();
+        widget.connect_is_web_process_responsive_notify(move |view| {
+            let responsive = view.is_web_process_responsive();
+            if name == "main" {
+                handle
+                    .state::<NativeState>()
+                    .main_unresponsive
+                    .store(!responsive, std::sync::atomic::Ordering::Relaxed);
+            }
+            let state = if responsive {
+                "INFO  WebKit responsive"
+            } else {
+                "WARN  WebKit unresponsive"
+            };
+            status.record(format!("{state}  window={name}"));
+        });
+        widget.connect_web_process_terminated(move |_, reason| {
+            log.record(format!(
+                "ERROR  WebKit terminated  window={label}  reason={reason:?}"
+            ));
+        });
         if let Some(context) = widget.context() {
             context.set_cache_model(webkit2gtk::CacheModel::DocumentViewer);
         }
@@ -100,9 +125,25 @@ pub async fn action(
     args: Value,
 ) -> Result<Value> {
     match action.as_str() {
-        "update_status" | "update_check" | "update_install" | "update_restart" => {
-            crate::updates::action(app, core, window.label(), &action).await
+        "graphics_status" => Ok(json!(app.state::<crate::graphics::Graphics>().inner())),
+        "recent_logs" => {
+            tauri::async_runtime::spawn_blocking(move || crate::diagnostics::recent(&core.data_dir))
+                .await
+                .map_err(err)?
+                .map(|lines| json!(lines))
         }
+        "ui_error" => {
+            let kind = match args["kind"].as_str() {
+                Some("render") => "render",
+                Some("promise") => "promise",
+                _ => "script",
+            };
+            app.state::<crate::Diagnostics>()
+                .record(format!("ERROR  UI {kind}  window={}", window.label()));
+            Ok(Value::Null)
+        }
+        "update_status" | "update_check" | "update_install" | "update_restart"
+        | "graphics_restart" => crate::updates::action(app, core, window.label(), &action).await,
         "open_with" => {
             let path = paths::decode(&core, filemanager_core::str_arg(&args, "path")?)?;
             on_main(&app, move || {
@@ -112,10 +153,14 @@ pub async fn action(
                     gtk::AppChooserDialog::new(Some(&parent), gtk::DialogFlags::MODAL, &file);
                 let response = dialog.run();
                 let result = if response == gtk::ResponseType::Ok {
+                    let context = gtk::gio::AppLaunchContext::new();
+                    for key in process::graphics_overrides() {
+                        context.unsetenv(key);
+                    }
                     dialog
                         .app_info()
                         .ok_or_else(|| "请选择应用".to_string())?
-                        .launch(&[file], None::<&gtk::gio::AppLaunchContext>)
+                        .launch(&[file], Some(&context))
                         .map_err(err)
                 } else {
                     Ok(())
@@ -136,31 +181,57 @@ pub async fn action(
                 .take(2)
                 .map(|p| paths::decode(&core, p))
                 .collect::<Result<Vec<_>>>()?;
+            let paths = tauri::async_runtime::spawn_blocking(move || {
+                paths
+                    .into_iter()
+                    .map(|path| {
+                        let is_data = diagnostics::is_data_dir(&path, &core.data_dir);
+                        (path, is_data)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .map_err(err)?;
             let label = window.label().to_owned();
             let a = app.clone();
             on_main(&app, move || {
                 let mut monitors = Vec::new();
-                let pending = std::rc::Rc::new(std::cell::Cell::new(false));
-                for path in paths {
-                    let monitor = gtk::gio::File::for_path(path)
+                for (path, is_data) in paths {
+                    let pending = std::rc::Rc::new(std::cell::Cell::new(false));
+                    let monitor = gtk::gio::File::for_path(&path)
                         .monitor_directory(
                             gtk::gio::FileMonitorFlags::WATCH_MOVES,
                             None::<&gtk::gio::Cancellable>,
                         )
                         .map_err(err)?;
                     let app = a.clone();
-                    let pending = pending.clone();
-                    monitor.connect_changed(move |_, _, _, _| {
+                    let directory = paths::encode(&path);
+                    let target = label.clone();
+                    monitor.connect_changed(move |_, file, other, _| {
+                        // Reading a listing can write diagnostics and open SQLite sidecars.
+                        if is_data
+                            && file
+                                .path()
+                                .is_some_and(|p| diagnostics::is_runtime_file(&p))
+                            && other.is_none_or(|f| {
+                                f.path().is_some_and(|p| diagnostics::is_runtime_file(&p))
+                            })
+                        {
+                            return;
+                        }
                         if pending.replace(true) {
                             return;
                         }
                         let app = app.clone();
                         let pending = pending.clone();
+                        let directory = directory.clone();
+                        let target = target.clone();
                         glib::timeout_add_local_once(
-                            std::time::Duration::from_millis(200),
+                            std::time::Duration::from_millis(800),
                             move || {
                                 pending.set(false);
-                                let _ = app.emit("filemanager-files-changed", ());
+                                let _ =
+                                    app.emit_to(&target, "filemanager-files-changed", &directory);
                             },
                         );
                     });

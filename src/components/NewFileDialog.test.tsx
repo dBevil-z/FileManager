@@ -13,6 +13,7 @@ import {
   installViewDOM,
   mount,
   providers,
+  settle,
 } from "../test/view-ui";
 vi.mock("../api", () => ({
   request: vi.fn(),
@@ -60,6 +61,89 @@ it("creates the selected template and reports the entry without opening another 
   expect(close).toHaveBeenCalledOnce();
   expect(app.open).not.toHaveBeenCalled();
 });
+it("focuses the filename first and selects only its stem, including after switching templates", async () => {
+  const ui = await mount(
+    providers(
+      new ViewMemory(),
+      <NewFileDialog directory="/files" close={vi.fn()} created={vi.fn()} />,
+    ),
+  );
+  const name = ui.container.querySelector("input")!;
+  const template = ui.container.querySelector("select")!;
+  expect(ui.container.querySelector("input,select")).toBe(name);
+  expect(document.activeElement).toBe(name);
+  expect(name.value.slice(name.selectionStart!, name.selectionEnd!)).toBe(
+    "untitled",
+  );
+
+  await input(name, "报告.v2.TXT");
+  template.focus();
+  await select(template, "xlsx");
+  expect(name.value).toBe("报告.v2.xlsx");
+  expect(button(ui.container, "创建").disabled).toBe(false);
+  name.focus();
+  // WebKit selects the entire value after keyboard focus.
+  name.select();
+  await settle();
+  expect(name.value.slice(name.selectionStart!, name.selectionEnd!)).toBe(
+    "报告.v2",
+  );
+  await input(name, ".env");
+  await select(template, "txt");
+  expect(name.value).toBe(".env");
+});
+
+it.each(["txt", "docx"])(
+  "does not create a hidden .%s when the selected stem is deleted",
+  async (id) => {
+    const ui = await mount(
+      providers(
+        new ViewMemory(),
+        <NewFileDialog
+          directory="/files"
+          initialTemplate={id}
+          close={vi.fn()}
+          created={vi.fn()}
+        />,
+      ),
+    );
+    const name = ui.container.querySelector("input")!;
+    await input(name, "." + id);
+    expect(button(ui.container, "创建").disabled).toBe(true);
+    await act(async () => {
+      name.form!.requestSubmit();
+    });
+    expect(request).not.toHaveBeenCalled();
+    await select(ui.container.querySelector("select")!, "md");
+    expect(name.value).toBe(".md");
+    expect(button(ui.container, "创建").disabled).toBe(true);
+    await input(name, ".env");
+    expect(button(ui.container, "创建").disabled).toBe(false);
+  },
+);
+
+it("respects an explicit caret position on refocus and checks UTF-8 length after a template change", async () => {
+  const ui = await mount(
+    providers(
+      new ViewMemory(),
+      <NewFileDialog directory="/files" close={vi.fn()} created={vi.fn()} />,
+    ),
+  );
+  const name = ui.container.querySelector("input")!;
+  const template = ui.container.querySelector("select")!;
+  await input(name, "custom.txt");
+  template.focus();
+  name.focus();
+  name.setSelectionRange(2, 2);
+  await settle();
+  expect(name.selectionStart).toBe(2);
+  expect(name.selectionEnd).toBe(2);
+  await input(name, "文".repeat(83) + "12.txt");
+  expect(button(ui.container, "创建").disabled).toBe(false);
+  await select(template, "docx");
+  expect(button(ui.container, "创建").disabled).toBe(true);
+});
+
 it("keeps a custom name on template changes and lets a collision be corrected", async () => {
   vi.mocked(request)
     .mockRejectedValueOnce(new Error("同名文件已存在，请选择其他名称"))

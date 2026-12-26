@@ -14,7 +14,7 @@ const TTL: Duration = Duration::from_secs(120);
 const MAX_SNAPSHOTS: usize = 4;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_NAMES: usize = 200_000;
-const STALE: &str = "目录列表已过期或改变，请刷新后重试";
+pub const STALE: &str = "目录列表已过期或改变，请刷新后重试";
 type Stamp = (u64, u64, i64, i64, i64, i64);
 
 fn stamp(path: &Path) -> Result<Stamp> {

@@ -27,7 +27,9 @@ vi.mock("./features/Updates", () => ({
     return (
       <button
         onClick={() =>
-          void app.restartForUpdate().catch((e) => app.notify(String(e), true))
+          void app
+            .restartApp("update")
+            .catch((e) => app.notify(String(e), true))
         }
       >
         Test restart

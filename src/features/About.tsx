@@ -231,6 +231,18 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
+              <h3>0.2.10 · FileManager</h3>
+              <ul>
+                <li>
+                  {t("优化大目录滚动和预览刷新，可单独选择渲染显卡。")}
+                </li>
+                <li>
+                  {t("在设置中查看最近运行日志，日志在本机自动轮换。")}
+                </li>
+                <li>
+                  {t("新建模板显示类型图标，文件名默认只选中扩展名前的部分。")}
+                </li>
+              </ul>
               <h3>0.2.9 · FileManager</h3>
               <ul>
                 <li>

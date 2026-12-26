@@ -25,7 +25,9 @@ import { GlassFolder, clearPreviewCache } from "../components/FileIcon";
 import {
   Badge,
   Button,
+  ErrorState,
   Field,
+  Loading,
   IconButton,
   Modal,
   Select,
@@ -54,6 +56,7 @@ export function SettingsPage() {
     () => desktop<{ id: string; path: string }[]>("apps"),
     [],
   );
+  const [logsOpen, setLogsOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const update = (v: Partial<Settings>) =>
     void app.updateSettings(v).catch(() => {});
@@ -101,6 +104,7 @@ export function SettingsPage() {
           ))}
         </div>
         <ThemePackages />
+        {native && <GraphicsSetting />}
         <Row
           title={t("减少动态效果")}
           description={t(
@@ -393,6 +397,7 @@ export function SettingsPage() {
                     .catch(() => {});
                 }}
               />
+              {template.icon}
               {t(template.label)}
             </label>
           ))}
@@ -472,6 +477,16 @@ export function SettingsPage() {
       </Section>
       <Section title={t("性能与资源")}>
         <ResourcePanel />
+        {native && (
+          <Row
+            title={t("运行日志")}
+            description={t("仅保存在本机，最多 2 个文件，每个 512 KiB。")}
+          >
+            <Button onClick={() => setLogsOpen(true)}>
+              {t("查看最近日志")}
+            </Button>
+          </Row>
+        )}
         <Row
           title={t("缩略图模式")}
           description={t(
@@ -605,12 +620,147 @@ export function SettingsPage() {
           </Button>
         </Row>
       </Section>
+      {logsOpen && <RecentLogs close={() => setLogsOpen(false)} />}
       {editing && (
         <ShortcutEditor id={editing} close={() => setEditing(null)} />
       )}
     </div>
   );
 }
+function RecentLogs({ close }: { close: () => void }) {
+  const app = useApp();
+  const logs = useAsync(() => desktop<string[]>("recent_logs"), []);
+  const text = logs.data?.join("\n");
+  return (
+    <Modal
+      wide
+      title={t("最近日志")}
+      onClose={close}
+      footer={
+        <>
+          <span className="muted flex-1">
+            {t("最多显示 200 条，最新记录在前。")}
+          </span>
+          <Button onClick={() => void logs.refresh()} disabled={logs.loading}>
+            {t("刷新")}
+          </Button>
+          <Button
+            disabled={!text || !!logs.error}
+            onClick={() => text && void app.saveText(text)}
+          >
+            {t("复制日志")}
+          </Button>
+        </>
+      }
+    >
+      {logs.error ? (
+        <ErrorState error={logs.error} />
+      ) : logs.loading && !logs.data ? (
+        <Loading />
+      ) : (
+        <pre className="confirmation-text" tabIndex={0}>
+          {text || t("暂无日志")}
+        </pre>
+      )}
+    </Modal>
+  );
+}
+type GraphicsStatus = {
+  auto_software: boolean;
+  preference: string;
+  target: string;
+  devices: {
+    id: string;
+    name: string;
+    protected: boolean;
+    integrated: boolean;
+  }[];
+};
+
+function GraphicsSetting() {
+  const app = useApp();
+  const { data, error } = useAsync(
+    () => desktop<GraphicsStatus>("graphics_status"),
+    [],
+  );
+  if (error) return <ErrorState error={error} />;
+  if (!data?.devices) return null;
+  const value = app.settings.graphicsDevice;
+  const external = data.target === "external";
+  const missing =
+    !["auto", "software"].includes(value) &&
+    !data.devices.some((d) => d.id === value);
+  const pending = !external && value !== data.preference;
+  const risky =
+    data.auto_software &&
+    data.devices.some((d) => d.id === value && !d.protected);
+  const current =
+    data.devices.find((d) => d.id === data.target)?.name ??
+    (data.target === "software" ? t("软件渲染") : t("系统默认显卡"));
+  return (
+    <Row
+      title={t("渲染显卡")}
+      description={
+        external ? (
+          t("启动环境已指定 WebKit 渲染方式。")
+        ) : (
+          <>
+            {t("本次启动")} · {current}
+            <br />
+            {risky
+              ? t("此设备上独显加速可能导致卡死，建议使用软件渲染。")
+              : pending
+                ? t("重启 FileManager 后生效。")
+                : missing
+                  ? t("所选显卡不可用，已自动回退。")
+                  : data.auto_software
+                    ? t("为避免滚动卡死，自动模式在此设备上使用软件渲染。")
+                    : t("仅影响 FileManager。使用独显会增加耗电。")}
+          </>
+        )
+      }
+    >
+      <Select
+        aria-label={t("渲染显卡")}
+        value={value}
+        disabled={external}
+        onChange={(e) =>
+          void app
+            .updateSettings({ graphicsDevice: e.target.value })
+            .catch(() => {})
+        }
+      >
+        <option value="auto">
+          {data.auto_software ? t("自动（软件渲染）") : t("自动（优先独显）")}
+        </option>
+        {data.devices.map((d) => (
+          <option key={d.id} value={d.id} disabled={d.protected}>
+            {d.integrated && t("核显")} {d.name}
+            {d.protected && t("（防卡死保护）")}
+          </option>
+        ))}
+        {missing && (
+          <option value={value} disabled>
+            {t("显卡不可用")}
+          </option>
+        )}
+        <option value="software">{t("软件渲染")}</option>
+      </Select>
+      {pending && (
+        <Button
+          onClick={() =>
+            void app
+              .restartApp("graphics")
+              .catch((e) => app.notify(String(e), true))
+          }
+        >
+          {t("立即重启")}
+        </Button>
+      )}
+    </Row>
+  );
+}
+
 function Section({
   title,
   children,

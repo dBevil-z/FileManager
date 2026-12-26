@@ -36,7 +36,7 @@ export function appContext(
     navigate: vi.fn(),
     switchMenu: vi.fn(),
     resetViewMemory: vi.fn(),
-    restartForUpdate: vi.fn(async () => {}),
+    restartApp: vi.fn(async () => {}),
     recentFolders: [],
     rememberFolder: vi.fn(),
     forgetRecentFolder: vi.fn(),

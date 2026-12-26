@@ -254,11 +254,14 @@ pub async fn action(
             progress(&app, json!({"phase":"installed"}));
             Ok(json!({"ok":true}))
         }
-        "update_restart" => {
-            if !state.installed.load(Ordering::Acquire) {
+        "update_restart" | "graphics_restart" => {
+            if action == "update_restart" && !state.installed.load(Ordering::Acquire) {
                 return Err("没有等待重启的更新".into());
             }
+            let busy = acquire(&state.active)?;
             core.prepare_restart()?;
+            // Keep installs and duplicate restart requests out until process exit.
+            std::mem::forget(busy);
             // Job admission remains sealed until exit, including this reply delay.
             // Session persistence has already completed in the calling window.
             let handle = app.clone();
