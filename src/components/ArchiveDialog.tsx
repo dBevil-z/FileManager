@@ -33,6 +33,7 @@ export function ArchiveDialog({
   const [members, setMembers] = useState<string[]>([]);
   const [offset, setOffset] = useState(0);
   const [stamp, setStamp] = useState("");
+  const opened = useRef(false);
   const inspection = useTask<{
     items: {
       id: number;
@@ -51,6 +52,10 @@ export function ArchiveDialog({
       .run("archive_inspect", { path: entries[0].path, offset: at, password })
       .then((result) => {
         if (!result) return;
+        if (!opened.current) {
+          opened.current = true;
+          app.rememberOpenedFile(entries[0]);
+        }
         if (stamp && stamp !== result.stamp) setMembers([]);
         setStamp(result.stamp);
       });

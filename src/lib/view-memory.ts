@@ -55,8 +55,14 @@ export class ViewMemory {
           Array.isArray(item) &&
           item.length === 2 &&
           typeof item[0] === "string"
-        )
-          this.set(item[0], item[1]);
+        ) {
+          const [key, value] = item;
+          if (key.startsWith("transient:") || isTransientRouteKey(key))
+            continue;
+          if (key === "menu:active" || key.startsWith('["menu",')) {
+            if (isPage(value)) this.set(key, persistentPage(value));
+          } else this.set(key, value);
+        }
     }
   }
   get<T>(key: string): T | undefined {
@@ -248,7 +254,8 @@ export function isPage(value: unknown, depth = 0): value is Page {
       return (
         (v.id === undefined || text("id")) &&
         (v.query === undefined || text("query")) &&
-        (v.workspace === undefined || text("workspace"))
+        (v.workspace === undefined || text("workspace")) &&
+        (v.folder === undefined || text("folder"))
       );
     case "workspace":
       return text("id");
@@ -282,6 +289,25 @@ export function isPage(value: unknown, depth = 0): value is Page {
       ].includes(String(v.type));
   }
 }
+export function persistentPage(page: Page): Page {
+  if (page.type === "search")
+    return page.id ? { type: "search", id: page.id } : { type: "search" };
+  if (page.type === "markdown" && page.from)
+    return { ...page, from: persistentPage(page.from) };
+  return page;
+}
+function isTransientRouteKey(key: string) {
+  if (!key.startsWith('["scroll",') && !key.startsWith('["menu",'))
+    return false;
+  try {
+    const [, scope] = JSON.parse(key);
+    if (typeof scope !== "string" || !scope.startsWith("{")) return false;
+    const route: unknown = JSON.parse(scope);
+    return !isPage(route) || pageKey(route) !== pageKey(persistentPage(route));
+  } catch {
+    return false;
+  }
+}
 export function pageKey(page: Page): string {
   return JSON.stringify(
     Object.fromEntries(
@@ -305,6 +331,7 @@ export function menuForPage(page: Page, roots: Page[], current?: Page): Page {
           type: "folder",
           path: page.path.slice(0, page.path.lastIndexOf("/")) || "/",
         };
+  if (page.type === "search") return persistentPage(page);
   if (page.type === "workspace" && page.id === "all") return page;
   if (current?.type === page.type && page.type !== "folder") return current;
   if (page.type === "folder") {
@@ -327,9 +354,11 @@ export function menuForPage(page: Page, roots: Page[], current?: Page): Page {
   return page;
 }
 export function rememberMenu(memory: ViewMemory, menu: Page, page: Page) {
-  memory.set("menu:active", menu);
+  const durableMenu = persistentPage(menu);
+  memory.set("menu:active", durableMenu);
   const location = page.type === "markdown" ? page.from : page;
-  if (location) memory.set(viewKey("menu", pageKey(menu)), location);
+  if (location)
+    memory.set(viewKey("menu", pageKey(durableMenu)), persistentPage(location));
 }
 export function resumeMenu(memory: ViewMemory, menu: Page): Page {
   const page = memory.get<unknown>(viewKey("menu", pageKey(menu)));

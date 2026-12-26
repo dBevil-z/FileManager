@@ -4,6 +4,7 @@ import {
   isPage,
   menuForPage,
   pageKey,
+  persistentPage,
   rememberMenu,
   resumeMenu,
   viewKey,
@@ -102,6 +103,34 @@ describe("menu navigation memory", () => {
     expect(resumeMenu(memory, downloads)).toEqual(downloads);
     expect(isPage({ type: "unknown" })).toBe(false);
     expect(viewKey("a:b", "c")).not.toBe(viewKey("a", "b:c"));
+  });
+  it("removes ephemeral searches from route values and legacy scroll and menu keys", () => {
+    const search: Page = {
+      type: "search",
+      query: "private",
+      folder: "/private",
+    };
+    const markdown: Page = { type: "markdown", path: "/note.md", from: search };
+    const memory = new ViewMemory({
+      version: 1,
+      entries: [
+        ["menu:active", search],
+        [viewKey("menu", pageKey(search)), search],
+        [viewKey("scroll", pageKey(markdown), "root", 0), { top: 10 }],
+        ["transient:search", search],
+      ],
+    });
+    expect(persistentPage(markdown)).toEqual({
+      type: "markdown",
+      path: "/note.md",
+      from: { type: "search" },
+    });
+    expect(memory.get("menu:active")).toEqual({ type: "search" });
+    expect(memory.get("transient:search")).toBeUndefined();
+    rememberMenu(memory, search, markdown);
+    expect(JSON.stringify(memory.snapshot())).not.toContain("private");
+    const saved: Page = { type: "search", id: "saved-search" };
+    expect(persistentPage(saved)).toEqual(saved);
   });
 });
 

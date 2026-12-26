@@ -1,6 +1,12 @@
-# Validation record — 0.2.4
+# Validation record
 
 [English](verification.md) · [简体中文](verification.zh-CN.md)
+
+## 0.2.11 Advanced Search · 2026-12-26
+
+Local checks passed 178 frontend tests, 150 Rust tests and six release-script tests. The default suite skips package signatures, public upgrade and the separate directory pagination benchmark. Isolated native WebKit and browser sessions covered fallback scans, a separate plocate index, workspace scope, return from reveal, history clearing and the 200,000-item traversal limit. [Measurements and remaining checks](advanced-search.md#local-workload)
+
+## Historical test environment
 
 Local validation date: **2026-11-14**. The tested environment is Linux x86_64, Ubuntu 24.04, KDE/X11. Ubuntu 26.04 Wayland/KVM and other distributions are planned validation targets, not current certifications. Repository CI status is available in [Actions](https://github.com/dBevil-z/FileManager/actions/workflows/linux.yml).
 
@@ -100,6 +106,9 @@ Browser checks used the same Rust core with isolated Home/Trash/state:
 README screenshots are captured from the native WebKit application using generated demonstration files:
 
 - [File browser](screenshots/filemanager-main.png)
+- [Advanced Search](screenshots/filemanager-search.png)
+- [Smart folder results](screenshots/filemanager-results.png)
+- [Markdown split view](screenshots/filemanager-markdown.png)
 - [Plugin center](screenshots/filemanager-plugins.png)
 - [Themes](screenshots/filemanager-settings.png)
 

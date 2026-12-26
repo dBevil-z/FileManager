@@ -442,6 +442,7 @@ export function Peek({
 }
 
 function PdfPages({ entry, first }: { entry: Entry; first: PreviewData }) {
+  const app = useApp();
   const [page, setPage] = useState(1);
   const pages = Number(first.metadata?.Pages || 1);
   const load = useAsync(
@@ -486,9 +487,7 @@ function PdfPages({ entry, first }: { entry: Entry; first: PreviewData }) {
         >
           <ChevronRight size={16} />
         </IconButton>
-        <Button onClick={() => void desktop("open", { path: entry.path })}>
-          {t("在系统应用中打开")}
-        </Button>
+        <Button onClick={() => app.open(entry)}>{t("在系统应用中打开")}</Button>
       </div>
     </div>
   );

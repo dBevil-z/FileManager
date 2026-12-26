@@ -379,6 +379,39 @@ it("persists successful recent directories and clears them when recording is dis
   await ui.unmount();
 });
 
+it("records a Markdown visit after reading successfully and keeps it when file recording is paused", async () => {
+  const notes = download + "/projects/assets/notes.md";
+  const original = rpc.getMockImplementation()!;
+  let readable = false;
+  rpc.mockImplementation(async (op, args) => {
+    if (op === "read_text" && !readable) throw new Error("Cannot read");
+    return original(op, args);
+  });
+  const ui = await mount(<App />);
+  await deep(ui.container);
+  const openNotes = () =>
+    click(ui.container.querySelector(`[data-path="${notes}"]`), "dblclick");
+  await openNotes();
+  expect(session.recentVisits).not.toContainEqual(
+    expect.objectContaining({ path: notes }),
+  );
+  await click(button(ui.container, "返回"));
+  readable = true;
+  await openNotes();
+  expect(session.recentVisits).toContainEqual({
+    path: notes,
+    name: "notes.md",
+    kind: "markdown",
+    time: expect.any(Number),
+  });
+  await click(button(ui.container.querySelector(".sidebar")!, "设置"));
+  await click(button(ui.container, "记录最近打开的文件"));
+  expect(session.recentVisits).toContainEqual(
+    expect.objectContaining({ path: notes }),
+  );
+  await ui.unmount();
+});
+
 it("persists the device image preference independently of navigation memory", async () => {
   data.settings.data!.rememberNavigation = false;
   const ui = await mount(<App />);
@@ -751,4 +784,21 @@ it("keeps menu keyboard events out of file selection, navigation and tab shortcu
     );
   });
   expect(ui.container.querySelector(".path-bar input")).toBeNull();
+});
+
+it("does not resubmit a saved search session when the page is hidden", async () => {
+  data.session.data = { page: { type: "search" } };
+  const ui = await mount(<App />);
+  await settle();
+  const writes = () =>
+    rpc.mock.calls.filter(
+      ([op, args]) => op === "catalog_save" && args?.namespace === "session",
+    ).length;
+  const before = writes();
+  expect(before).toBeGreaterThan(0);
+  await act(async () => {
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  expect(writes()).toBe(before);
+  await ui.unmount();
 });

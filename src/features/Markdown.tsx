@@ -18,6 +18,7 @@ import remarkGfm from "remark-gfm";
 import { useApp } from "../context";
 import { desktop, native, request } from "../api";
 import { useAsync } from "../hooks/useAsync";
+import { basename } from "../lib/files";
 import type { Page } from "../types";
 import { Button, ErrorState, IconButton, Loading } from "../components/ui";
 export function MarkdownEditor({ path, back }: { path: string; back: Page }) {
@@ -43,8 +44,17 @@ export function MarkdownEditor({ path, back }: { path: string; back: Page }) {
   dirtyRef.current = dirty;
   const textarea = useRef<HTMLTextAreaElement>(null);
   const article = useRef<HTMLElement>(null);
+  const opened = useRef("");
   useEffect(() => {
     if (load.data) {
+      if (opened.current !== path) {
+        opened.current = path;
+        app.rememberOpenedFile({
+          path,
+          name: basename(path),
+          kind: "markdown",
+        });
+      }
       setText(load.data.text);
       setOriginal(load.data.text);
       setRevision(load.data.revision);

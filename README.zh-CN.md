@@ -12,19 +12,32 @@
   <a href="https://github.com/dBevil-z/FileManager/releases/latest"><img src="https://img.shields.io/github/v/release/dBevil-z/FileManager?color=6b8fcc" alt="最新发行版" /></a>
 </p>
 
-浏览文件、收集项目资料、预览文档，再用插件处理日常小任务。FileManager 将多标签、双栏、工作空间、书签和可定制外观放进同一个 Linux 桌面应用。
+从最近访问找回文档，跨目录搜索项目资料，在双栏中整理文件。FileManager 把文件浏览、工作空间、实时预览和按需运行的插件放在同一个 Linux 桌面窗口里。
 
-![玻璃文件夹、文件浏览与实时预览](docs/screenshots/filemanager-main.png)
+![玻璃文件夹、文件浏览与实时预览](docs/screenshots/filemanager-main.zh-CN.png)
 
-<p align="center"><em>截图来自真实应用，使用演示文件，不包含私人文档。</em></p>
+<p align="center"><em>0.2.11 原生窗口实拍。目录与文件按真实使用场景构造，名称、内容和路径均使用示例数据。</em></p>
 
-[功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md)
+[高级搜索](#高级搜索) · [功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md)
+
+## 高级搜索
+
+在侧栏打开 **高级搜索**，直接输入文件名或路径。只记得上次看过什么？从最近搜索重新执行查询，或点最近访问打开文件。两类记录可以分别清空。
+
+![深色主题的高级搜索首页，显示最近搜索和最近访问](docs/screenshots/filemanager-search.zh-CN.png)
+
+**从本机缩小到一个项目。** 例如输入 `Atlas`，选择“设计工坊”工作空间，文档、图片和项目目录里的同名资料就会列在一起。用方向键选择，按 Enter 打开，也可以定位原文件夹。把常用条件保存为智能文件夹，下次从侧栏直接打开。
+
+![浅色主题的 Atlas 智能文件夹，跨目录列出文档、插画和表格](docs/screenshots/filemanager-results.zh-CN.png)
+
+本机名称搜索可使用已有的 `plocate` 索引，没有索引时按 Enter 查目录。应用不另建常驻索引服务。查正文需先选范围。达到上限时会显示提示，按 Esc 可停止搜索。[使用说明](docs/file-tools.zh-CN.md#高级搜索) · [搜索设计与实测](docs/advanced-search.zh-CN.md)
 
 ## 功能
 
 | 分类       | 可以做什么                                                                                                                           |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | 文件浏览   | 图标、列表、分栏视图；多标签会话恢复、双栏、面包屑、路径补全、过滤和虚拟列表。                                                       |
+| 高级搜索 | 搜本机名称与路径，限定范围查正文，按类型、时间和大小筛选，管理历史和智能文件夹。 |
 | 文件操作   | 复制、移动、副本、批量重命名、链接、同名复核、任务取消，以及持久化撤销和回收站恢复。                                                 |
 | 预览与写作 | 查看图像、PDF 页面、媒体、文本和受支持的 Office 文档；Markdown 支持分屏、本地图片和未保存保护。                                      |
 | 项目组织   | 工作空间保存文件、文件夹与链接的引用；管理书签、集合、标签和收藏。                                                                   |
@@ -39,9 +52,15 @@
 
 “插件中心 → 局域网传输”提供局域网扫码双向传文件，也可从选中文件的右键插件菜单打开。电脑先生成二维码，再随时添加或移除共享文件；手机浏览器自动同步清单并选择下载，也可上传到电脑。手机仅能访问当前共享文件，无需重新扫码或安装应用。详见[使用说明](docs/lan-transfer.md)。
 
-高级搜索可保存为智能文件夹，工作空间可恢复标签页和双栏布局，Drop Shelf 支持多选。任务中心可查看远程逐项报告并重试失败文件，本地和远程目录比较可复制选中的缺失文件。右键还可批量转换图片、合并或拆分 PDF，下载整理支持保存规则。
+工作空间可恢复标签页和双栏布局，Drop Shelf 支持多选。任务中心可查看远程逐项报告并重试失败文件，本地和远程目录比较可复制选中的缺失文件。右键还可批量转换图片、合并或拆分 PDF，下载整理支持保存规则。
 
 具体实现、验证证据与平台差异见[功能对照](docs/features.zh-CN.md)。
+
+### 边写边看 Markdown
+
+从搜索结果打开笔记，左侧编辑原文，右侧查看排版和同目录的图片。返回时可按原有条件继续查找。
+
+![Markdown 分屏编辑与本地插画预览](docs/screenshots/filemanager-markdown.zh-CN.png)
 
 ### 继续上次浏览
 
@@ -53,13 +72,13 @@
 
 六套协调的皮肤：**鸢尾紫、石墨、深海蓝、林间、暖砂、暮樱**。每套均支持明暗主题，并可调整强调色与文件夹样式。
 
-![六套皮肤与外观设置](docs/screenshots/filemanager-settings.png)
+![六套皮肤与外观设置](docs/screenshots/filemanager-settings.zh-CN.png)
 
 ### 需要时才运行的插件
 
 插件中心自带本地目录。脚本工具每次调用创建新的 QuickJS 运行时，结果使用应用统一界面呈现。局域网传输插件打开宿主管理的传输面板。
 
-![插件中心、权限说明与安装入口](docs/screenshots/filemanager-plugins.png)
+![插件中心、权限说明与安装入口](docs/screenshots/filemanager-plugins.zh-CN.png)
 
 | 自带插件     | 用途                                                       |
 | ------------ | ---------------------------------------------------------- |
@@ -79,8 +98,8 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.10_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.10_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.11_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.11_amd64.AppImage --appimage-extract-and-run`。
 - 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本；可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
@@ -111,11 +130,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.10_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.11_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.2.10_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.10_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.11_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.11_amd64.AppImage
 ```
 
 本地源码构建使用 `--no-sign`，无需维护者私钥；正式发行版由发布工作流签名。
@@ -180,7 +199,7 @@ scripts/                   用户安装与插件打包
 
 ## 性能与本地数据
 
-0.2 将缩略图和详情预览分离，限制缓存字节与已完成任务结果，串行处理大图，并释放闲置 Shelf/转换器资源。一组本机安装后采样的完整进程树约为 **198 MiB PSS**；这是具体测量，并非固定内存上限。[验证记录](docs/verification.zh-CN.md)说明了测试负载、RSS/PSS 差异和长期观察范围。
+首页静置和单次搜索的占用与连续操作后的占用有差异。本次本机测试中，普通目录的进程树 PSS 为 203 MiB，单次本机查询峰值为 219 MiB。连续 60 轮后返回目录，静置一分钟仍为 249 MiB。长期内存回收仍需优化。详见[测试条件与数据](docs/advanced-search.zh-CN.md#本机负载测试)和[历史验证记录](docs/verification.zh-CN.md)。
 
 在「设置 → 外观 → 渲染显卡」中选择自动、指定显卡或软件渲染，重启 FileManager 后生效。自动模式优先选择可用的 NVIDIA 独显，再尝试其他可用显卡。单核显设备默认使用核显。检测到 Intel `8086:A788` 搭配 i915 时，自动模式使用软件渲染。该核显禁用加速，手动选择独显仍有滚动卡死的风险。主窗口可见、连续 6 次轮询检查失败且 WebKit 报告无响应时，FileManager 会将下次启动的渲染方式改为软件渲染。如果用户已经选了其他显卡，则保留新选择。不会强制重启。显卡按 PCI 插槽保存，拔除后自动回退。独显可能增加耗电。
 

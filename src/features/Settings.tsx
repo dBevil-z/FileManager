@@ -280,6 +280,26 @@ export function SettingsPage() {
           />
         </Row>
         <Row
+          title={t("记录最近打开的文件")}
+          description={t("暂停后保留已有记录。可在高级搜索中清除。")}
+        >
+          <Toggle
+            label={t("记录最近打开的文件")}
+            checked={s.rememberRecentFiles}
+            onChange={(value) => update({ rememberRecentFiles: value })}
+          />
+        </Row>
+        <Row
+          title={t("记录搜索历史")}
+          description={t("保留最近 30 次符合条件的搜索。可在高级搜索中清除。")}
+        >
+          <Toggle
+            label={t("记录搜索历史")}
+            checked={s.rememberSearchHistory}
+            onChange={(value) => update({ rememberSearchHistory: value })}
+          />
+        </Row>
+        <Row
           title={t("记住浏览位置")}
           description={t(
             "保留目录标签、筛选和滚动位置，重启后也可恢复；打开目录优先复用同路径标签，侧栏目录没有匹配标签则新建。",

@@ -64,20 +64,24 @@ pub fn mount_points() -> Result<Vec<PathBuf>> {
         .split(|b| *b == b'\n')
         .filter_map(|line| line.split(|b| *b == b' ').nth(4))
     {
-        let mut decoded = Vec::with_capacity(encoded.len());
-        let mut i = 0;
-        while i < encoded.len() {
-            if let [b'\\', a @ b'0'..=b'3', b @ b'0'..=b'7', c @ b'0'..=b'7', ..] = &encoded[i..] {
-                decoded.push((a - b'0') * 64 + (b - b'0') * 8 + (c - b'0'));
-                i += 4;
-            } else {
-                decoded.push(encoded[i]);
-                i += 1;
-            }
-        }
-        mounts.push(PathBuf::from(OsString::from_vec(decoded)));
+        mounts.push(decode_mount_path(encoded));
     }
     Ok(mounts)
+}
+
+pub(crate) fn decode_mount_path(encoded: &[u8]) -> PathBuf {
+    let mut decoded = Vec::with_capacity(encoded.len());
+    let mut i = 0;
+    while i < encoded.len() {
+        if let [b'\\', a @ b'0'..=b'3', b @ b'0'..=b'7', c @ b'0'..=b'7', ..] = &encoded[i..] {
+            decoded.push((a - b'0') * 64 + (b - b'0') * 8 + (c - b'0'));
+            i += 4;
+        } else {
+            decoded.push(encoded[i]);
+            i += 1;
+        }
+    }
+    PathBuf::from(OsString::from_vec(decoded))
 }
 
 pub fn reject_mount_tree(path: &Path) -> Result<()> {

@@ -99,6 +99,7 @@ import {
   isPage,
   menuForPage,
   pageKey,
+  persistentPage,
   rememberMenu,
   resumeMenu,
 } from "./lib/view-memory";
@@ -109,6 +110,12 @@ import {
   recentFolders as normalizeRecentFolders,
   visitFolder,
 } from "./lib/recent-folders";
+import {
+  normalizeRecentVisits,
+  normalizeSearchHistory,
+  rememberSearch,
+  type RecentVisit,
+} from "./lib/search-history";
 
 export default function App() {
   useLanguage();
@@ -153,7 +160,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   let initialPage: Page =
     boot.settings.data?.rememberNavigation !== false &&
     isPage(boot.session.data?.page)
-      ? boot.session.data.page
+      ? persistentPage(boot.session.data.page)
       : {
           type: "folder",
           path:
@@ -180,8 +187,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const contentRef = useRef<HTMLDivElement>(null);
   useViewScroll(
     contentRef,
-    pageKey(page),
-    page.type !== "folder" && page.type !== "remote",
+    pageKey(persistentPage(page)),
+    page.type !== "folder" && page.type !== "remote" && page.type !== "search",
   );
   useLayoutEffect(() => {
     rememberMenu(memory, activeMenu, page);
@@ -309,15 +316,50 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       ? normalizeRecentFolders(boot.session.data?.recentFolders)
       : [],
   );
+  const [recentVisits, setRecentVisits] = useState(() =>
+    normalizeRecentVisits(
+      boot.session.data?.recentVisits,
+      recentFolders,
+    ).filter(
+      (item) => settings.rememberRecentFolders || item.kind !== "folder",
+    ),
+  );
+  const [searchHistory, setSearchHistory] = useState(() =>
+    normalizeSearchHistory(boot.session.data?.searchHistory),
+  );
+  const recordVisit = useCallback((entry: RecentVisit) => {
+    const time = Date.now();
+    setRecentVisits((current) =>
+      normalizeRecentVisits([{ ...entry, time }, ...current]),
+    );
+  }, []);
   const rememberFolder = useCallback(
-    (path: string) => {
-      if (settings.rememberRecentFolders && !standalone)
+    (path: string, displayPath?: string) => {
+      if (settingsRef.current.rememberRecentFolders && !standalone) {
         setRecentFolders((current) => visitFolder(current, path));
+        recordVisit({
+          path,
+          name: basename(displayPath || path),
+          kind: "folder",
+        });
+      }
     },
-    [settings.rememberRecentFolders, standalone],
+    [settings.rememberRecentFolders, standalone, recordVisit],
+  );
+  const rememberOpenedFile = useCallback(
+    (entry: Pick<Entry, "path" | "name" | "kind">) => {
+      if (settingsRef.current.rememberRecentFiles && !standalone)
+        recordVisit(entry);
+    },
+    [standalone, recordVisit],
   );
   useEffect(() => {
-    if (!settings.rememberRecentFolders) setRecentFolders([]);
+    if (!settings.rememberRecentFolders) {
+      setRecentFolders([]);
+      setRecentVisits((current) =>
+        current.filter((item) => item.kind !== "folder"),
+      );
+    }
   }, [settings.rememberRecentFolders]);
   const [modal, setModal] = useState<ReactNode>(null);
   const [auxModal, setAuxModal] = useState<ReactNode>(null);
@@ -685,9 +727,9 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         })
         .catch((error) => notify(errorText(error), true));
     else
-      void desktop("open", { path: entry.path }).catch((e) =>
-        notify(errorText(e), true),
-      );
+      void desktop("open", { path: entry.path })
+        .then(() => rememberOpenedFile(entry))
+        .catch((e) => notify(errorText(e), true));
   }
   useEffect(() => {
     const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -733,25 +775,32 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   useEffect(() => {
     if (standalone) return;
     let timer: ReturnType<typeof setTimeout>;
+    let dirty = false;
     const save = () => {
       clearTimeout(timer);
+      dirty = false;
       const data = {
-        page,
+        page: persistentPage(page),
         dual,
         rightPath,
         split,
         folderTabs: folderTabs.items,
         activeTab: folderTabs.active,
         recentFolders,
+        recentVisits,
+        searchHistory,
         viewState: memory.snapshot(),
       };
       sessionQueue.current = sessionQueue.current
         .catch(() => {})
         .then(() => request("catalog_save", { namespace: "session", data }))
         .then(() => {});
-      void sessionQueue.current.catch(() => {});
+      void sessionQueue.current.catch(() => {
+        dirty = true;
+      });
     };
     const schedule = () => {
+      dirty = true;
       clearTimeout(timer);
       timer = setTimeout(save, 700);
     };
@@ -759,18 +808,22 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       save();
       return sessionQueue.current;
     };
+    // WebKit can fire both events on reload and rejects redundant requests on exit.
+    const savePending = () => {
+      if (dirty) save();
+    };
     const visibility = () => {
-      if (document.hidden) save();
+      if (document.hidden) savePending();
     };
     const unsubscribe = memory.subscribe(schedule);
     // Commit route changes immediately; debounce high-frequency scroll/controls.
     save();
-    window.addEventListener("pagehide", save);
+    window.addEventListener("pagehide", savePending);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       clearTimeout(timer);
       unsubscribe();
-      window.removeEventListener("pagehide", save);
+      window.removeEventListener("pagehide", savePending);
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [
@@ -782,6 +835,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     folderTabs,
     memory,
     recentFolders,
+    recentVisits,
+    searchHistory,
   ]);
   useEffect(() => {
     const poll = async () => {
@@ -800,6 +855,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             ["done", "failed", "cancelled"].includes(job.status)
           ) {
             jobsSeen.current.add(job.id);
+            if (job.op === "search") continue;
             refreshAll();
             if (job.error) notify(t(job.error), job.status === "failed");
             else if (
@@ -985,7 +1041,10 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         if (isFolder(entry)) navigate({ type: "folder", path: entry.path });
         else if (entry.kind === "markdown")
           navigate({ type: "markdown", path: entry.path });
-        else await desktop("open", { path: entry.path });
+        else {
+          await desktop("open", { path: entry.path });
+          rememberOpenedFile(entry);
+        }
       } else if (value.page) navigate(value.page);
       else if (value.action === "new-workspace")
         setModal(<WorkspaceEditor close={() => setModal(null)} />);
@@ -1029,7 +1088,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       alive = false;
       unlisten.forEach((f) => f());
     };
-  }, [navigate, refreshAll, notify, standalone]);
+  }, [navigate, refreshAll, notify, standalone, rememberOpenedFile]);
   useEffect(() => {
     if (!native || standalone) return;
     let off: (() => void) | undefined;
@@ -1104,9 +1163,38 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     },
     recentFolders,
     rememberFolder,
-    forgetRecentFolder: (path) =>
-      setRecentFolders((current) => current.filter((item) => item !== path)),
-    clearRecentFolders: () => setRecentFolders([]),
+    rememberOpenedFile,
+    forgetRecentFolder: (path) => {
+      setRecentFolders((current) => current.filter((item) => item !== path));
+      setRecentVisits((current) =>
+        current.filter((item) => item.path !== path || item.kind !== "folder"),
+      );
+    },
+    clearRecentFolders: () => {
+      setRecentFolders([]);
+      setRecentVisits((current) =>
+        current.filter((item) => item.kind !== "folder"),
+      );
+    },
+    recentVisits,
+    forgetVisit: (path) => {
+      setRecentVisits((current) =>
+        current.filter((item) => item.path !== path),
+      );
+      setRecentFolders((current) => current.filter((item) => item !== path));
+    },
+    clearVisits: () => {
+      setRecentVisits([]);
+      setRecentFolders([]);
+    },
+    searchHistory,
+    rememberSearch: (filters, scope) => {
+      if (!standalone && settingsRef.current.rememberSearchHistory)
+        setSearchHistory((current) => rememberSearch(current, filters, scope));
+    },
+    forgetSearch: (index) =>
+      setSearchHistory((current) => current.filter((_, at) => at !== index)),
+    clearSearchHistory: () => setSearchHistory([]),
     restartApp: async (reason) => {
       const latestJobs = await request<Job[]>("jobs");
       if (
@@ -1731,6 +1819,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 id={page.id}
                 initialQuery={page.query}
                 initialWorkspace={page.workspace}
+                initialFolder={page.folder}
                 folder={lastFolder.current}
               />
             ) : page.type === "tasks" ? (
@@ -1765,6 +1854,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               <TrashPage />
             ) : (
               <MarkdownEditor
+                key={page.path}
                 path={page.path}
                 back={
                   page.from || {
@@ -1975,7 +2065,18 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           </div>
         )}
         {shelf && <Shelf close={() => setShelf(false)} />}
-        {switcher && <QuickSwitcher close={() => setSwitcher(false)} />}
+        {switcher && (
+          <QuickSwitcher
+            close={() => setSwitcher(false)}
+            folder={
+              page.type === "folder"
+                ? dual && activePane === 1
+                  ? rightPath
+                  : page.path
+                : undefined
+            }
+          />
+        )}
         <StartupUpdatePrompt
           paused={!!(modal || auxModal || peek || switcher || shelf)}
         />
@@ -2048,7 +2149,13 @@ function Prompt({
     </Modal>
   );
 }
-function QuickSwitcher({ close }: { close: () => void }) {
+function QuickSwitcher({
+  close,
+  folder,
+}: {
+  close: () => void;
+  folder?: string;
+}) {
   const { navigate, catalog, boot, page, open, recentFolders } =
     useContextApp();
   const [query, setQuery] = useState("");
@@ -2066,9 +2173,7 @@ function QuickSwitcher({ close }: { close: () => void }) {
           roots:
             page.type === "workspace"
               ? catalog.workspaces.find((w) => w.id === page.id)?.paths || []
-              : page.type === "folder"
-                ? [page.path]
-                : [boot.home],
+              : [folder || boot.home],
           limit: 40,
         })
           .then((v) => {
@@ -2081,7 +2186,7 @@ function QuickSwitcher({ close }: { close: () => void }) {
       alive = false;
       clearTimeout(localValue);
     };
-  }, [query]);
+  }, [query, folder, boot.home, page, catalog.workspaces]);
   const q = query.toLowerCase();
   return (
     <Modal title={t("快速切换")} onClose={close}>
@@ -2124,6 +2229,7 @@ function QuickSwitcher({ close }: { close: () => void }) {
             navigate({
               type: "search",
               query: query.trim() || undefined,
+              folder,
               workspace:
                 page.type === "workspace" && page.id !== "all"
                   ? page.id

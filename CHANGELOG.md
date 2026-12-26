@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.2.11 — Advanced Search and recent activity · 2026-12-26
+
+- Repeat searches and reopen files below a centered search field. Remove individual records, clear each list or pause recording.
+- Search accessible local system folders, use an existing index for suggestions, select a drive, folder or workspace and optionally include hidden items.
+- Navigate by keyboard, preview files, return from a revealed location and save smart folders. Changing queries or leaving the page cancels old work. Large result lists render visible rows on demand.
+- Exclude content and path queries from search history. See the [release notes](docs/releases/v0.2.11.md) and [design](docs/advanced-search.md).
+
 ## 0.2.10 — Large folders, diagnostics and file creation · 2026-12-26
 
 - Improve wheel scrolling, thumbnail loading and directory refreshes. Refresh previews after a file is replaced at the same path.

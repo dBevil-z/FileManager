@@ -1,6 +1,12 @@
-# 验证记录 — 0.2.4
+# 验证记录
 
 [English](verification.md) · [简体中文](verification.zh-CN.md)
+
+## 0.2.11 高级搜索 · 2026-12-26
+
+本地通过 178 项前端、150 项 Rust 和 6 项发布脚本测试。默认跳过签名产物、公开升级和独立目录翻页基准三项。搜索专项使用独立资料目录、原生 WebKit 和浏览器验证了无索引回退、独立 plocate 索引、工作空间、定位返回、历史清理和 20 万项遍历上限。[测试条件、内存数据与待验证项](advanced-search.zh-CN.md#本机负载测试)
+
+## 历史验证环境
 
 本地验证日期：**2026-11-14**。测试环境为 Linux x86_64、Ubuntu 24.04、KDE/X11。Ubuntu 26.04 Wayland/KVM 与其他发行版属于后续目标，尚未认证兼容。仓库 CI 状态可在 [Actions](https://github.com/dBevil-z/FileManager/actions/workflows/linux.yml) 查看。
 
@@ -99,9 +105,12 @@ Shelf 隐藏约 20–30 秒后，额外渲染进程退出，进程树从 4 个�
 
 README 图片来自原生 WebKit 应用与生成的演示文件：
 
-- [文件浏览](screenshots/filemanager-main.png)
-- [插件中心](screenshots/filemanager-plugins.png)
-- [主题](screenshots/filemanager-settings.png)
+- [文件浏览](screenshots/filemanager-main.zh-CN.png)
+- [高级搜索](screenshots/filemanager-search.zh-CN.png)
+- [智能文件夹结果](screenshots/filemanager-results.zh-CN.png)
+- [Markdown 分屏](screenshots/filemanager-markdown.zh-CN.png)
+- [插件中心](screenshots/filemanager-plugins.zh-CN.png)
+- [主题](screenshots/filemanager-settings.zh-CN.png)
 
 较早的本地验收还覆盖三视图、双栏、PDF 第二页、Markdown 图片/保存/离开提醒、工作空间、书签、apt 清单和重复文件恢复，不等同于全平台认证。
 

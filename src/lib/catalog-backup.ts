@@ -146,10 +146,12 @@ function search(value: unknown) {
     "max",
     "days",
     "textMode",
+    "showHidden",
   ]);
   check(
     [f.query, f.kind, f.extension].every((value) => string(value, 1024)) &&
-      typeof f.textMode === "boolean",
+      typeof f.textMode === "boolean" &&
+      optional(f.showHidden, (value) => typeof value === "boolean"),
   );
   check(
     [f.min, f.max, f.days].every(
@@ -160,10 +162,20 @@ function search(value: unknown) {
     ),
   );
   check(!f.min || !f.max || Number(f.min) <= Number(f.max));
-  const scope = object(v.scope, ["folder", "workspace"]);
+  const scope = object(v.scope, ["folder", "workspace", "machine", "mount"]);
   check(
-    (path(scope.folder) && scope.workspace === undefined) ||
-      (id(scope.workspace) && scope.folder === undefined),
+    (path(scope.folder) &&
+      scope.workspace === undefined &&
+      scope.machine === undefined &&
+      optional(scope.mount, (value) => typeof value === "boolean")) ||
+      (id(scope.workspace) &&
+        scope.folder === undefined &&
+        scope.machine === undefined &&
+        scope.mount === undefined) ||
+      (scope.machine === true &&
+        scope.folder === undefined &&
+        scope.workspace === undefined &&
+        scope.mount === undefined),
   );
 }
 export function parseBackup(text: string): BackupData {
@@ -274,8 +286,11 @@ export function mergeBackup(catalog: Catalog, data: BackupData) {
         row.filters.max,
         row.filters.days,
         row.filters.textMode,
+        row.filters.showHidden ?? false,
         row.scope.folder,
         row.scope.workspace,
+        row.scope.machine ?? false,
+        row.scope.mount ?? false,
       ]),
   );
   const favourites = merge<Place>(

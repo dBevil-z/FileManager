@@ -1,11 +1,14 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { PluginItem } from "./features/Plugins";
+import type { RecentVisit, SearchHistoryItem } from "./lib/search-history";
 import type {
   Bootstrap,
   Catalog,
   Entry,
   Job,
   Page,
+  SavedSearch,
+  SearchFilters,
   Settings,
   WorkspaceLayout,
   OperationResult,
@@ -20,9 +23,17 @@ export type AppContextValue = {
   resetViewMemory: () => void;
   restartApp: (reason: "update" | "graphics") => Promise<void>;
   recentFolders: string[];
-  rememberFolder: (path: string) => void;
+  rememberFolder: (path: string, displayPath?: string) => void;
+  rememberOpenedFile: (entry: Pick<Entry, "path" | "name" | "kind">) => void;
   forgetRecentFolder: (path: string) => void;
   clearRecentFolders: () => void;
+  recentVisits: RecentVisit[];
+  forgetVisit: (path: string) => void;
+  clearVisits: () => void;
+  searchHistory: SearchHistoryItem[];
+  rememberSearch: (filters: SearchFilters, scope: SavedSearch["scope"]) => void;
+  forgetSearch: (index: number) => void;
+  clearSearchHistory: () => void;
   plugins: PluginItem[];
   jobs: Job[];
   runPlugin: (id: string, selection?: string[], directory?: string) => void;

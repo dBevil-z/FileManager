@@ -42,6 +42,17 @@ pub(crate) fn partial_result(value: &Value) {
         }
     });
 }
+pub(crate) fn search_snapshot(make_result: impl FnOnce() -> Value) {
+    CURRENT.with(|current| {
+        if let Some(job) = current.borrow().as_ref()
+            && let Ok(mut state) = job.state.lock()
+            && !job.cancelled.load(Ordering::Relaxed)
+        {
+            state["result"] = make_result();
+            state["result_revision"] = json!(state["result_revision"].as_u64().unwrap_or(0) + 1);
+        }
+    });
+}
 pub fn checkpoint() -> Result<()> {
     if cancelled() {
         Err("操作已取消；已完成部分可撤销，源文件已保留".into())
@@ -116,13 +127,16 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         "direction",
         "name",
     ] {
-        if let Some(value) = parameters[key].as_str().filter(|value| value.len() <= 4096) {
+        if op != "search"
+            && let Some(value) = parameters[key].as_str().filter(|value| value.len() <= 4096)
+        {
             details.insert(key.into(), json!(value));
         }
     }
-    if let Some(paths) = parameters["local_paths"]
-        .as_array()
-        .or_else(|| parameters["paths"].as_array())
+    if op != "search"
+        && let Some(paths) = parameters["local_paths"]
+            .as_array()
+            .or_else(|| parameters["paths"].as_array())
     {
         if let Some(first) = paths
             .first()
@@ -133,6 +147,7 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         }
         details.insert("selection_count".into(), json!(paths.len()));
     }
+    let ephemeral = op == "search" && parameters["index_only"] == true;
     let id = uuid::Uuid::new_v4().to_string();
     let job = Arc::new(Job {
         cancelled: AtomicBool::new(false),
@@ -140,6 +155,9 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
             json!({"id":id,"op":op,"created":chrono::Utc::now().timestamp_millis(),"status":"queued","completed":0,"total":0,"bytes":0,"current":"","details":details}),
         ),
     });
+    if ephemeral {
+        job.state.lock().map_err(err)?["ephemeral"] = json!(true);
+    }
     {
         let mut jobs = core.jobs.lock().map_err(err)?;
         let pending = jobs
@@ -153,19 +171,18 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         if pending >= 32 {
             return Err("后台队列已满，请等待部分任务完成".into());
         }
-        if jobs.len() >= 100
-            && let Some(oldest) = jobs
-                .iter()
-                .filter_map(|(id, job)| {
-                    job.state
-                        .lock()
-                        .ok()
-                        .and_then(|s| s["finished_at"].as_i64().map(|time| (id, time)))
-                })
+        let tracked = jobs.iter().filter_map(|(id, job)| {
+            let state = job.state.lock().ok()?;
+            ((state["ephemeral"] == true) == ephemeral).then(|| (id, state["finished_at"].as_i64()))
+        });
+        if tracked.clone().count() >= if ephemeral { 8 } else { 100 } {
+            let oldest = tracked
+                .filter_map(|(id, finished)| finished.map(|time| (id, time)))
                 .min_by_key(|(_, time)| *time)
-                .map(|(id, _)| id.clone())
-        {
-            jobs.remove(&oldest);
+                .map(|(id, _)| id.clone());
+            if let Some(oldest) = oldest {
+                jobs.remove(&oldest);
+            }
         }
         jobs.insert(id.clone(), job.clone());
     }
@@ -194,11 +211,17 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         available.notify_one();
         let mut s = job.state.lock().unwrap();
         match result {
+            _ if op == "search" && job.cancelled.load(Ordering::Relaxed) => {
+                s["status"] = json!("cancelled");
+            }
             Ok(Ok(v)) => {
                 s["status"] = json!("done");
                 s["completed"] = s["total"].clone();
                 s["result_bytes"] = json!(serde_json::to_vec(&v).map(|v| v.len()).unwrap_or(0));
                 s["result"] = v;
+                if op == "search" {
+                    s["result_revision"] = json!(s["result_revision"].as_u64().unwrap_or(0) + 1);
+                }
             }
             Ok(Err(e)) => {
                 s["status"] = json!(if job.cancelled.load(Ordering::Relaxed) {
@@ -212,6 +235,9 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
                 s["status"] = json!("failed");
                 s["error"] = json!("任务异常中止，请检查操作历史")
             }
+        }
+        if op == "search" && s["status"] != "done" {
+            clear_search_result(&mut s);
         }
         if matches!(
             op.as_str(),
@@ -246,13 +272,26 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
             }
         }
         s["finished_at"] = json!(chrono::Utc::now().timestamp_millis());
+        let remove = ephemeral && s["status"] == "cancelled";
         drop(s);
+        if remove && let Ok(mut jobs) = core.jobs.lock() {
+            jobs.retain(|_, candidate| !Arc::ptr_eq(candidate, &job));
+        }
         let _ = prune_results(&core);
     });
     Ok(json!({"id":id}))
 }
 fn prune_results(core: &Core) -> Result<()> {
-    let jobs = core.jobs.lock().map_err(err)?;
+    let mut jobs = core.jobs.lock().map_err(err)?;
+    let now = chrono::Utc::now().timestamp_millis();
+    jobs.retain(|_, job| {
+        job.state.lock().is_ok_and(|state| {
+            state["ephemeral"] != true
+                || state["finished_at"]
+                    .as_i64()
+                    .is_none_or(|t| now - t <= 15_000)
+        })
+    });
     let mut completed: Vec<_> = jobs
         .values()
         .filter_map(|j| {
@@ -263,63 +302,197 @@ fn prune_results(core: &Core) -> Result<()> {
         })
         .collect();
     completed.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
-    let mut bytes = 0u64;
-    let mut retained = 0;
+    let mut bytes = [0u64; 3];
+    let mut retained = [0; 3];
     for (finished, j) in completed {
         let mut state = j.state.lock().map_err(err)?;
         if state.get("result").is_none() {
             continue;
         }
+        let search = state["op"] == "search";
+        let group = usize::from(search) + usize::from(state["ephemeral"] == true);
+        let ttl = if search { 15_000 } else { 15 * 60 * 1000 };
         let size = state["result_bytes"].as_u64().unwrap_or(0);
-        if chrono::Utc::now().timestamp_millis() - finished > 15 * 60 * 1000
-            || retained >= 8
-            || bytes.saturating_add(size) > 16 * 1024 * 1024
+        if now - finished > ttl
+            || retained[group] >= 8
+            || bytes[group].saturating_add(size) > 16 * 1024 * 1024
         {
-            state.as_object_mut().unwrap().remove("result");
+            if search {
+                clear_search_result(&mut state);
+            } else {
+                state.as_object_mut().unwrap().remove("result");
+            }
             state["result_expired"] = json!(true);
         } else {
-            retained += 1;
-            bytes += size;
+            retained[group] += 1;
+            bytes[group] += size;
         }
     }
     Ok(())
 }
+fn clear_search_result(state: &mut Value) {
+    let fields = state.as_object_mut().unwrap();
+    fields.remove("result");
+    fields.remove("result_bytes");
+    fields.remove("current");
+}
 pub fn list(core: &Core, args: &Value) -> Result<Value> {
     prune_results(core)?;
-    let jobs = core.jobs.lock().map_err(err)?;
-    let mut states: Vec<_> = jobs
-        .values()
-        .filter_map(|j| {
-            j.state.lock().ok().map(|s| {
+    let mut jobs = core.jobs.lock().map_err(err)?;
+    let result_id = args["result_id"].as_str();
+    let only_requested = args["only_requested"] == true;
+    let candidates: Box<dyn Iterator<Item = _>> = if only_requested {
+        Box::new(result_id.and_then(|id| jobs.get_key_value(id)).into_iter())
+    } else {
+        Box::new(jobs.iter())
+    };
+    let mut remove = None;
+    let mut states: Vec<_> = candidates
+        .filter_map(|(id, j)| {
+            j.state.lock().ok().and_then(|mut s| {
                 // Status polling must never clone or transport every scan/report.
-                let requested = args["result_id"].as_str().is_some_and(|id| s["id"] == id);
+                let requested = result_id == Some(id.as_str());
+                let search = s["op"] == "search";
+                let ephemeral = s["ephemeral"] == true;
+                if ephemeral && !requested {
+                    return None;
+                }
+                let finished = s["finished_at"].is_i64();
+                let consume = search && requested && finished && args["consume"] == true;
+                let include_result = requested
+                    && (!search || consume || s["result_revision"] != args["result_revision"]);
                 let mut summary: serde_json::Map<String, Value> = s
                     .as_object()
                     .unwrap()
                     .iter()
-                    .filter(|(key, _)| key.as_str() != "result" || requested)
+                    .filter(|(key, _)| key.as_str() != "result" || (include_result && !consume))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
                 if !requested && s["result"]["requires_confirmation"] == true {
                     summary.insert("result".into(), json!({"requires_confirmation":true}));
                 }
-                Value::Object(summary)
+                if consume {
+                    if let Some(value) = s.as_object_mut().unwrap().remove("result") {
+                        summary.insert("result".into(), value);
+                    }
+                    clear_search_result(&mut s);
+                    if ephemeral {
+                        remove = Some(id.clone());
+                    }
+                }
+                Some(Value::Object(summary))
             })
         })
         .collect();
+    if let Some(id) = remove {
+        jobs.remove(&id);
+    }
     states.sort_by_key(|state| state["created"].as_i64().unwrap_or(0));
-    Ok(json!(states))
+    Ok(Value::Array(states))
 }
 pub fn cancel(core: &Core, args: &Value) -> Result<Value> {
-    let jobs = core.jobs.lock().map_err(err)?;
-    let j = jobs.get(str_arg(args, "id")?).ok_or("任务不存在")?;
+    let mut jobs = core.jobs.lock().map_err(err)?;
+    let id = str_arg(args, "id")?;
+    let j = jobs.get(id).ok_or("任务不存在")?;
     j.cancelled.store(true, Ordering::Relaxed);
+    let mut state = j.state.lock().map_err(err)?;
+    let remove = state["ephemeral"] == true && state["finished_at"].is_i64();
+    if state["op"] == "search" {
+        clear_search_result(&mut state);
+    }
+    drop(state);
+    if remove {
+        jobs.remove(id);
+    }
     Ok(json!({"ok":true}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_snapshots_only_resend_changes_and_completed_index_results_are_consumed() {
+        let temp = tempfile::tempdir().unwrap();
+        let core = Core::with_paths(
+            temp.path().join("state"),
+            temp.path().to_owned(),
+            temp.path().join("Trash"),
+        )
+        .unwrap();
+        let index = Arc::new(Job {
+            cancelled: AtomicBool::new(false),
+            state: Mutex::new(
+                json!({"id":"index","op":"search","status":"running","ephemeral":true}),
+            ),
+        });
+        core.jobs
+            .lock()
+            .unwrap()
+            .insert("index".into(), index.clone());
+        let report = Arc::new(Job {
+            cancelled: AtomicBool::new(false),
+            state: Mutex::new(
+                json!({"id":"report","op":"clean_scan","status":"done","result":{"total":1},"finished_at":chrono::Utc::now().timestamp_millis()}),
+            ),
+        });
+        core.jobs.lock().unwrap().insert("report".into(), report);
+
+        CURRENT.with(|current| *current.borrow_mut() = Some(index.clone()));
+        search_snapshot(|| json!({"total":50}));
+        CURRENT.with(|current| *current.borrow_mut() = None);
+        assert_eq!(
+            list(&core, &json!({})).unwrap().as_array().unwrap().len(),
+            1
+        );
+        let poll = |revision| {
+            list(&core, &json!({"result_id":"index","only_requested":true,"consume":true,"result_revision":revision})).unwrap()
+        };
+        assert_eq!(poll(0)[0]["result"]["total"], 50);
+        assert!(poll(1)[0].get("result").is_none());
+        {
+            let mut state = index.state.lock().unwrap();
+            state["status"] = json!("done");
+            state["finished_at"] = json!(chrono::Utc::now().timestamp_millis());
+        }
+        assert_eq!(poll(1)[0]["result"]["total"], 50);
+        assert_eq!(poll(1), json!([]));
+        assert_eq!(
+            list(&core, &json!({"result_id":"report","consume":true})).unwrap()[0]["result"]["total"],
+            1
+        );
+        assert_eq!(
+            list(&core, &json!({"result_id":"report"})).unwrap()[0]["result"]["total"],
+            1
+        );
+    }
+
+    #[test]
+    fn search_cancel_releases_snapshot_and_keeps_late_updates_out() {
+        let temp = tempfile::tempdir().unwrap();
+        let core = Core::with_paths(
+            temp.path().join("state"),
+            temp.path().to_owned(),
+            temp.path().join("Trash"),
+        )
+        .unwrap();
+        let job = Arc::new(Job {
+            cancelled: AtomicBool::new(false),
+            state: Mutex::new(
+                json!({"id":"search","op":"search","status":"running","result":{"total":5}}),
+            ),
+        });
+        core.jobs
+            .lock()
+            .unwrap()
+            .insert("search".into(), job.clone());
+        cancel(&core, &json!({"id":"search"})).unwrap();
+        CURRENT.with(|current| *current.borrow_mut() = Some(job.clone()));
+        search_snapshot(|| panic!("cancelled search cannot regenerate a snapshot"));
+        CURRENT.with(|current| *current.borrow_mut() = None);
+        assert!(job.state.lock().unwrap().get("result").is_none());
+    }
+
     #[test]
     fn restart_admission_rejects_new_jobs_after_the_idle_check() {
         let temp = tempfile::tempdir().unwrap();

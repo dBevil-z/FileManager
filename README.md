@@ -12,19 +12,32 @@
   <a href="https://github.com/dBevil-z/FileManager/releases/latest"><img src="https://img.shields.io/github/v/release/dBevil-z/FileManager?color=6b8fcc" alt="Latest release" /></a>
 </p>
 
-Browse files, collect project references, preview documents, and add focused tools through plugins. FileManager brings tabs, dual panes, workspaces, bookmarks, and a personal visual style into one Linux application.
+Reopen a recent document, search across a project and organize files in two panes. FileManager brings tabs, workspaces, live previews and on-demand plugins together in one Linux desktop window.
 
 ![File browsing with glass folders and a live preview](docs/screenshots/filemanager-main.png)
 
-<p align="center"><em>Real application captures with demonstration files. No personal documents are shown.</em></p>
+<p align="center"><em>Native 0.2.11 screenshots use sample names, paths and files modeled on a real desktop.</em></p>
 
-[Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+[Advanced Search](#advanced-search) · [Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+
+## Advanced Search
+
+Open **Advanced Search** in the sidebar and type a filename or path. If you remember opening the file but have forgotten its name, repeat a recent search or pick a recently opened item. Each list has its own history controls.
+
+![Dark search home with recent searches and recently opened items](docs/screenshots/filemanager-search.png)
+
+**Narrow a search to one project.** Type `Atlas` and choose the Design studio workspace to bring together documents, illustrations and spreadsheets from different directories. Use the arrow keys to select an item and Enter to open it, or reveal its parent folder. Save useful filters as a smart folder for one-click access from the sidebar.
+
+![Atlas smart folder showing cross-directory matches in light mode](docs/screenshots/filemanager-results.png)
+
+Search can use an existing `plocate` index. Press Enter to scan directories even without an index. FileManager adds no resident indexing service. Select a scope for content searches. The results flag incomplete scans, and Esc stops a running search. [User guide](docs/file-tools.md#advanced-search) · [Design and measurements](docs/advanced-search.md)
 
 ## Features
 
 | Area                 | What you can do                                                                                                                                                                     |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | File browsing        | Switch between icons, list, and columns; restore folder tabs; use dual panes, breadcrumbs, path completion, filtering, and virtualized rows.                                        |
+| Advanced Search | Find local names and paths, search text within a scope, filter by type, size and date, and manage history and smart folders. |
 | File operations      | Copy, move, duplicate, batch rename and regex presets, links, conflict review, cancellation, persistent undo, and Trash. Browse ZIP/7z/TAR/TAR.GZ archives, extract selected members and create password-protected ZIP/7z. |
 | Preview and writing  | Inspect images, PDF pages, media, text, and supported office documents. Edit Markdown with split preview, local images, and unsaved-change protection.                              |
 | Project organization | Group files, folders, and links into reference-based workspaces. Manage bookmarks, collections, tags, and favourites.                                                               |
@@ -37,9 +50,15 @@ Browse files, collect project references, preview documents, and add focused too
 
 The installable **LAN Transfer** plugin generates a QR code before choosing files. Add or remove shared files on the desktop at any time; connected browsers automatically sync only that explicit list without rescanning. Download selected files as a ZIP or upload into the chosen receive folder. See [LAN transfer](docs/lan-transfer.md).
 
-Advanced Search saves queries as smart folders. Workspaces can restore tabs and split-pane layouts, and Drop Shelf supports multi-selection. Task Center provides per-file remote reports and failure retries. Local and remote directory comparisons can copy selected source-only files. The context menu also provides batch image conversion and PDF merge/split, while download organization supports saved rules.
+Workspaces can restore tabs and split-pane layouts, and Drop Shelf supports multi-selection. Task Center provides per-file remote reports and failure retries. Local and remote directory comparisons can copy selected source-only files. The context menu also provides batch image conversion and PDF merge/split, while download organization supports saved rules.
 
 See the [feature matrix](docs/features.md) for implementation evidence and platform limits.
+
+### Write and preview Markdown
+
+Open a note from search, edit on the left and check formatting and local images on the right. Go back to continue with the same search criteria.
+
+![Markdown split editor with an inline local illustration](docs/screenshots/filemanager-markdown.png)
 
 ### Continue where you left off
 
@@ -77,8 +96,8 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.10_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.10_amd64.AppImage --appimage-extract-and-run`.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.11_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.11_amd64.AppImage --appimage-extract-and-run`.
 - Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 
 Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc baseline or guarantee every Linux distribution. `SHA256SUMS` and version-bound updater signatures accompany each release.
@@ -109,11 +128,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.10_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.11_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.2.10_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.10_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.11_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.11_amd64.AppImage
 ```
 
 Local source builds use `--no-sign` and do not require the maintainer signing key. Official releases are signed by the publishing workflow.
@@ -178,7 +197,7 @@ scripts/                   User installation and plugin packaging
 
 ## Performance and local data
 
-Version 0.2 separates thumbnails from detail previews, limits cache bytes and completed job results, serializes large image work, and releases idle Shelf/converter resources. One local post-install sample measured about **198 MiB PSS** for the complete application process tree. This is a measured example, not a fixed memory limit. The [validation record](docs/verification.md) describes the workload, RSS/PSS distinction, and remaining long-run checks.
+In a local test, the application process tree used 203 MiB PSS in a folder and peaked at 219 MiB during a machine-wide search. After 60 cycles and a minute back in the folder it still used 249 MiB. Long-session memory retention needs further work. See the [workload and measurements](docs/advanced-search.md#local-workload) and [historical validation record](docs/verification.md).
 
 Choose Automatic, a specific GPU or software rendering in **Settings → Appearance → Rendering GPU**, then restart FileManager. Automatic prefers available NVIDIA graphics, then other available devices. Systems with only an integrated GPU use that GPU by default. On systems with Intel `8086:A788` on i915, Automatic uses software rendering. Acceleration on this Intel GPU is disabled. Manually selecting a discrete GPU can still cause scrolling to freeze. If the visible main window misses six polling checks and WebKit reports it as unresponsive, FileManager switches its GPU preference to software rendering for the next launch, preserving any newer selection. It never forces a restart. Choices use PCI slots and fall back automatically if a GPU disappears. A discrete GPU may increase power use.
 

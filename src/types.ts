@@ -76,12 +76,18 @@ export type SearchFilters = {
   max: string;
   days: string;
   textMode: boolean;
+  showHidden?: boolean;
 };
 export type SavedSearch = {
   id: string;
   name: string;
   filters: SearchFilters;
-  scope: { folder?: string; workspace?: string };
+  scope: {
+    folder?: string;
+    workspace?: string;
+    machine?: boolean;
+    mount?: boolean;
+  };
 };
 export type TidyRule = {
   id: string;
@@ -121,6 +127,8 @@ export type Settings = {
   showSystemImage: boolean;
   rememberNavigation: boolean;
   rememberRecentFolders: boolean;
+  rememberRecentFiles: boolean;
+  rememberSearchHistory: boolean;
   checkUpdatesOnStartup: boolean;
   skippedUpdateVersion?: string;
   repositoryUrl: string;
@@ -147,7 +155,13 @@ export type Settings = {
 };
 export type Page =
   | { type: "folder"; path: string }
-  | { type: "search"; id?: string; query?: string; workspace?: string }
+  | {
+      type: "search";
+      id?: string;
+      query?: string;
+      workspace?: string;
+      folder?: string;
+    }
   | { type: "tasks" }
   | { type: "checksums" }
   | { type: "workspace"; id: string }
@@ -237,6 +251,8 @@ export const defaultSettings: Settings = {
   showSystemImage: true,
   rememberNavigation: true,
   rememberRecentFolders: true,
+  rememberRecentFiles: true,
+  rememberSearchHistory: true,
   checkUpdatesOnStartup: true,
   repositoryUrl: project.repository,
   accent: "#8b73ef",

@@ -1,6 +1,6 @@
 [package]
 name = "filemanager-core"
-version = "0.2.10"
+version = "0.2.11"
 edition = "2024"
 rust-version = "1.93"
 repository = "https://github.com/dBevil-z/FileManager"

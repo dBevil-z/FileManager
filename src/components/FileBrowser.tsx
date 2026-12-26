@@ -212,8 +212,15 @@ export function FileBrowser({
     [path, hidden, app.refresh],
   );
   useEffect(() => {
-    if (active && load.data?.path === path) app.rememberFolder(path);
-  }, [active, load.data?.path, path, app.rememberFolder]);
+    if (active && load.data?.path === path)
+      app.rememberFolder(path, load.data.display_path);
+  }, [
+    active,
+    load.data?.path,
+    load.data?.display_path,
+    path,
+    app.rememberFolder,
+  ]);
   useEffect(() => {
     if (!reveal || !active || revealReady === reveal.at) return;
     let alive = true;

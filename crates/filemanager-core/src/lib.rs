@@ -20,6 +20,7 @@ pub mod plugins;
 pub mod preview;
 pub mod process;
 mod remote;
+mod search;
 pub mod store;
 pub mod system;
 pub mod trash;

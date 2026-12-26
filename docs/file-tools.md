@@ -30,6 +30,15 @@ cargo test -p filemanager-core --test directory_pages directory_pagination_budge
 
 The test checks page ordering and prints first-page and continuation times. Timings depend on the filesystem and machine; they are not a universal latency guarantee.
 
+## Advanced search
+
+Open **Advanced search** in the sidebar. Enter a name or a path containing `/`, including an absolute path or one starting with `~/`. Recent searches and visits appear without scanning the disk. After about 250 ms of inactivity, a machine-wide name query can use an existing `plocate` index for suggestions. Press Enter to scan directories if the index is stale or unavailable. Use ↑ / ↓ to select an item, Enter to open it, and Space to preview it when the list has focus. Esc closes a panel, stops a search, or returns to the search home screen.
+
+- **Scope** covers accessible local files and folders, including system directories. The home folder, workspaces and recent locations have priority. Automatic scans skip network mounts, removable devices, virtual filesystems and hidden items. They do not follow directory symlinks. Choose a drive, folder or workspace to narrow the scope. Hidden items are optional. Select a `.git`, `.cache`, `node_modules` or `target` folder directly to search inside it.
+- **Filters** include type, extension, size and modification time. To search file contents, narrow the scope and choose text content in the filter panel. The search reads up to 256 KiB per UTF-8 text, code, Markdown or CSV file and 64 MiB in total.
+- **Results** are capped at 500 entries and 1 MiB of entry data. Traversal stops at 200,000 items, 30 levels or 15 seconds. Check the message for skipped locations or limits and narrow the scope to retry. The reveal action opens the containing folder and selects the file.
+- **History** holds up to 30 searches and 20 recent visits locally. Remove individual entries or clear a list. Content keywords, path queries and result lists stay out of search history. Pausing search or file recording keeps previous entries. Disabling folder recording clears folder history. Conditions explicitly saved as smart folders are included in data backups, including content keywords.
+
 ## Recent folders
 
 The sidebar keeps the last 20 successfully opened local folders in visit order across restarts. Search paths, validate and open a location, add it to favourites, remove one entry, or confirm clearing history. Recent locations also appear in the `Ctrl+K` switcher. Missing folders remain listed with an error so a disconnected drive can be reattached or its entry removed.

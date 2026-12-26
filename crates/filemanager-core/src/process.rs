@@ -175,7 +175,10 @@ pub fn desktop(core: &Core, args: &Value) -> Result<Value> {
     }
     let path = paths::decode(core, str_arg(args, "path")?)?;
     match action {
-        "open" => launch("xdg-open", &[path.into_os_string()]),
+        "open" => {
+            std::fs::metadata(&path).map_err(err)?;
+            launch("xdg-open", &[path.into_os_string()])
+        }
         "reveal" => launch(
             "dolphin",
             &[OsString::from("--select"), path.into_os_string()],

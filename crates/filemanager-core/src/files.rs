@@ -6,8 +6,6 @@ use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 use std::sync::Arc;
 use std::{
     fs,
-    io::Read,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -69,16 +67,25 @@ pub fn kind(path: &Path, is_dir: bool) -> &'static str {
 }
 pub fn entry(path: &Path) -> Result<Entry> {
     let meta = fs::symlink_metadata(path).map_err(err)?;
+    let writable = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .ok()
+        .is_some_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) == 0 });
+    let target_is_dir = meta.is_symlink() && fs::metadata(path).is_ok_and(|m| m.is_dir());
+    Ok(entry_with_metadata(path, &meta, writable, target_is_dir))
+}
+
+pub(crate) fn entry_with_metadata(
+    path: &Path,
+    meta: &fs::Metadata,
+    writable: bool,
+    target_is_dir: bool,
+) -> Entry {
     let name = path
         .file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
         .into_owned();
-    let link = meta.file_type().is_symlink();
-    let writable = std::ffi::CString::new(path.as_os_str().as_bytes())
-        .ok()
-        .is_some_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) == 0 });
-    Ok(Entry {
+    Entry {
         path: paths::encode(path),
         hidden: name.starts_with('.'),
         name,
@@ -88,8 +95,8 @@ pub fn entry(path: &Path) -> Result<Entry> {
             .unwrap_or_default(),
         kind: kind(path, meta.is_dir()).into(),
         is_dir: meta.is_dir(),
-        is_symlink: link,
-        target_is_dir: link && fs::metadata(path).is_ok_and(|m| m.is_dir()),
+        is_symlink: meta.is_symlink(),
+        target_is_dir,
         size: if meta.is_dir() {
             None
         } else {
@@ -101,7 +108,7 @@ pub fn entry(path: &Path) -> Result<Entry> {
         inode: meta.ino(),
         device: meta.dev(),
         writable,
-    })
+    }
 }
 pub fn list(core: &Core, args: &Value) -> Result<Value> {
     let path = paths::decode(core, str_arg(args, "path")?)?;
@@ -309,155 +316,4 @@ pub fn complete(core: &Core, args: &Value) -> Result<Value> {
     items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Ok(json!({"items":items,"exists":paths::existing(&path),"parent":paths::encode(&parent)}))
 }
-pub fn search(core: &Core, args: &Value) -> Result<Value> {
-    let query = str_arg(args, "query")?.trim().to_lowercase();
-    let content = args["text_mode"] == true && !query.is_empty();
-    let kind = args["kind"].as_str().unwrap_or_default();
-    let extension = args["extension"]
-        .as_str()
-        .unwrap_or_default()
-        .trim_start_matches('.')
-        .to_lowercase();
-    let min_size = args["min_size"].as_u64();
-    let max_size = args["max_size"].as_u64();
-    let since = args["modified_days"]
-        .as_u64()
-        .filter(|n| *n != 0)
-        .map(|days| chrono::Utc::now().timestamp() as f64 - days as f64 * 86_400.0);
-    if query.len() > 4096 || min_size.zip(max_size).is_some_and(|(a, b)| a > b) {
-        return Err("搜索条件无效".into());
-    }
-    if query.is_empty()
-        && kind.is_empty()
-        && extension.is_empty()
-        && min_size.is_none()
-        && max_size.is_none()
-        && since.is_none()
-    {
-        return Ok(json!({"entries":[],"truncated":false}));
-    }
-    let roots = args["roots"].as_array().ok_or("缺少搜索范围")?;
-    let limit = args["limit"].as_u64().unwrap_or(500).min(5000) as usize;
-    let mut entries = Vec::new();
-    let mut visited = 0usize;
-    if roots.len() > 256 {
-        return Err("搜索范围最多包含 256 个位置".into());
-    }
-    let mut truncated = false;
-    let mut seen = std::collections::HashSet::new();
-    let mut read_budget = 64 * 1024 * 1024;
-    let start = std::time::Instant::now();
-    let mut warnings = Vec::new();
-    let mut valid_roots = 0;
-    for root in roots {
-        let path = paths::decode(core, root.as_str().ok_or("无效的搜索目录")?)?;
-        let accessible = fs::metadata(&path).and_then(|metadata| {
-            if metadata.is_dir() {
-                fs::read_dir(&path)?;
-            }
-            Ok(())
-        });
-        if let Err(error) = accessible {
-            if warnings.len() < 10 {
-                warnings.push(format!("{}: {}", path.display(), error));
-            }
-            continue;
-        }
-        valid_roots += 1;
-        let walk = WalkDir::new(path)
-            .follow_links(false)
-            .max_depth(30)
-            .max_open(16)
-            .into_iter()
-            .filter_entry(|e| {
-                e.depth() == 0
-                    || !matches!(
-                        e.file_name().to_str(),
-                        Some("node_modules" | ".git" | "target" | ".cache")
-                    )
-            });
-        for item in walk.flatten() {
-            crate::jobs::checkpoint()?;
-            visited += 1;
-            if visited > 200_000 || entries.len() >= limit || start.elapsed().as_secs() >= 15 {
-                truncated = true;
-                break;
-            }
-            let name = item.file_name().to_string_lossy();
-            if (name.starts_with('.') && args["show_hidden"] != true)
-                || (!content && !name.to_lowercase().contains(&query))
-            {
-                continue;
-            }
-            let Ok(entry) = entry(item.path()) else {
-                continue;
-            };
-            if (!kind.is_empty() && entry.kind != kind)
-                || (!extension.is_empty() && entry.extension != extension)
-                || min_size.is_some_and(|min| entry.size.is_none_or(|size| size < min))
-                || max_size.is_some_and(|max| entry.size.is_none_or(|size| size > max))
-                || since.is_some_and(|since| entry.modified.is_none_or(|time| time < since))
-            {
-                continue;
-            }
-            if content {
-                if !item.file_type().is_file()
-                    || !matches!(
-                        entry.kind.as_str(),
-                        "text" | "code" | "markdown" | "spreadsheet"
-                    )
-                {
-                    continue;
-                }
-                if entry.kind == "spreadsheet" && entry.extension != "csv" {
-                    continue;
-                }
-                if read_budget == 0 {
-                    truncated = true;
-                    break;
-                }
-                let mut body = Vec::new();
-                let read_limit = (256 * 1024).min(read_budget);
-                let Ok(file) = fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                    .open(item.path())
-                else {
-                    continue;
-                };
-                if !file.metadata().is_ok_and(|meta| {
-                    meta.is_file() && meta.dev() == entry.device && meta.ino() == entry.inode
-                }) {
-                    continue;
-                }
-                let Ok(bytes) = file.take(read_limit).read_to_end(&mut body) else {
-                    continue;
-                };
-                read_budget -= bytes as u64;
-                // A byte cap may cut one UTF-8 character at the end.
-                let text = match std::str::from_utf8(&body) {
-                    Ok(text) => text,
-                    Err(e) if e.error_len().is_none() && bytes as u64 == read_limit => {
-                        std::str::from_utf8(&body[..e.valid_up_to()]).unwrap_or_default()
-                    }
-                    Err(_) => continue,
-                };
-                if text.contains('\0') || !text.to_lowercase().contains(&query) {
-                    continue;
-                }
-            }
-            if seen.insert(entry.path.clone()) {
-                entries.push(entry);
-            }
-        }
-        if truncated {
-            break;
-        }
-    }
-    if valid_roots == 0 && !warnings.is_empty() {
-        return Err(format!("搜索位置不可用：{}", warnings.join("；")));
-    }
-    Ok(
-        json!({"entries":entries,"total":entries.len(),"visited":visited,"truncated":truncated,"warnings":warnings}),
-    )
-}
+pub use crate::search::search;

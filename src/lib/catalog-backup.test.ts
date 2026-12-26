@@ -52,6 +52,31 @@ function fixture(): Catalog {
 }
 
 describe("catalog backups", () => {
+  it("round-trips hidden and machine or mount searches while matching old disabled defaults", () => {
+    const catalog = fixture();
+    const saved = catalog.searches[0];
+    catalog.searches.push(
+      {
+        ...saved,
+        id: "machine",
+        scope: { machine: true },
+        filters: { ...saved.filters, showHidden: true },
+      },
+      { ...saved, id: "mount", scope: { folder: "/media/disk", mount: true } },
+    );
+    const data = parseBackup(exportBackup(catalog));
+    expect(data.searches).toEqual(catalog.searches);
+    data.searches[0].filters.showHidden = false;
+    expect(mergeBackup(catalog, data).added.searches).toBe(0);
+    data.searches[1].scope = { machine: true, folder: "/media/disk" };
+    expect(() => exportBackup({ ...catalog, ...data })).toThrow(
+      "备份字段格式无效",
+    );
+    data.searches[1].scope = { machine: true, mount: true };
+    expect(() => exportBackup({ ...catalog, ...data })).toThrow(
+      "备份字段格式无效",
+    );
+  });
   it("round-trips linked work data while excluding transient and unrelated catalog data", () => {
     const catalog = {
       ...fixture(),
