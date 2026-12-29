@@ -302,3 +302,136 @@ impl Buckets {
         }
     }
 }
+
+// MinIO reports account-wide metadata. Only return the selected bucket's two counters.
+fn reported_usage(body: &str, bucket: &str) -> Option<serde_json::Value> {
+    let account: serde_json::Value = serde_json::from_str(body).ok()?;
+    let buckets = account.get("Buckets").or_else(|| account.get("buckets"))?;
+    let info = buckets.as_array()?.iter().find(|b| b["name"] == bucket)?;
+    let used = info["size"].as_u64()?;
+    let quota = &info["details"]["quota"];
+    let total = ["size", "quota"]
+        .iter()
+        .find_map(|key| quota[*key].as_u64().filter(|n| *n > 0));
+    Some(
+        serde_json::json!({"used":used,"total":total,"partial":false,"prefix":false,"reported":true}),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct UsagePage {
+    name: String,
+    is_truncated: bool,
+    next_continuation_token: Option<String>,
+    #[serde(default)]
+    contents: Vec<ObjectSize>,
+    #[serde(default)]
+    common_prefixes: Vec<serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ObjectSize {
+    key: String,
+    size: u64,
+}
+
+pub(super) async fn bucket_usage(
+    config: &Config,
+    secret: &Secret,
+    full: bool,
+) -> Result<serde_json::Value> {
+    let (bucket, _, _, _) = settings(config)?;
+    let region = region(config, secret).await?;
+    if !full {
+        let mut url = endpoint(config, None)?;
+        url.set_path("/minio/admin/v3/accountinfo");
+        if let Ok(reply) = get(config, secret, &url, &region).await
+            && reply.status == 200
+            && let Some(usage) = reported_usage(&reply.body, bucket)
+        {
+            // The usage scanner can still report zero right after an upload.
+            if usage["used"] == 0
+                && config.root.is_empty()
+                && let Ok(mut visible) = visible_usage(config, secret, bucket, &region, false).await
+            {
+                visible["total"] = usage["total"].clone();
+                return Ok(visible);
+            }
+            return Ok(usage);
+        }
+    }
+    visible_usage(config, secret, bucket, &region, full).await
+}
+
+async fn visible_usage(
+    config: &Config,
+    secret: &Secret,
+    bucket: &str,
+    region: &str,
+    full: bool,
+) -> Result<serde_json::Value> {
+    // Without account info, sum visible objects with flat ListObjectsV2 pages.
+    // Opening a bucket reads at most one page. Only an explicit scan follows tokens.
+    let prefix = if config.root.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", config.root)
+    };
+    let mut used = 0u64;
+    let mut next = None::<String>;
+    let mut tokens = HashSet::new();
+    let start = std::time::Instant::now();
+    let partial = loop {
+        check_cancel()?;
+        let mut url = endpoint(config, Some(bucket))?;
+        url.query_pairs_mut()
+            .append_pair("list-type", "2")
+            .append_pair("max-keys", "1000");
+        if !prefix.is_empty() {
+            url.query_pairs_mut().append_pair("prefix", &prefix);
+        }
+        if let Some(token) = &next {
+            url.query_pairs_mut()
+                .append_pair("continuation-token", token);
+        }
+        // Form encoding uses '+' for spaces. S3 request signing expects %20.
+        if let Some(query) = url.query().filter(|q| q.contains('+')) {
+            url.set_query(Some(&query.replace('+', "%20")));
+        }
+        let reply = get(config, secret, &url, region).await?;
+        if reply.status != 200 {
+            return Err(failure(&reply, false));
+        }
+        let page: UsagePage =
+            quick_xml::de::from_str(&reply.body).map_err(|_| "无法读取 Bucket 用量")?;
+        if page.name != bucket || page.contents.len() > 1000 || !page.common_prefixes.is_empty() {
+            return Err("无法读取 Bucket 用量".into());
+        }
+        for object in page.contents {
+            if !object.key.starts_with(&prefix) {
+                return Err("无法读取 Bucket 用量".into());
+            }
+            used = used
+                .checked_add(object.size)
+                .ok_or("无法读取 Bucket 用量")?;
+        }
+        if !page.is_truncated {
+            break false;
+        }
+        if !full || tokens.len() >= MAX_ENTRIES / 1000 - 1 || start.elapsed().as_secs() >= 120 {
+            break true;
+        }
+        let token = page
+            .next_continuation_token
+            .ok_or("服务器返回了无效的 Bucket 分页令牌")?;
+        if token.is_empty() || token.len() > 4096 || !tokens.insert(token.clone()) {
+            return Err("服务器返回了无效的 Bucket 分页令牌".into());
+        }
+        next = Some(token);
+    };
+    Ok(
+        serde_json::json!({"used":used,"total":null,"partial":partial,"prefix":!prefix.is_empty(),"reported":false}),
+    )
+}

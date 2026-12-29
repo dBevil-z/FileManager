@@ -51,6 +51,7 @@ export type AppContextValue = {
     title: string,
     initial?: string,
     hint?: string,
+    selectionEnd?: number,
   ) => Promise<string | null>;
   confirm: (
     title: string,

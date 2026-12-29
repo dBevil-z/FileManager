@@ -907,6 +907,35 @@
   text-align: left;
   flex: 1;
 }
+.file-item .tree-toggle {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  color: var(--text-2);
+}
+.file-item.icons .tree-toggle {
+  z-index: 1;
+  background: var(--surface);
+}
+.file-item .tree-toggle:is(:hover, [aria-expanded="true"]) {
+  color: var(--accent);
+}
+.tree-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.tree-status span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tree-status .button {
+  flex: none;
+}
 .file-date,
 .file-kind {
   color: var(--muted);
@@ -935,16 +964,71 @@
   text-align: right;
 }
 .pane-status {
-  height: 29px;
+  flex: none;
+  flex-wrap: wrap;
   min-height: 29px;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 0 21px;
+  gap: 3px 10px;
+  padding: 4px 16px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 11px;
   border-top: 1px solid var(--line);
   position: relative;
+}
+.directory-usage,
+.usage-folder,
+.usage-disk {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+}
+.directory-usage {
+  font-size: 11px;
+  color: var(--text-2);
+  column-gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.directory-usage svg {
+  color: var(--muted);
+}
+.directory-usage button {
+  color: var(--accent);
+  padding: 3px 2px;
+  font-size: inherit;
+}
+.directory-usage button:hover {
+  text-decoration: underline;
+}
+.usage-disk progress {
+  height: 5px;
+  width: 64px;
+  accent-color: var(--accent);
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.usage-disk progress::-webkit-progress-bar {
+  background: var(--line-strong);
+}
+.usage-disk progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.feature-page.remote-page {
+  padding-bottom: 0;
+}
+.remote-page .remote-layout {
+  padding-bottom: 24px;
+}
+.remote-browser > .directory-usage:not(:empty) {
+  position: sticky;
+  bottom: 0;
+  justify-content: space-between;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 10px 10px;
+  padding: 8px 14px;
 }
 .active-pane .pane-status:before {
   content: "";
@@ -1711,6 +1795,12 @@
 }
 .peek-window > header .muted {
   font-size: 10px;
+}
+.peek-window > footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
 }
 .peek-body {
   display: flex;
@@ -4586,8 +4676,39 @@ html[data-shelf="true"] .modal.file-picker {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.remote-table.remote-selectable {
+  min-width: 600px;
+}
+.remote-tree-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.remote-tree-name .remote-entry {
+  min-width: 0;
+}
+.remote-tree-name .remote-entry svg {
+  flex: none;
+}
+.remote-tree-name .remote-tree-toggle,
+.file-item .tree-toggle {
+  flex: none;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+}
+.remote-tree-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: 12px;
+}
 .remote-row-actions {
   gap: 3px;
+  justify-content: flex-end;
 }
 .remote-bucket-nav {
   display: flex;
@@ -4717,7 +4838,71 @@ html[data-shelf="true"] .modal.file-picker {
   width: 145px;
 }
 .remote-col-actions {
-  width: 82px;
+  width: 116px;
+}
+.modal.remote-preview {
+  width: min(1050px, 92vw);
+  height: 85vh;
+}
+.remote-preview h2 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.remote-preview .modal-content {
+  display: flex;
+  flex: 1;
+  padding: 0;
+}
+.remote-preview .peek-content {
+  padding: 16px;
+  user-select: text;
+}
+.remote-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+.remote-preview .pdf-page-content {
+  display: block;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.pdf-document {
+  position: relative;
+}
+.pdf-sheet {
+  position: absolute;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--surface);
+}
+.pdf-sheet .preview-image {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  object-fit: contain;
+}
+.remote-preview .pdf-page-controls span {
+  font-variant-numeric: tabular-nums;
+}
+.remote-preview footer .muted {
+  margin-right: auto;
+  white-space: nowrap;
+}
+.remote-preview footer .button {
+  flex: none;
+}
+.remote-preview footer [role="status"] {
+  overflow-wrap: anywhere;
+}
+.remote-preview .remote-table td:first-child {
+  overflow-wrap: anywhere;
 }
 .remote-selectable input[type="checkbox"] {
   width: 15px;

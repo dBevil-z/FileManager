@@ -2,7 +2,11 @@ use crate::{Core, NativeState, diagnostics};
 use filemanager_core::{Result, err, paths, process};
 use gtk::prelude::*;
 use serde_json::{Value, json};
-use std::{cell::RefCell, sync::mpsc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::mpsc,
+};
 use tauri::{
     Emitter, Manager,
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -60,6 +64,22 @@ fn drag_targets() -> Vec<gtk::TargetEntry> {
         gtk::TargetEntry::new("text/plain;charset=utf-8", gtk::TargetFlags::empty(), 4),
     ]
 }
+fn drag_action(kind: Option<&str>) -> Result<gdk::DragAction> {
+    match kind.unwrap_or("copy") {
+        "copy" => Ok(gdk::DragAction::COPY),
+        "move" => Ok(gdk::DragAction::MOVE),
+        _ => Err("拖动操作无效".into()),
+    }
+}
+fn drop_action(actions: gdk::DragAction, local: bool) -> gdk::DragAction {
+    if actions.contains(gdk::DragAction::COPY) {
+        gdk::DragAction::COPY
+    } else if local {
+        actions & gdk::DragAction::MOVE
+    } else {
+        gdk::DragAction::empty()
+    }
+}
 pub fn install_drag(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     let app = window.app_handle().clone();
     let log = app.state::<crate::Diagnostics>().inner().clone();
@@ -85,6 +105,7 @@ pub fn install_drag(window: &tauri::WebviewWindow) -> tauri::Result<()> {
             };
             status.record(format!("{state}  window={name}"));
         });
+        let drop_label = label.clone();
         widget.connect_web_process_terminated(move |_, reason| {
             log.record(format!(
                 "ERROR  WebKit terminated  window={label}  reason={reason:?}"
@@ -96,6 +117,69 @@ pub fn install_drag(window: &tauri::WebviewWindow) -> tauri::Result<()> {
         if let Some(settings) = WebViewExt::settings(&widget) {
             settings.set_enable_page_cache(false);
         }
+        let requested = Rc::new(Cell::new(false));
+        let pending = requested.clone();
+        let drop_pending = Rc::new(RefCell::new(None::<(gdk::DragContext, i32, i32, u32)>));
+        let receive_drop = drop_pending.clone();
+        let drop_app = app.clone();
+        let uri_list = gdk::Atom::intern("text/uri-list");
+        widget.connect_drag_motion(move |widget, context, _, _, time| {
+            if !context.list_targets().contains(&uri_list) {
+                return false;
+            }
+            if !pending.replace(true) {
+                widget.drag_get_data(context, &uri_list, time);
+            }
+            let action = drop_action(
+                context.actions(),
+                context.drag_get_source_widget().is_some(),
+            );
+            context.drag_status(action, time);
+            true
+        });
+        widget.connect_drag_leave(move |_, _, _| requested.set(false));
+        widget.connect_drag_data_received(move |widget, context, _, _, data, info, _| {
+            // Wry has handled the URI; prevent WebKit from starting a second DOM drag.
+            // shortcut: Wry's URI target is 2, recheck when upgrading Wry.
+            if info == 2 {
+                widget.stop_signal_emission_by_name("drag-data-received");
+                let mut pending = receive_drop.borrow_mut();
+                if pending.as_ref().is_some_and(|(drag, ..)| drag == context) {
+                    let (_, x, y, time) = pending.take().unwrap();
+                    let paths: Vec<_> = data
+                        .uris()
+                        .iter()
+                        .filter_map(|uri| url::Url::parse(uri).ok()?.to_file_path().ok())
+                        .map(|path| paths::encode(&path))
+                        .collect();
+                    context.drop_finish(!paths.is_empty(), time);
+                    if !paths.is_empty() {
+                        let _ = drop_app.emit_to(
+                            tauri::EventTarget::Window {
+                                label: drop_label.clone(),
+                            },
+                            "tauri://drag-drop",
+                            json!({"paths": paths, "position": {"x": x, "y": y}}),
+                        );
+                    }
+                }
+            }
+        });
+        widget.connect_drag_drop(move |widget, context, x, y, time| {
+            if !context.list_targets().contains(&uri_list)
+                || drop_action(
+                    context.actions(),
+                    context.drag_get_source_widget().is_some(),
+                )
+                .is_empty()
+            {
+                return false;
+            }
+            // Wry handles leave-before-drop; KDE can deliver drop before leave.
+            *drop_pending.borrow_mut() = Some((context.clone(), x, y, time));
+            widget.drag_get_data(context, &uri_list, time);
+            true
+        });
         widget.connect_drag_data_get(|_, _, data, info, _| {
             DRAG_URIS.with(|v| {
                 let uris = v.borrow();
@@ -111,9 +195,15 @@ pub fn install_drag(window: &tauri::WebviewWindow) -> tauri::Result<()> {
                 }
             })
         });
+        let failed = Rc::new(Cell::new(false));
+        let cancelled = failed.clone();
+        widget.connect_drag_failed(move |_, _, _| {
+            failed.set(true);
+            gtk::glib::Propagation::Proceed
+        });
         widget.connect_drag_end(move |_, _| {
             DRAG_URIS.with(|v| v.borrow_mut().clear());
-            let _ = app.emit("filemanager-drag-ended", ());
+            let _ = app.emit("filemanager-drag-ended", cancelled.replace(false));
         });
     })
 }
@@ -125,6 +215,11 @@ pub async fn action(
     args: Value,
 ) -> Result<Value> {
     match action.as_str() {
+        "manage_nas" if window.label() == "main" => {
+            tauri::async_runtime::spawn_blocking(move || core.manage_nas(&args))
+                .await
+                .map_err(err)?
+        }
         "graphics_status" => Ok(json!(app.state::<crate::graphics::Graphics>().inner())),
         "recent_logs" => {
             tauri::async_runtime::spawn_blocking(move || crate::diagnostics::recent(&core.data_dir))
@@ -282,24 +377,20 @@ pub async fn action(
         }
         "drag_files" => {
             let uris = uris(&core, &args)?;
+            let drag_action = drag_action(args["kind"].as_str())?;
             let (tx, rx) = mpsc::sync_channel(1);
             window
                 .with_webview(move |webview| {
                     DRAG_URIS.with(|v| *v.borrow_mut() = uris);
                     let widget = webview.inner();
                     let list = gtk::TargetList::new(&drag_targets());
-                    let result = widget.drag_begin_with_coordinates(
-                        &list,
-                        gdk::DragAction::COPY | gdk::DragAction::MOVE | gdk::DragAction::LINK,
-                        1,
-                        None,
-                        -1,
-                        -1,
-                    );
+                    let result =
+                        widget.drag_begin_with_coordinates(&list, drag_action, 1, None, -1, -1);
                     if let Some(context) = result {
                         context.drag_set_icon_name("folder", 0, 0);
                         let _ = tx.send(Ok(json!({"ok":true})));
                     } else {
+                        DRAG_URIS.with(|v| v.borrow_mut().clear());
                         let _ = tx.send(Err("无法开始原生拖动，请按住鼠标后重试".into()));
                     }
                 })
@@ -800,6 +891,37 @@ fn read_file_clipboard(cb: &gtk::Clipboard) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_drag_advertises_only_the_requested_file_operation() {
+        assert_eq!(super::drag_action(None).unwrap(), gdk::DragAction::COPY);
+        assert_eq!(
+            super::drag_action(Some("copy")).unwrap(),
+            gdk::DragAction::COPY
+        );
+        assert_eq!(
+            super::drag_action(Some("move")).unwrap(),
+            gdk::DragAction::MOVE
+        );
+        assert!(super::drag_action(Some("link")).is_err());
+        for local in [false, true] {
+            assert_eq!(
+                super::drop_action(gdk::DragAction::COPY | gdk::DragAction::MOVE, local),
+                gdk::DragAction::COPY
+            );
+            assert_eq!(
+                super::drop_action(gdk::DragAction::LINK, local),
+                gdk::DragAction::empty()
+            );
+        }
+        assert_eq!(
+            super::drop_action(gdk::DragAction::MOVE, true),
+            gdk::DragAction::MOVE
+        );
+        assert_eq!(
+            super::drop_action(gdk::DragAction::MOVE, false),
+            gdk::DragAction::empty()
+        );
+    }
     use super::*;
     #[test]
     fn missing_shortcut_settings_match_explicit_defaults() {

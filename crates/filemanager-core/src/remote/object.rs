@@ -255,6 +255,7 @@ pub(super) async fn list(op: &Operator, dir: &str, limit: usize) -> Result<Listi
     let mut seen = 0;
     super::deadline(async {
         while let Some(entry) = lister.try_next().await.map_err(message)? {
+            check_cancel()?;
             if entry.path() == dir || (dir.is_empty() && entry.path() == "/") {
                 continue;
             }
@@ -281,7 +282,7 @@ pub(super) async fn list(op: &Operator, dir: &str, limit: usize) -> Result<Listi
             } else {
                 listing.skipped += 1;
             }
-            if limit == 1 {
+            if listing.truncated || limit == 1 {
                 break;
             }
         }
@@ -381,22 +382,27 @@ pub(super) async fn upload(
     }
 }
 
-pub(super) async fn download(op: &Operator, path: &str, file: &mut File) -> Result<u64> {
+pub(super) async fn download(
+    op: &Operator,
+    path: &str,
+    file: &mut File,
+    mode: super::ReadMode,
+) -> Result<u64> {
     let meta = op.stat(path).await.map_err(message)?;
     if !meta.is_file() {
         return Err("只能下载普通文件".into());
     }
     let size = meta.content_length();
+    let prefix = mode.prefix(size)?;
     progress(path, 0, size);
     let mut reader = op.reader_with(path);
     if let Some(etag) = meta.etag() {
         reader = reader.if_match(etag);
     }
-    // Stream the whole GET, including for empty files. HEAD supplies the expected size.
     let mut stream = reader
         .await
         .map_err(message)?
-        .into_bytes_stream(..)
+        .into_bytes_stream(opendal::BytesRange::new(0, prefix))
         .await
         .map_err(message)?;
     let mut received = 0;
@@ -409,6 +415,14 @@ pub(super) async fn download(op: &Operator, path: &str, file: &mut File) -> Resu
         else {
             break;
         };
+        // Some S3-compatible servers ignore the Range header.
+        if let Some(limit) = prefix
+            && chunk.len() as u64 >= limit - received
+        {
+            file.write_all(&chunk[..(limit - received) as usize])
+                .map_err(err)?;
+            return Ok(limit);
+        }
         received += chunk.len() as u64;
         if received > size {
             return Err("远程文件已更改，请重试".into());
@@ -416,7 +430,7 @@ pub(super) async fn download(op: &Operator, path: &str, file: &mut File) -> Resu
         file.write_all(&chunk).map_err(err)?;
         progress(path, received, size);
     }
-    check_size(received, size)?;
+    check_size(received, prefix.unwrap_or(size))?;
     Ok(received)
 }
 

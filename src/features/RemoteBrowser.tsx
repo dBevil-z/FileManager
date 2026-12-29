@@ -5,7 +5,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowLeftRight,
+  ChevronDown,
+  ChevronRight,
   Download,
+  Eye,
   File,
   Folder,
   FolderPlus,
@@ -26,6 +29,8 @@ import {
 import { useApp } from "../context";
 import { getLocale, t } from "../i18n";
 import { formatBytes } from "../lib/files";
+import { DirectoryUsage, MinioBucketUsage } from "../components/DirectoryUsage";
+import { RemotePreview } from "./RemotePreview";
 import type { Listing, Profile, RemoteEntry } from "./RemoteStorage";
 import {
   SyncPreview,
@@ -33,15 +38,21 @@ import {
   type TransferSummary,
 } from "./RemoteStorageTools";
 
-type Connection = { id: string; revision: number; bucket?: string };
+export type Connection = { id: string; revision: number; bucket?: string };
 
 type CachedPages = {
   pages: { number: number; listing: Listing }[];
   index: number;
   cursor: string | null;
   loadedAt: number;
+  lastWrite: number;
 };
-function useRemotePages(conn: Connection, path: string) {
+function useRemotePages(
+  conn: Connection,
+  path: string,
+  remember = true,
+  lastWrite = 0,
+) {
   const memory = useViewMemory();
   const scope = viewKey(
     "remote-pages",
@@ -109,7 +120,7 @@ function useRemotePages(conn: Connection, path: string) {
           setLoadedScope(scope);
           if (!listing.next_cursor) break;
         }
-        memory.set(scope + ":page", window.at(-1)?.number || 1);
+        if (remember) memory.set(scope + ":page", window.at(-1)?.number || 1);
       } catch (e) {
         if (version === generation.current) setError(errorText(e));
       } finally {
@@ -120,11 +131,24 @@ function useRemotePages(conn: Connection, path: string) {
         }
       }
     },
-    [scope, conn.id, conn.revision, conn.bucket, path, closeCursor, memory],
+    [
+      scope,
+      conn.id,
+      conn.revision,
+      conn.bucket,
+      path,
+      closeCursor,
+      memory,
+      remember,
+    ],
   );
   useEffect(() => {
     const saved = memory.takeRuntime<CachedPages>(scope);
-    if (saved) {
+    if (!remember || (saved && saved.lastWrite !== lastWrite)) {
+      // Expanded folders and pages from before an upload need a fresh cursor.
+      if (saved) closeCursor(saved.cursor);
+      void refresh(remember);
+    } else if (saved) {
       generation.current++;
       cursor.current = saved.cursor;
       loadedAt.current = saved.loadedAt;
@@ -142,6 +166,7 @@ function useRemotePages(conn: Connection, path: string) {
       cursor.current = null;
       const value = latest.current;
       if (
+        remember &&
         value.scope === scope &&
         value.pages.length &&
         !value.error &&
@@ -155,18 +180,19 @@ function useRemotePages(conn: Connection, path: string) {
             index: value.index,
             cursor: token,
             loadedAt: loadedAt.current,
+            lastWrite,
           },
           () => closeCursor(token),
           240_000 - (Date.now() - loadedAt.current),
         );
       } else closeCursor(token);
     };
-  }, [scope, refresh, closeCursor, memory]);
+  }, [scope, refresh, closeCursor, memory, remember, lastWrite]);
   const next = async () => {
     if (active.current) return;
     if (index + 1 < pages.length) {
       setIndex(index + 1);
-      memory.set(scope + ":page", pages[index + 1].number);
+      if (remember) memory.set(scope + ":page", pages[index + 1].number);
       return;
     }
     const token = cursor.current;
@@ -192,7 +218,7 @@ function useRemotePages(conn: Connection, path: string) {
       const updated = [...pages, { number, listing }].slice(-20);
       setPages(updated);
       setIndex(updated.length - 1);
-      memory.set(scope + ":page", number);
+      if (remember) memory.set(scope + ":page", number);
     } catch (e) {
       if (version === generation.current) setError(errorText(e));
     } finally {
@@ -206,7 +232,7 @@ function useRemotePages(conn: Connection, path: string) {
   return {
     listing: loadedScope === scope ? pages[index]?.listing : undefined,
     number: loadedScope === scope ? pages[index]?.number || 1 : 1,
-    loading: loading || loadedScope !== scope,
+    loading: loading || (!error && loadedScope !== scope),
     restoring,
     error,
     refresh: reload,
@@ -214,7 +240,7 @@ function useRemotePages(conn: Connection, path: string) {
     previous: () => {
       const next = Math.max(0, index - 1);
       setIndex(next);
-      memory.set(scope + ":page", pages[next]?.number || 1);
+      if (remember) memory.set(scope + ":page", pages[next]?.number || 1);
     },
     hasPrevious: index > 0,
     hasNext: index + 1 < pages.length || Boolean(cursor.current),
@@ -428,6 +454,7 @@ function RemoteFiles({
       Array.isArray(v) && v.every((p) => typeof p === "string"),
   );
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<RemoteEntry | null>(null);
   const [sync, setSync] = useState(false);
   const [report, setReport] = useState<string | null>(null);
   const [transfer, setTransfer] = useState<{
@@ -440,7 +467,15 @@ function RemoteFiles({
     revision: profile.revision,
     ...(bucket ? { bucket } : {}),
   };
-  const data = useRemotePages(conn, path);
+  const lastWrite = app.jobs.reduce(
+    (latest, job) =>
+      job.remote_write?.id === conn.id &&
+      (job.remote_write.bucket ?? undefined) === bucket
+        ? Math.max(latest, job.finished_at ?? 0)
+        : latest,
+    0,
+  );
+  const data = useRemotePages(conn, path, true, lastWrite);
   useViewScroll(
     scrollRef,
     viewKey(scope, data.number),
@@ -453,7 +488,17 @@ function RemoteFiles({
     transfer && (!job || job.status === "queued" || job.status === "running"),
   );
   const jobStatus = job?.status;
-  const refresh = data.refresh;
+  const { kind } = profile.config.provider;
+  const minio = kind === "minio";
+  // Keep bucket totals across navigation. Start only after a successful listing.
+  const [usageVersion, setUsageVersion] = useState(0);
+  useEffect(() => {
+    if (minio && listing) setUsageVersion((v) => v || 1);
+  }, [minio, listing]);
+  function refresh() {
+    if (minio) setUsageVersion((v) => v && v + 1);
+    return data.refresh();
+  }
   useEffect(() => {
     if (!transfer || !jobStatus || ["queued", "running"].includes(jobStatus))
       return;
@@ -466,13 +511,13 @@ function RemoteFiles({
           setOutcome(jobs.find((j) => j.id === transfer.id)?.result ?? null);
       })
       .catch((e) => !disposed && app.notify(t(errorText(e)), true));
-    if (transfer.uploadPath === path) void refresh();
     return () => {
       disposed = true;
     };
-  }, [transfer?.id, jobStatus, refresh]);
+    // A completed transfer stays visible across navigation. Handle it only once.
+  }, [transfer?.id, jobStatus]);
   const enter = (next: string) => {
-    setPath(next);
+    if (!busy) setPath(next);
   };
   const visible =
     listing?.entries.filter((e) =>
@@ -529,13 +574,17 @@ function RemoteFiles({
     if (
       !(await app.confirm(
         t("删除远程项目"),
-        t("永久删除远程项目「{0}」？此操作无法从本地回收站恢复。", entry.name),
+        t("永久删除远程项目「{0}」？此操作无法从本地回收站恢复。", entry.path),
         true,
       ))
     )
       return;
     await request("remote_delete", { ...conn, path: entry.path });
-    setSelected((old) => old.filter((p) => p !== entry.path));
+    setSelected((old) =>
+      old.filter(
+        (p) => p !== entry.path && !(entry.is_dir && p.startsWith(entry.path)),
+      ),
+    );
     await refresh();
   }
   function toggle(path: string) {
@@ -552,6 +601,19 @@ function RemoteFiles({
     dateStyle: "short",
     timeStyle: "short",
   });
+  const actions: RowActions = {
+    conn,
+    date,
+    selected,
+    toggle,
+    enter,
+    preview: setPreview,
+    locked: busy || pending,
+    download: (entry) => void run(() => download([entry.path])),
+    remove: profile.config.read_only
+      ? undefined
+      : (entry) => void run(() => remove(entry)),
+  };
   const pagination = (
     <div className="remote-pagination">
       <Button
@@ -786,7 +848,8 @@ function RemoteFiles({
                       <th scope="col">
                         <input
                           type="checkbox"
-                          aria-label={t("选择本页")}
+                          aria-label={t("选择本层本页")}
+                          title={t("选择本层本页")}
                           checked={
                             visible.length > 0 &&
                             visible.every((e) => selected.includes(e.path))
@@ -814,75 +877,14 @@ function RemoteFiles({
                     </tr>
                   </thead>
                   <tbody>
-                    {visible.map((entry) => {
-                      const Icon = entry.is_dir ? Folder : File;
-                      return (
-                        <tr
-                          key={entry.path}
-                          aria-selected={selected.includes(entry.path)}
-                        >
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={t("选择 {0}", entry.name)}
-                              checked={selected.includes(entry.path)}
-                              onChange={() => toggle(entry.path)}
-                            />
-                          </td>
-                          <td>
-                            {entry.is_dir ? (
-                              <button
-                                className="remote-entry"
-                                type="button"
-                                title={entry.name}
-                                onClick={() => enter(entry.path)}
-                              >
-                                <Icon size={16} aria-hidden="true" />
-                                <span>{entry.name}</span>
-                              </button>
-                            ) : (
-                              <div className="remote-entry" title={entry.name}>
-                                <Icon size={16} aria-hidden="true" />
-                                <span>{entry.name}</span>
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            {entry.size === null
-                              ? "—"
-                              : formatBytes(entry.size)}
-                          </td>
-                          <td>
-                            {entry.modified === null ||
-                            Math.abs(entry.modified) > 8.64e15
-                              ? "—"
-                              : date.format(entry.modified)}
-                          </td>
-                          <td>
-                            <div className="remote-row-actions">
-                              <IconButton
-                                label={t("下载 {0}", entry.name)}
-                                disabled={busy || pending}
-                                onClick={() =>
-                                  void run(() => download([entry.path]))
-                                }
-                              >
-                                <Download size={15} />
-                              </IconButton>
-                              {!profile.config.read_only && (
-                                <IconButton
-                                  label={t("删除 {0}", entry.name)}
-                                  disabled={busy || pending}
-                                  onClick={() => void run(() => remove(entry))}
-                                >
-                                  <Trash2 size={15} />
-                                </IconButton>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {visible.map((entry) => (
+                      <RemoteRow
+                        key={entry.path}
+                        entry={entry}
+                        depth={0}
+                        actions={actions}
+                      />
+                    ))}
                   </tbody>
                 </table>
               </div>
@@ -890,7 +892,43 @@ function RemoteFiles({
           </>
         )
       )}
-      {pagination}
+      {(data.hasNext || data.number > 1) && pagination}
+      <div className="directory-usage">
+        {listing && (
+          <DirectoryUsage
+            key={scope}
+            path={path}
+            entries={listing.entries}
+            partial={
+              data.number > 1 ||
+              data.hasNext ||
+              listing.truncated ||
+              listing.skipped > 0
+            }
+            conn={conn}
+            supportsCapacity={kind === "sftp" || kind === "smb"}
+            minio={minio}
+          />
+        )}
+        {minio && usageVersion > 0 && (
+          <MinioBucketUsage key={`${usageVersion}:${lastWrite}`} conn={conn} />
+        )}
+      </div>
+      {preview && (
+        <RemotePreview
+          conn={conn}
+          entry={preview}
+          close={() => setPreview(null)}
+          download={
+            busy || pending
+              ? undefined
+              : () => {
+                  setPreview(null);
+                  void run(() => download([preview.path]));
+                }
+          }
+        />
+      )}
       {sync && (
         <SyncPreview
           profile={profile}
@@ -908,6 +946,187 @@ function RemoteFiles({
           close={() => setReport(null)}
         />
       )}
+    </>
+  );
+}
+
+type RowActions = {
+  conn: Connection;
+  date: Intl.DateTimeFormat;
+  selected: string[];
+  toggle: (path: string) => void;
+  enter: (path: string) => void;
+  preview: (entry: RemoteEntry) => void;
+  locked: boolean;
+  download: (entry: RemoteEntry) => void;
+  remove?: (entry: RemoteEntry) => void;
+};
+
+type RowProps = { entry: RemoteEntry; depth: number; actions: RowActions };
+
+function RemoteRow({ entry, depth, actions }: RowProps) {
+  const [expanded, setExpanded] = useState(false);
+  const Icon = entry.is_dir ? Folder : File;
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  const selected = actions.selected.includes(entry.path);
+  return (
+    <>
+      <tr aria-selected={selected}>
+        <td>
+          <input
+            type="checkbox"
+            aria-label={t("选择 {0}", entry.name)}
+            checked={selected}
+            onChange={() => actions.toggle(entry.path)}
+          />
+        </td>
+        <td>
+          <div
+            className="remote-tree-name"
+            style={{ paddingLeft: `min(${depth * 16}px, 40%)` }}
+          >
+            {entry.is_dir ? (
+              <IconButton
+                label={
+                  expanded
+                    ? t("收起 {0}", entry.name)
+                    : t("展开 {0}", entry.name)
+                }
+                aria-expanded={expanded}
+                className="remote-tree-toggle"
+                onClick={() => setExpanded(!expanded)}
+              >
+                <Chevron size={15} />
+              </IconButton>
+            ) : (
+              <span className="remote-tree-toggle" />
+            )}
+            <button
+              className="remote-entry"
+              type="button"
+              title={entry.path}
+              onClick={() =>
+                entry.is_dir
+                  ? actions.enter(entry.path)
+                  : actions.preview(entry)
+              }
+            >
+              <Icon size={16} aria-hidden="true" />
+              <span>{entry.name}</span>
+            </button>
+          </div>
+        </td>
+        <td>{entry.size === null ? "—" : formatBytes(entry.size)}</td>
+        <td>
+          {entry.modified === null || Math.abs(entry.modified) > 8.64e15
+            ? "—"
+            : actions.date.format(entry.modified)}
+        </td>
+        <td>
+          <div className="remote-row-actions">
+            {!entry.is_dir && (
+              <IconButton
+                label={t("预览 {0}", entry.name)}
+                onClick={() => actions.preview(entry)}
+              >
+                <Eye size={15} />
+              </IconButton>
+            )}
+            <IconButton
+              label={t("下载 {0}", entry.name)}
+              disabled={actions.locked}
+              onClick={() => actions.download(entry)}
+            >
+              <Download size={15} />
+            </IconButton>
+            {actions.remove && (
+              <IconButton
+                label={t("删除 {0}", entry.name)}
+                disabled={actions.locked}
+                onClick={() => actions.remove?.(entry)}
+              >
+                <Trash2 size={15} />
+              </IconButton>
+            )}
+          </div>
+        </td>
+      </tr>
+      {expanded && (
+        <RemoteChildren entry={entry} depth={depth + 1} actions={actions} />
+      )}
+    </>
+  );
+}
+
+function RemoteChildren({ entry, depth, actions }: RowProps) {
+  const data = useRemotePages(actions.conn, entry.path, false);
+  const { listing, loading, error, hasNext, hasPrevious } = data;
+  return (
+    <>
+      {(loading ||
+        error ||
+        !listing?.entries.length ||
+        listing.skipped > 0 ||
+        hasNext ||
+        hasPrevious) && (
+        <tr>
+          <td />
+          <td colSpan={4}>
+            <div
+              className="remote-tree-status"
+              role="status"
+              style={{ paddingLeft: `min(${depth * 16 + 22}px, 40%)` }}
+            >
+              {error ? (
+                <>
+                  {t(error)}
+                  <Button onClick={() => void data.refresh()}>
+                    {t("重新尝试")}
+                  </Button>
+                </>
+              ) : loading ? (
+                t("正在读取远程目录…")
+              ) : (
+                <>
+                  {(hasNext || hasPrevious) && (
+                    <>
+                      <Button disabled={!hasPrevious} onClick={data.previous}>
+                        {t("上一页")}
+                      </Button>
+                      <span>{t("第 {0} 页", data.number)}</span>
+                      <Button
+                        disabled={!hasNext}
+                        onClick={() => void data.next()}
+                      >
+                        {t("下一页")}
+                      </Button>
+                    </>
+                  )}
+                  {listing &&
+                    listing.skipped > 0 &&
+                    t("有 {0} 个条目无法显示。", listing.skipped)}
+                  {!listing?.entries.length &&
+                    t(
+                      hasNext || hasPrevious || listing?.skipped
+                        ? "本页没有可显示项目"
+                        : "此目录为空",
+                    )}
+                </>
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
+      {!loading &&
+        !error &&
+        listing?.entries.map((child) => (
+          <RemoteRow
+            key={child.path}
+            entry={child}
+            depth={depth}
+            actions={actions}
+          />
+        ))}
     </>
   );
 }

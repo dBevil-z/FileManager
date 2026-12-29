@@ -36,13 +36,13 @@ Search can use an existing `plocate` index. Press Enter to scan directories even
 
 | Area                 | What you can do                                                                                                                                                                     |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| File browsing        | Switch between icons, list, and columns; restore folder tabs; use dual panes, breadcrumbs, path completion, filtering, and virtualized rows.                                        |
+| File browsing        | Switch between icons, list, and columns. Restore folder tabs and use dual panes, breadcrumbs, path completion, filtering, and virtualized rows. Expand folders in place in list and icon views. The footer shows disk usage and loaded file sizes, with an option to include subfolders. |
 | Advanced Search | Find local names and paths, search text within a scope, filter by type, size and date, and manage history and smart folders. |
 | File operations      | Copy, move, duplicate, batch rename and regex presets, links, conflict review, cancellation, persistent undo, and Trash. Browse ZIP/7z/TAR/TAR.GZ archives, extract selected members and create password-protected ZIP/7z. |
 | Preview and writing  | Inspect images, PDF pages, media, text, and supported office documents. Edit Markdown with split preview, local images, and unsaved-change protection.                              |
 | Project organization | Group files, folders, and links into reference-based workspaces. Manage bookmarks, collections, tags, and favourites.                                                               |
 | Storage tools        | Review downloads, organize by category, inspect duplicates and large files, and browse installed packages. Cleanup remains a reviewed action.                                       |
-| Remote storage       | Browse and transfer files in the background over MinIO, S3-compatible storage, Alibaba Cloud OSS, SFTP, FTP, and explicit FTPS. See the [connection guide](docs/remote-storage.md). |
+| Remote storage       | Browse, preview and transfer files over NAS (SMB), MinIO, S3-compatible storage, Alibaba Cloud OSS, SFTP, FTP, and explicit FTPS. Inspect volumes and manage parity and accounts on the local Docker NAS. See the [connection guide](docs/remote-storage.md). |
 | Developer tools      | Inspect Git status, open terminals and editors, manage local AI project/MCP configuration, review supported usage logs, and inspect local services.                                 |
 | Personalization      | Choose six light/dark skins, folder colours and symbols, a system theme, shortcuts, and reduced motion.                                                                             |
 | Desktop integration  | Use Drop Shelf, the system tray, optional login startup, CLI/deep links, and KDE KRunner/D-Bus integration.                                                                         |
@@ -96,8 +96,8 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.11_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.11_amd64.AppImage --appimage-extract-and-run`.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.12_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.12_amd64.AppImage --appimage-extract-and-run`.
 - Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 
 Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc baseline or guarantee every Linux distribution. `SHA256SUMS` and version-bound updater signatures accompany each release.
@@ -128,11 +128,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.11_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.12_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.2.11_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.11_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.12_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.12_amd64.AppImage
 ```
 
 Local source builds use `--no-sign` and do not require the maintainer signing key. Official releases are signed by the publishing workflow.

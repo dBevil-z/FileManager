@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "FileManager",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "identifier": "io.filemanager.linux",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -25,7 +25,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: filemanager-media: http://filemanager-media.localhost https:; media-src 'self' filemanager-media: http://filemanager-media.localhost; frame-src 'self' filemanager-media: http://filemanager-media.localhost; connect-src ipc: http://ipc.localhost http://127.0.0.1:1420; font-src 'self'; object-src 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: filemanager-media: http://filemanager-media.localhost https:; media-src 'self' blob: filemanager-media: http://filemanager-media.localhost; frame-src 'self' filemanager-media: http://filemanager-media.localhost; connect-src filemanager-media: ipc: http://ipc.localhost http://127.0.0.1:1420; font-src 'self'; object-src 'none'"
     }
   },
   "plugins": {

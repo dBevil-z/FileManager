@@ -217,23 +217,47 @@ pub fn read_text(core: &Core, args: &Value) -> Result<Value> {
         json!({"text":text,"revision":format!("{:x}",Sha256::digest(&bytes)),"entry":entry(&path)?,"line_ending":if text.contains("\r\n"){"crlf"}else{"lf"}}),
     )
 }
+pub(crate) fn directory_usage(core: &Core, args: &Value) -> Result<Value> {
+    let path = paths::decode(core, str_arg(args, "path")?)?;
+    if !fs::metadata(&path).map_err(err)?.is_dir() {
+        return Err("此位置不是目录".into());
+    }
+    let mut result = if args["recursive"] == true {
+        measure_folder(&fs::canonicalize(&path).map_err(err)?)?
+    } else {
+        json!({})
+    };
+    result["disk"] = json!(crate::system::disk(&path));
+    Ok(result)
+}
+
 pub fn folder_size(core: &Core, args: &Value) -> Result<Value> {
     let path = paths::decode(core, str_arg(args, "path")?)?;
+    measure_folder(&path)
+}
+
+fn measure_folder(path: &Path) -> Result<Value> {
     let mut size = 0u64;
     let mut files = 0u64;
     let mut folders = 0u64;
     let mut errors = 0u64;
     let mut seen = std::collections::HashSet::new();
     let mut truncated = false;
-    for item in WalkDir::new(&path).follow_links(false).max_open(16) {
+    for (index, item) in WalkDir::new(path)
+        .follow_links(false)
+        .max_open(16)
+        .into_iter()
+        .enumerate()
+    {
+        crate::jobs::checkpoint()?;
+        if index >= 1_000_000 {
+            truncated = true;
+            break;
+        }
         let Ok(item) = item else {
             errors += 1;
             continue;
         };
-        if files + folders >= 1_000_000 {
-            truncated = true;
-            break;
-        }
         let Ok(meta) = fs::symlink_metadata(item.path()) else {
             errors += 1;
             continue;
@@ -246,7 +270,7 @@ pub fn folder_size(core: &Core, args: &Value) -> Result<Value> {
         }
     }
     Ok(
-        json!({"path":paths::encode(&path),"size":size,"files":files,"folders":folders.saturating_sub(1),"errors":errors,"truncated":truncated}),
+        json!({"path":paths::encode(path),"size":size,"files":files,"folders":folders.saturating_sub(1),"errors":errors,"truncated":truncated}),
     )
 }
 pub fn folder_info(core: &Core, args: &Value) -> Result<Value> {

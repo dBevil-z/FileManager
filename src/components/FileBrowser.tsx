@@ -3,7 +3,12 @@ import { useViewScroll } from "../hooks/useViewScroll";
 import { smoothWheel } from "../lib/smooth-wheel";
 import { viewKey } from "../lib/view-memory";
 import { getLocale, t } from "../i18n";
-import { dragState } from "../lib/drag";
+import {
+  dropPath,
+  startFileDrag,
+  leaveDropTarget,
+  webDropPaths,
+} from "../lib/drag";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
@@ -45,6 +50,7 @@ import {
 } from "lucide-react";
 import { request, desktop, native, errorText } from "../api";
 import { useApp } from "../context";
+import { useFolderRows } from "../hooks/useFolderRows";
 import { useAsync } from "../hooks/useAsync";
 import type { Directory, Entry } from "../types";
 import {
@@ -55,7 +61,6 @@ import {
 import {
   basename,
   formatBytes,
-  groupLabel,
   isFolder,
   kindLabel,
   shortDate,
@@ -64,6 +69,7 @@ import { FileIcon, SymbolGrid } from "./FileIcon";
 import { BatchToolsDialog } from "./BatchToolsDialog";
 import { TidyRules } from "./TidyRules";
 import { NewFileDialog, templates } from "./NewFileDialog";
+import { DirectoryUsage } from "./DirectoryUsage";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { ArchiveDialog, canExtract } from "./ArchiveDialog";
 import {
@@ -80,6 +86,10 @@ import {
   type MenuItem,
 } from "./ui";
 type View = "icons" | "list" | "columns";
+function fileSuffix(name: string) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot) : "";
+}
 const FileItemContent = memo(function FileItemContent({
   entry,
   icons,
@@ -170,14 +180,26 @@ export function FileBrowser({
     localStorage.setItem("filemanager-browser-sort", sort);
     localStorage.setItem("filemanager-browser-group", group);
   }, [active, hidden, size, sort, group]);
-  const [selected, setSelected] = useViewState<string[]>(
+  const [selected, storeSelected] = useViewState<string[]>(
     scope + ":selected",
     [],
     (v): v is string[] =>
       Array.isArray(v) && v.every((p) => typeof p === "string"),
   );
   const [anchor, setAnchor] = useViewState(scope + ":anchor", "");
-  const [columnEntries, setColumnEntries] = useState<Entry[]>([]);
+  const rangeEnd = useRef("");
+  const [columnEntries, setColumnEntries] = useState(
+    new Map<string, Entry[]>(),
+  );
+  const reportColumn = useCallback((folder: string, items: Entry[]) => {
+    setColumnEntries((old) => {
+      if (!items.length && !old.has(folder)) return old;
+      const next = new Map(old);
+      if (items.length) next.set(folder, items);
+      else next.delete(folder);
+      return next;
+    });
+  }, []);
   const [loadingMore, setLoadingMore] = useState(false);
   const [pageError, setPageError] = useState("");
   const [revealReady, setRevealReady] = useState<number | null>(null);
@@ -329,7 +351,7 @@ export function FileBrowser({
   useEffect(() => {
     stamp.current = "";
     setChangedPath(null);
-    setColumnEntries([]);
+    setColumnEntries(new Map());
   }, [path]);
   useEffect(() => {
     const node = container.current;
@@ -340,42 +362,6 @@ export function FileBrowser({
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const entries = useMemo(() => {
-    const query = filter.toLowerCase();
-    const collator = new Intl.Collator(locale, { numeric: true });
-    return (load.data?.entries || [])
-      .filter((e) => !query || e.name.toLowerCase().includes(query))
-      .sort(
-        (a, b) =>
-          Number(isFolder(b)) - Number(isFolder(a)) ||
-          (sort === "modified"
-            ? (b.modified || 0) - (a.modified || 0)
-            : sort === "size"
-              ? (b.size || 0) - (a.size || 0)
-              : sort === "kind"
-                ? collator.compare(kindLabel(a), kindLabel(b))
-                : 0) ||
-          collator.compare(a.name, b.name),
-      );
-  }, [load.data, filter, sort, locale]);
-  const entryIndexes = useMemo(
-    () => new Map(entries.map((e, i) => [e.path, i])),
-    [entries],
-  );
-  const selectedPaths = useMemo(() => new Set(selected), [selected]);
-  const selection = useMemo(() => {
-    const matched = new Map<string, Entry>();
-    for (const list of [entries, columnEntries])
-      for (const e of list)
-        if (selectedPaths.has(e.path)) matched.set(e.path, e);
-    return [...matched.values()];
-  }, [entries, selectedPaths, columnEntries]);
-  useEffect(() => {
-    if (active) onSelect(selection);
-  }, [selection, active]);
-  useEffect(() => {
-    if (active && load.data?.path === path) onListing?.(entries);
-  }, [active, load.data, path, entries, onListing]);
   const columns =
     view === "icons"
       ? Math.max(
@@ -386,36 +372,82 @@ export function FileBrowser({
           ),
         )
       : 1;
-  const rows = useMemo(() => {
-    const groups = new Map<string, Entry[]>();
-    for (const entry of entries) {
-      const label = isFolder(entry)
-        ? t("文件夹")
-        : group === "type"
-          ? groupLabel(entry)
-          : group === "date"
-            ? shortDate(entry.modified).replace(/ \d+:\d+$/, "")
-            : t("文件");
-      const bucket = groups.get(label);
-      if (bucket) bucket.push(entry);
-      else groups.set(label, [entry]);
-    }
-    const result: { heading?: string; count?: number; entries?: Entry[] }[] =
-      [];
-    for (const [heading, values] of groups) {
-      if (view !== "list" || group !== "none")
-        result.push({ heading, count: values.length });
-      for (let i = 0; i < values.length; i += columns)
-        result.push({ entries: values.slice(i, i + columns) });
-    }
-    return result;
-  }, [entries, group, view, columns, locale]);
+  const {
+    rows,
+    entries,
+    parents: treeParents,
+    branches,
+    read,
+    collapse,
+  } = useFolderRows(load.data, view, columns, hidden, filter, sort, group);
+  const { parents, entryIndexes } = useMemo(() => {
+    const entryIndexes = new Map(entries.map((e, i) => [e.path, i]));
+    if (view !== "columns") return { parents: treeParents, entryIndexes };
+    const parents = new Map<string, string>();
+    for (const [folder, items] of columnEntries)
+      items.forEach((item, index) => {
+        parents.set(item.path, folder);
+        entryIndexes.set(item.path, index);
+      });
+    return { parents, entryIndexes };
+  }, [entries, treeParents, view, columnEntries]);
+  function entriesFor(key: string) {
+    const parent = parents.get(key);
+    return (
+      (view === "columns" && parent && columnEntries.get(parent)) || entries
+    );
+  }
+  const activeEntries = entriesFor(selected.at(-1) ?? "");
+  function toggleFolder(path: string) {
+    if (!branches.has(path)) return void read(path);
+    collapse(path);
+    setSelected((old) =>
+      old.filter((key) => {
+        for (let p = parents.get(key); p; p = parents.get(p))
+          if (p === path) return false;
+        return true;
+      }),
+    );
+  }
+  const selectedPaths = useMemo(() => new Set(selected), [selected]);
+  function setSelected(update: React.SetStateAction<string[]>) {
+    rangeEnd.current = "";
+    storeSelected((old) => {
+      const keys = typeof update === "function" ? update(old) : update;
+      if (keys.length < 2 || !parents.size) return keys;
+      // Never keep a second, hidden selection inside a selected directory.
+      const paths = new Set(keys);
+      return keys.filter((key) => {
+        for (let p = parents.get(key); p; p = parents.get(p)) {
+          if (paths.has(p)) return false;
+        }
+        return true;
+      });
+    });
+  }
+  const selection = useMemo(() => {
+    const matched = new Map<string, Entry>();
+    for (const list of view === "columns"
+      ? [entries, ...columnEntries.values()]
+      : [entries])
+      for (const e of list)
+        if (selectedPaths.has(e.path)) matched.set(e.path, e);
+    return [...matched.values()];
+  }, [entries, selectedPaths, columnEntries, view]);
+  useEffect(() => {
+    if (active) onSelect(selection);
+  }, [selection, active]);
+  useEffect(() => {
+    if (active && load.data?.path === path) onListing?.(activeEntries);
+  }, [active, load.data, path, activeEntries, onListing]);
   const virtualized = view !== "columns" && entries.length > 80;
   const virtual = useVirtualizer({
     enabled: virtualized,
     useFlushSync: false,
     getItemKey: useCallback(
-      (i: number) => rows[i]?.entries?.[0].path ?? i,
+      (i: number) =>
+        rows[i]?.entries?.[0].path ??
+        (rows[i]?.status ? "status-" + rows[i].status : i),
       [rows, size],
     ),
     count: rows.length,
@@ -423,7 +455,7 @@ export function FileBrowser({
     estimateSize: (i) =>
       rows[i]?.heading
         ? 40
-        : view === "list"
+        : view === "list" || rows[i]?.depth
           ? 38
           : size === "large"
             ? 240
@@ -444,18 +476,26 @@ export function FileBrowser({
     event: Pick<React.MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">,
   ) => {
     onActivate();
-    if (event.shiftKey && anchor) {
-      const a = entryIndexes.get(anchor);
-      const b = entryIndexes.get(e.path);
-      if (a !== undefined && b !== undefined)
-        setSelected(
-          entries.slice(Math.min(a, b), Math.max(a, b) + 1).map((e) => e.path),
-        );
+    const start = entryIndexes.get(anchor);
+    const end = entryIndexes.get(e.path);
+    if (
+      event.shiftKey &&
+      start !== undefined &&
+      end !== undefined &&
+      entriesFor(anchor) === entriesFor(e.path)
+    ) {
+      setSelected(
+        entriesFor(e.path)
+          .slice(Math.min(start, end), Math.max(start, end) + 1)
+          .map((e) => e.path),
+      );
+      rangeEnd.current = e.path;
     } else if (event.ctrlKey || event.metaKey) {
-      setSelected((old) =>
-        old.includes(e.path)
-          ? old.filter((p) => p !== e.path)
-          : [...old, e.path],
+      const visible = selection.map((item) => item.path);
+      setSelected(
+        selectedPaths.has(e.path)
+          ? visible.filter((p) => p !== e.path)
+          : [...visible, e.path],
       );
       setAnchor(e.path);
     } else {
@@ -512,7 +552,14 @@ export function FileBrowser({
       ),
     );
   }
-  async function paste() {
+  async function paste(destination?: string) {
+    if (!destination) {
+      const parent = parents.get(selection[0]?.path);
+      destination =
+        parent && selection.every((e) => parents.get(e.path) === parent)
+          ? parent
+          : path;
+    }
     let value = native ? null : clipboard;
     if (native) {
       try {
@@ -527,7 +574,7 @@ export function FileBrowser({
       }
     }
     if (!value) return;
-    const result = await app.operate(value.kind, value.paths, path);
+    const result = await app.operate(value.kind, value.paths, destination);
     if (!native && result && value.kind === "move" && clipboard === value)
       clipboard = null;
   }
@@ -535,12 +582,18 @@ export function FileBrowser({
     const selection = items;
     if (!selection.length) return;
     if (selection.length === 1) {
-      const name = await app.prompt(t("重新命名"), selection[0].name);
-      if (name && name !== selection[0].name) {
-        const ext = name.split(".").pop();
+      const entry = selection[0];
+      const suffix = isFolder(entry) ? "" : fileSuffix(entry.name);
+      const name = await app.prompt(
+        t("重新命名"),
+        entry.name,
+        undefined,
+        entry.name.length - suffix.length,
+      );
+      if (name && name !== entry.name) {
         if (
-          !isFolder(selection[0]) &&
-          ext !== selection[0].extension &&
+          !isFolder(entry) &&
+          fileSuffix(name) !== suffix &&
           !(await app.confirm(
             t("更改文件扩展名？"),
             t("更改扩展名可能影响关联应用。"),
@@ -549,7 +602,7 @@ export function FileBrowser({
           return;
         try {
           await request("rename_apply", {
-            items: [{ path: selection[0].path, name }],
+            items: [{ path: entry.path, name }],
           });
           app.refreshAll();
         } catch (e) {
@@ -563,7 +616,10 @@ export function FileBrowser({
   }
   async function trash() {
     if (!selection.length) return;
-    await app.operate("trash", selected);
+    await app.operate(
+      "trash",
+      selection.map((entry) => entry.path),
+    );
     setSelected([]);
   }
   async function undo() {
@@ -584,24 +640,18 @@ export function FileBrowser({
       app.notify(String(e), true);
     }
   }
-  const actions = useRef({
+  const commands = {
     newFolder,
     copy,
     paste,
     rename,
     trash,
     undo,
-    peek: () => selection[0] && app.peek(selection[0], entries),
-  });
-  actions.current = {
-    newFolder,
-    copy,
-    paste,
-    rename,
-    trash,
-    undo,
-    peek: () => selection[0] && app.peek(selection[0], entries),
+    peek: () =>
+      selection[0] && app.peek(selection[0], entriesFor(selection[0].path)),
   };
+  const actions = useRef(commands);
+  actions.current = commands;
   useEffect(() => {
     if (!active) return;
     const action = (e: Event) => {
@@ -629,33 +679,23 @@ export function FileBrowser({
         )
       )
         return;
+      if (
+        (event.target as HTMLElement).closest("button") &&
+        event.key === "Enter"
+      )
+        return;
       const ctrl = event.ctrlKey || event.metaKey;
       if (ctrl && ["a", "f", "h"].includes(event.key.toLowerCase())) {
         event.preventDefault();
         switch (event.key.toLowerCase()) {
           case "a":
-            setSelected(entries.map((e) => e.path));
-            break;
-          case "c":
-            void copy("copy");
-            break;
-          case "x":
-            void copy("move");
-            break;
-          case "v":
-            void paste();
-            break;
-          case "z":
-            void undo();
+            setSelected(activeEntries.map((e) => e.path));
             break;
           case "f":
             setFocusSearch(true);
             break;
           case "h":
             setHidden((v) => !v);
-            break;
-          case "n":
-            void newFolder();
             break;
         }
         return;
@@ -673,26 +713,66 @@ export function FileBrowser({
         ["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(event.key)
       ) {
         event.preventDefault();
-        const current = entries.findIndex((e) => e.path === selected.at(-1));
-        const delta =
-          event.key === "ArrowDown"
-            ? columns
-            : event.key === "ArrowUp"
-              ? -columns
-              : event.key === "ArrowLeft"
-                ? -1
-                : 1;
-        const index = Math.max(
-          0,
-          Math.min(entries.length - 1, current < 0 ? 0 : current + delta),
-        );
-        if (entries[index]) {
-          select(entries[index], {
+        const cursor = event.shiftKey
+          ? entryIndexes.get(rangeEnd.current)
+          : undefined;
+        const current = cursor ?? entryIndexes.get(selected.at(-1) ?? "") ?? -1;
+        const entry = activeEntries[current];
+        if (
+          (event.target as HTMLElement).closest(
+            ".tree-toggle,.column-list button",
+          )
+        )
+          (event.target as HTMLElement).blur();
+        if (view === "list" && entry && !event.shiftKey && !event.altKey) {
+          if (
+            event.key === "ArrowRight" &&
+            entry.is_dir &&
+            !branches.has(entry.path)
+          )
+            return void read(entry.path);
+          if (event.key === "ArrowLeft") {
+            if (branches.has(entry.path)) return toggleFolder(entry.path);
+            const parent = parents.get(entry.path);
+            if (parent) {
+              setSelected([parent]);
+              setAnchor(parent);
+              if (virtualized)
+                scrollToEntry(entries[entryIndexes.get(parent)!], "auto");
+              return;
+            }
+          }
+        }
+        const vertical = event.key === "ArrowDown" || event.key === "ArrowUp";
+        const direction =
+          event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
+        let index =
+          current < 0
+            ? 0
+            : Math.min(
+                activeEntries.length - 1,
+                Math.max(0, current + direction),
+              );
+        if (vertical && entry && columns > 1) {
+          const row = rows.findIndex((r) => r.entries?.includes(entry));
+          const col = rows[row].entries!.indexOf(entry);
+          index = current;
+          for (let i = row + direction; rows[i]; i += direction) {
+            const cells = rows[i].entries;
+            if (!cells) continue;
+            index = entryIndexes.get(
+              cells[Math.min(col, cells.length - 1)].path,
+            )!;
+            break;
+          }
+        }
+        if (activeEntries[index]) {
+          select(activeEntries[index], {
             ctrlKey: false,
             metaKey: false,
             shiftKey: event.shiftKey,
           });
-          if (virtualized) scrollToEntry(entries[index], "auto");
+          if (virtualized) scrollToEntry(activeEntries[index], "auto");
           else
             container.current
               ?.querySelector(`[data-index="${index}"]`)
@@ -705,10 +785,14 @@ export function FileBrowser({
   }, [
     active,
     entries,
+    activeEntries,
     selection,
     path,
     selected,
     columns,
+    rows,
+    view,
+    anchor,
     virtualized,
     scrollToEntry,
   ]);
@@ -728,14 +812,15 @@ export function FileBrowser({
     event.stopPropagation();
     onActivate();
     const items: Entry[] = entry
-      ? selected.includes(entry.path)
+      ? selectedPaths.has(entry.path)
         ? selection
         : [entry]
       : [];
     if (!entry) setSelected([]);
-    if (entry && !selected.includes(entry.path)) setSelected([entry.path]);
+    if (entry && !selectedPaths.has(entry.path)) setSelected([entry.path]);
     const paths = items.map((e) => e.path);
     const target = entry || items[0];
+    const directory = (target && parents.get(target.path)) || path;
     const menuItems: MenuItem[] = target
       ? [
           {
@@ -752,7 +837,7 @@ export function FileBrowser({
             label: t("快速预览"),
             icon: <Eye size={15} />,
             key: "Space",
-            action: () => app.peek(target, entries),
+            action: () => app.peek(target, entriesFor(target.path)),
           },
           {
             label: t("选择应用打开…"),
@@ -777,7 +862,7 @@ export function FileBrowser({
                 <ArchiveDialog
                   mode="compress"
                   entries={items}
-                  directory={path}
+                  directory={directory}
                   close={() => app.showModal(null)}
                 />,
               ),
@@ -792,7 +877,7 @@ export function FileBrowser({
                       <ArchiveDialog
                         mode="extract"
                         entries={items}
-                        directory={path}
+                        directory={directory}
                         close={() => app.showModal(null)}
                       />,
                     ),
@@ -816,7 +901,7 @@ export function FileBrowser({
             label: t("粘贴"),
             icon: <ClipboardPaste size={15} />,
             key: "Ctrl V",
-            action: () => void paste(),
+            action: () => void paste(directory),
           },
           {
             label: t("创建符号链接…"),
@@ -854,7 +939,7 @@ export function FileBrowser({
                     app.showModal(
                       <BatchToolsDialog
                         entries={items}
-                        directory={path}
+                        directory={directory}
                         close={() => app.showModal(null)}
                       />,
                     ),
@@ -965,7 +1050,7 @@ export function FileBrowser({
           {
             label: t("粘贴"),
             icon: <ClipboardPaste size={15} />,
-            action: () => void paste(),
+            action: () => void paste(path),
           },
           {
             label: t("撤销上次操作"),
@@ -992,7 +1077,7 @@ export function FileBrowser({
         { label: "", separator: true },
         ...extensions.map((p) => ({
           label: t("插件 · {0}", p.manifest.name),
-          action: () => app.runPlugin(p.manifest.id, paths, path),
+          action: () => app.runPlugin(p.manifest.id, paths, directory),
         })),
       );
     menuItems.push({
@@ -1031,49 +1116,58 @@ export function FileBrowser({
     const paths = selection.some((item) => item.path === entry.path)
       ? selection.map((item) => item.path)
       : [entry.path];
-    event.dataTransfer.setData(
-      "application/x-filemanager-paths",
-      JSON.stringify(paths),
-    );
-    event.dataTransfer.setData(
-      "text/uri-list",
-      paths
-        .filter((p) => p.startsWith("/"))
-        .map((p) => `file://${encodeURI(p)}`)
-        .join("\r\n"),
-    );
-    event.dataTransfer.effectAllowed = "copyMove";
-    if (native) {
-      event.preventDefault();
-      dragState.paths = paths;
-      dragState.kind = event.ctrlKey ? "copy" : "move";
-      void desktop("drag_files", { paths }).catch((e) =>
-        app.notify(String(e), true),
-      );
-    }
+    startFileDrag(event, paths, event.ctrlKey ? "copy" : "move", app.notify);
   }
-  async function drop(event: React.DragEvent, destination = path) {
+  async function drop(event: React.DragEvent) {
     event.preventDefault();
     event.stopPropagation();
-    const raw = event.dataTransfer.getData("application/x-filemanager-paths");
-    if (raw) {
-      try {
-        await app.operate(
-          event.ctrlKey ? "copy" : "move",
-          JSON.parse(raw),
-          destination,
-        );
-      } catch (e) {
-        app.notify(String(e), true);
-      }
-    }
+    if (native) return;
+    const destination = dropPath(event.target as Element);
+    if (!destination) return;
+    const paths = webDropPaths(event);
+    if (paths.length)
+      await app.operate(event.ctrlKey ? "copy" : "move", paths, destination);
   }
   const rowElement = (
     row: (typeof rows)[number],
     index: number,
     style?: React.CSSProperties,
-  ) =>
-    row.heading ? (
+  ) => {
+    const indent =
+      Math.min(row.depth ?? 0, Math.max(1, Math.floor(width / 48))) * 18;
+    if (row.status) {
+      const key = row.status;
+      const branch = branches.get(key)!;
+      const page = branch.listing;
+      return (
+        <div
+          key={"status-" + key}
+          className="tree-status"
+          data-drop-path={key}
+          style={{ ...style, paddingLeft: indent + 32 }}
+        >
+          {branch.loading ? (
+            t("正在载入…")
+          ) : branch.error ? (
+            <>
+              <span title={t(branch.error)}>{t(branch.error)}</span>
+              <Button onClick={() => void read(key)}>{t("刷新列表")}</Button>
+            </>
+          ) : page && directoryOffset(page) < page.total ? (
+            <Button onClick={() => void read(key)}>
+              {t("载入更多 (")}
+              {page.entries.length}/{page.total})
+            </Button>
+          ) : (
+            t("这个文件夹是空的")
+          )}
+        </div>
+      );
+    }
+    const layout = row.depth ? "list" : view;
+    const rowParent =
+      row.depth && row.entries ? parents.get(row.entries[0].path) : undefined;
+    return row.heading ? (
       <div key={`h-${index}`} className="file-group-title" style={style}>
         <ChevronDown size={12} />
         <span>{row.heading}</span>
@@ -1081,12 +1175,15 @@ export function FileBrowser({
       </div>
     ) : (
       <div
-        key={index}
-        className={`file-row ${view}`}
+        key={row.entries?.[0].path ?? index}
+        className={`file-row ${layout}`}
+        data-drop-path={rowParent}
         style={{
           ...style,
           gridTemplateColumns:
-            view === "icons" ? `repeat(${columns}, minmax(0,1fr))` : undefined,
+            layout === "icons"
+              ? `repeat(${columns}, minmax(0,1fr))`
+              : undefined,
         }}
       >
         {row.entries?.map((entry) => (
@@ -1098,39 +1195,72 @@ export function FileBrowser({
             data-path={entry.path}
             data-drop-path={isFolder(entry) ? entry.path : undefined}
             data-index={entryIndexes.get(entry.path)}
-            className={`file-item ${view} ${selectedPaths.has(entry.path) ? "selected" : ""} size-${size}`}
+            style={layout === "list" ? { paddingLeft: indent + 30 } : undefined}
+            className={`file-item ${layout} ${selectedPaths.has(entry.path) ? "selected" : ""} size-${size}`}
             onClick={(e) => select(entry, e)}
             onDoubleClick={() => open(entry)}
             onContextMenu={(e) => context(e, entry)}
             draggable
             onDragStart={(e) => drag(e, entry)}
             onDragOver={(e) => {
+              if (native) return;
               if (isFolder(entry)) {
                 e.preventDefault();
                 e.currentTarget.classList.add("drop-target");
               }
             }}
-            onDragLeave={(e) => e.currentTarget.classList.remove("drop-target")}
+            onDragLeave={(e) => {
+              if (!native) leaveDropTarget(e);
+            }}
             onDrop={(e) => {
+              if (native) return;
               e.currentTarget.classList.remove("drop-target");
-              if (isFolder(entry)) void drop(e, entry.path);
             }}
           >
+            {entry.is_dir && (
+              <IconButton
+                label={t(
+                  branches.has(entry.path) ? "收起 {0}" : "展开 {0}",
+                  entry.name,
+                )}
+                className="tree-toggle"
+                style={layout === "list" ? { left: indent + 4 } : undefined}
+                aria-expanded={branches.has(entry.path)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  toggleFolder(entry.path);
+                }}
+                onDoubleClick={(event) => event.stopPropagation()}
+              >
+                {branches.has(entry.path) ? (
+                  <ChevronDown size={15} />
+                ) : (
+                  <ChevronRight size={15} />
+                )}
+              </IconButton>
+            )}
             <FileItemContent
               key={locale}
               entry={entry}
-              icons={view === "icons"}
+              icons={layout === "icons"}
             />
           </div>
         ))}
       </div>
     );
+  };
   return (
     <section
       className={`browser-pane ${active ? "active-pane" : ""}`}
+      data-drop-path={path}
       ref={container}
       onPointerDown={onActivate}
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (native) return;
+        e.dataTransfer.dropEffect = e.ctrlKey ? "copy" : "move";
+      }}
       onDrop={(e) => void drop(e)}
     >
       <div className="browser-tools">
@@ -1296,13 +1426,15 @@ export function FileBrowser({
       ) : view === "columns" ? (
         <Columns
           key={path}
-          revealPath={reveal?.path}
+          path={path}
+          revealPath={selected.at(-1) ?? reveal?.path}
           memoryKey={scope}
-          onEntries={setColumnEntries}
+          report={reportColumn}
           hidden={hidden}
           entries={entries}
           selected={selected}
           select={select}
+          drag={drag}
           open={open}
           context={context}
         />
@@ -1318,7 +1450,10 @@ export function FileBrowser({
             if (!(e.target as HTMLElement).closest(".file-item")) context(e);
           }}
           onMouseDown={(e) => {
-            if (e.button || (e.target as HTMLElement).closest(".file-item"))
+            if (
+              e.button ||
+              (e.target as HTMLElement).closest(".file-item,button")
+            )
               return;
             if (!e.ctrlKey && !e.metaKey) setSelected([]);
             const x = e.clientX,
@@ -1447,6 +1582,14 @@ export function FileBrowser({
             {t("载入更多 (")}
             {load.data.entries.length}/{load.data.total})
           </Button>
+        )}
+        {ready && !load.loading && load.data && (
+          <DirectoryUsage
+            key={scope}
+            path={path}
+            entries={load.data.entries}
+            partial={load.data.entries.length < load.data.total}
+          />
         )}
         {hidden && <Eye size={12} />}
         <span>
@@ -1612,24 +1755,28 @@ function PathBar({
   );
 }
 function Columns({
+  path,
   memoryKey,
   revealPath,
   entries,
   selected,
   select,
+  drag,
   open,
   context,
-  onEntries,
+  report,
   hidden,
 }: {
+  path: string;
   memoryKey: string;
   revealPath?: string;
   entries: Entry[];
   selected: string[];
   select: (entry: Entry, event: React.MouseEvent) => void;
+  drag: (event: React.DragEvent, entry: Entry) => void;
   open: (entry: Entry) => void;
   context: (event: React.MouseEvent, entry: Entry) => void;
-  onEntries: (entries: Entry[]) => void;
+  report: (folder: string, entries: Entry[]) => void;
   hidden: boolean;
 }) {
   const [trail, setTrail] = useViewState<Entry[]>(
@@ -1646,7 +1793,6 @@ function Columns({
           typeof e.is_dir === "boolean",
       ),
   );
-  const loaded = useRef(new Map<string, Entry[]>());
   const root = useRef<HTMLDivElement>(null);
   useViewScroll(root, memoryKey + ":column-scroll");
   const previousDepth = useRef(trail.length);
@@ -1665,13 +1811,6 @@ function Columns({
       behavior: "smooth",
     });
   }, [trail.length]);
-  const report = useCallback(
-    (path: string, rows: Entry[]) => {
-      loaded.current.set(path, rows);
-      onEntries([...loaded.current.values()].flat());
-    },
-    [onEntries],
-  );
   const selectedPaths = useMemo(() => new Set(selected), [selected]);
   const render = (entry: Entry, level: number) => (
     <button
@@ -1684,20 +1823,7 @@ function Columns({
           : ""
       }
       draggable
-      onDragStart={(event) => {
-        event.dataTransfer.setData(
-          "text/uri-list",
-          `file://${encodeURI(entry.path)}`,
-        );
-        event.dataTransfer.setData(
-          "application/x-filemanager-paths",
-          JSON.stringify([entry.path]),
-        );
-        dragState.paths = [entry.path];
-        dragState.kind = event.altKey ? "copy" : "move";
-        if (native)
-          void desktop("drag_files", { paths: [entry.path] }).catch(() => {});
-      }}
+      onDragStart={(event) => drag(event, entry)}
       onClick={(event) => choose(entry, event, level)}
       onDoubleClick={() => open(entry)}
       onContextMenu={(event) => context(event, entry)}
@@ -1709,13 +1835,14 @@ function Columns({
   );
   return (
     <div className="columns-view" ref={root}>
-      <ColumnRows entries={entries} revealPath={revealPath}>
+      <ColumnRows path={path} entries={entries} revealPath={revealPath}>
         {(entry) => render(entry, 0)}
       </ColumnRows>
       {trail.map((folder, index) => (
         <DirectoryColumn
           key={folder.path}
           folder={folder}
+          revealPath={revealPath}
           hidden={hidden}
           report={report}
         >
@@ -1726,11 +1853,13 @@ function Columns({
   );
 }
 function ColumnRows({
+  path,
   entries,
   revealPath,
   children,
   footer,
 }: {
+  path: string;
   entries: Entry[];
   children: (entry: Entry) => React.ReactNode;
   footer?: React.ReactNode;
@@ -1747,14 +1876,14 @@ function ColumnRows({
   useEffect(() => {
     const index = entries.findIndex((entry) => entry.path === revealPath);
     if (index < 0) return;
-    if (entries.length > 150) virtual.scrollToIndex(index, { align: "center" });
+    if (entries.length > 150) virtual.scrollToIndex(index, { align: "auto" });
     else
       scroll.current
         ?.querySelectorAll<HTMLElement>("[data-path]")
         [index]?.scrollIntoView({ block: "nearest" });
   }, [revealPath, entries, virtual]);
   return (
-    <div className="column-list" ref={scroll}>
+    <div className="column-list" data-drop-path={path} ref={scroll}>
       {entries.length > 150 ? (
         <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
           {virtual.getVirtualItems().map((row) => (
@@ -1779,11 +1908,13 @@ function ColumnRows({
 }
 function DirectoryColumn({
   folder,
+  revealPath,
   hidden,
   report,
   children,
 }: {
   folder: Entry;
+  revealPath?: string;
   hidden: boolean;
   report: (path: string, rows: Entry[]) => void;
   children: (entry: Entry) => React.ReactNode;
@@ -1806,7 +1937,7 @@ function DirectoryColumn({
   }, [folder.path, data.data, report]);
   if (data.loading || data.error) {
     return (
-      <div className="column-list">
+      <div className="column-list" data-drop-path={folder.path}>
         {data.loading ? <Loading /> : <ErrorState error={data.error} />}
       </div>
     );
@@ -1848,7 +1979,12 @@ function DirectoryColumn({
     </>
   );
   return (
-    <ColumnRows entries={data.data?.entries || []} footer={footer}>
+    <ColumnRows
+      path={folder.path}
+      revealPath={revealPath}
+      entries={data.data?.entries || []}
+      footer={footer}
+    >
       {children}
     </ColumnRows>
   );

@@ -125,6 +125,121 @@ fn minio_account_lists_buckets_detects_region_and_binds_cursors_to_each_bucket()
     serve.join().unwrap();
 }
 
+fn minio_usage_args(app: &Core, server: &Server, bucket: &str, root: &str) -> Value {
+    let mut config = minio(&format!("http://{}", server.server_addr()));
+    config["provider"]["region"] = json!("us-east-1");
+    config["provider"]["bucket"] = json!(bucket);
+    config["root"] = json!(root);
+    config["read_only"] = json!(true);
+    let profile = request(
+        app,
+        "remote_save",
+        json!({"config":config,"secret":{"value":"fixture-password"}}),
+    )
+    .unwrap();
+    json!({"id":profile["id"],"revision":profile["revision"]})
+}
+
+#[test]
+fn minio_bucket_usage_returns_only_the_selected_buckets_size_and_quota() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let mut args = minio_usage_args(&app, &server, "", "");
+    assert!(request(&app, "remote_bucket_usage", args.clone()).is_err());
+    let serve = thread::spawn(move || {
+        let body = json!({"AccountName":"private", "Buckets":[
+            {"name":"alpha","size":123,"details":{"quota":{"size":2048,"quota":0}}},
+            {"name":"beta","size":456,"details":{"quota":null}},
+            {"name":"legacy","size":789,"details":{"quota":{"size":0,"quota":1024}}}
+        ]});
+        for _ in 0..3 {
+            let req = next_request(&server);
+            assert_eq!(*req.method(), Method::Get);
+            assert_eq!(req.url(), "/minio/admin/v3/accountinfo");
+            assert_s3_login(&req, "us-east-1");
+            req.respond(Response::from_string(body.to_string()))
+                .unwrap();
+        }
+    });
+    for (bucket, used, total) in [
+        ("alpha", 123, Some(2048)),
+        ("beta", 456, None),
+        ("legacy", 789, Some(1024)),
+    ] {
+        args["bucket"] = json!(bucket);
+        assert_eq!(
+            request(&app, "remote_bucket_usage", args.clone()).unwrap(),
+            json!({"used":used,"total":total,"reported":true,"partial":false,"prefix":false})
+        );
+    }
+    serve.join().unwrap();
+}
+
+#[test]
+fn minio_bucket_usage_falls_back_to_flat_scoped_pages_without_downloading_objects() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let mut args = minio_usage_args(&app, &server, "fixed", "work space");
+    let mut wrong = args.clone();
+    wrong["bucket"] = json!("wrong");
+    assert!(request(&app, "remote_bucket_usage", wrong).is_err());
+    let serve = thread::spawn(move || {
+        let info = next_request(&server);
+        assert_eq!(info.url(), "/minio/admin/v3/accountinfo");
+        info.respond(Response::from_string("AccessDenied").with_status_code(403))
+            .unwrap();
+        let first = "<ListBucketResult><Name>fixed</Name><Prefix>work space/</Prefix><IsTruncated>true</IsTruncated><NextContinuationToken>next/+=</NextContinuationToken><Contents><Key>work space/sub/a.txt</Key><Size>11</Size><LastModified>2026-01-01T00:00:00Z</LastModified></Contents></ListBucketResult>";
+        let last = "<ListBucketResult><Name>fixed</Name><Prefix>work space/</Prefix><IsTruncated>false</IsTruncated><Contents><Key>work space/b.txt</Key><Size>19</Size><LastModified>2026-01-01T00:00:00Z</LastModified></Contents></ListBucketResult>";
+        for (token, body) in [(None, first), (None, first), (Some("next/+="), last)] {
+            let req = next_request(&server);
+            assert_eq!(*req.method(), Method::Get);
+            assert_s3_login(&req, "us-east-1");
+            let url = url::Url::parse(&format!("http://localhost{}", req.url())).unwrap();
+            assert_eq!(url.path(), "/fixed");
+            assert!(req.url().contains("work%20space"));
+            let query = url
+                .query_pairs()
+                .collect::<std::collections::HashMap<_, _>>();
+            assert_eq!(query["list-type"], "2");
+            assert_eq!(query["prefix"], "work space/");
+            assert!(!query.contains_key("delimiter"));
+            assert_eq!(query.get("continuation-token").map(|s| s.as_ref()), token);
+            req.respond(Response::from_string(body)).unwrap();
+        }
+    });
+    for (full, used) in [(false, 11), (true, 30)] {
+        args["full"] = json!(full);
+        assert_eq!(
+            request(&app, "remote_bucket_usage", args.clone()).unwrap(),
+            json!({"used":used,"total":null,"reported":false,"partial":!full,"prefix":true})
+        );
+    }
+    serve.join().unwrap();
+}
+
+#[test]
+fn minio_bucket_rechecks_delayed_zero_and_keeps_quota() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let args = minio_usage_args(&app, &server, "fixed", "");
+    let serve = thread::spawn(move || {
+        next_request(&server)
+            .respond(Response::from_string(
+                json!({"Buckets":[{"name":"fixed","size":0,"details":{"quota":{"size":2048}}}]})
+                    .to_string(),
+            ))
+            .unwrap();
+        next_request(&server).respond(Response::from_string("<ListBucketResult><Name>fixed</Name><IsTruncated>false</IsTruncated><Contents><Key>a.txt</Key><Size>101</Size></Contents></ListBucketResult>")).unwrap();
+    });
+    let usage = request(&app, "remote_bucket_usage", args).unwrap();
+    assert_eq!(usage["used"], 101);
+    assert_eq!(usage["total"], 2048);
+    serve.join().unwrap();
+}
+
 #[test]
 fn minio_restricted_accounts_can_open_a_known_bucket_and_login_errors_hide_server_text() {
     let temp = tempfile::tempdir().unwrap();
@@ -372,6 +487,252 @@ fn finish_job(app: &Core, id: &Value) -> Value {
         assert!(start.elapsed() < Duration::from_secs(5), "{job}");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn remote_usage_is_explicit_scoped_and_cancellable_on_read_only_storage() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let mut config = s3(&format!("http://{}", server.server_addr()));
+    config["read_only"] = json!(true);
+    let profile = request(
+        &app,
+        "remote_save",
+        json!({"config":config,"secret":{"value":"fixture-secret"}}),
+    )
+    .unwrap();
+    let mut args = json!({"id":profile["id"],"revision":1,"path":"team/"});
+    assert_eq!(
+        request(&app, "remote_usage", args.clone()).unwrap(),
+        json!({"disk":null})
+    );
+    assert!(server.try_recv().unwrap().is_none());
+    args["recursive"] = json!(true);
+    let mut invalid = args.clone();
+    invalid["path"] = json!("../");
+    assert!(request(&app, "remote_usage", invalid).is_err());
+    let run = || {
+        request(&app, "job_start", json!({"op":"remote_usage","args":args})).unwrap()["id"].clone()
+    };
+    let id = run();
+    let first = next_request(&server);
+    assert_eq!(*first.method(), Method::Get);
+    assert!(first.url().contains("list-type=2"));
+    let top = "<ListBucketResult><IsTruncated>false</IsTruncated><CommonPrefixes><Prefix>test/team/sub/</Prefix></CommonPrefixes><Contents><Key>test/team/a.txt</Key><Size>3</Size><LastModified>1970-01-01T00:00:00Z</LastModified></Contents></ListBucketResult>";
+    first.respond(Response::from_string(top)).unwrap();
+    let child = next_request(&server);
+    assert!(child.url().contains("sub"));
+    child.respond(Response::from_string("<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>test/team/sub/b.txt</Key><Size>5</Size><LastModified>1970-01-01T00:00:00Z</LastModified></Contents></ListBucketResult>")).unwrap();
+    assert_eq!(finish_job(&app, &id)["status"], "done");
+    let result = request(&app, "jobs", json!({"only_requested":true,"result_id":id})).unwrap();
+    assert_eq!(
+        result[0]["result"],
+        json!({"disk":null,"size":8,"files":2,"folders":1,"errors":0,"truncated":false})
+    );
+
+    let denied = || {
+        next_request(&server)
+            .respond(
+                Response::from_string("<Error><Code>AccessDenied</Code></Error>")
+                    .with_status_code(403),
+            )
+            .unwrap();
+    };
+    let id = run();
+    next_request(&server)
+        .respond(Response::from_string(top))
+        .unwrap();
+    denied();
+    assert_eq!(finish_job(&app, &id)["status"], "done");
+    let result = request(&app, "jobs", json!({"only_requested":true,"result_id":id})).unwrap();
+    assert_eq!(
+        result[0]["result"],
+        json!({"disk":null,"size":3,"files":1,"folders":1,"errors":1,"truncated":true})
+    );
+    let id = run();
+    denied();
+    assert_eq!(finish_job(&app, &id)["status"], "failed");
+
+    let id = run();
+    let first = next_request(&server);
+    request(&app, "job_cancel", json!({"id":id})).unwrap();
+    first.respond(Response::from_string(top)).unwrap();
+    assert_eq!(finish_job(&app, &id)["status"], "cancelled");
+    assert!(server.try_recv().unwrap().is_none());
+}
+
+#[test]
+fn read_only_preview_checks_scope_and_reads_only_a_text_prefix_from_large_objects() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let mut config = s3(&format!("http://{}", server.server_addr()));
+    config["read_only"] = json!(true);
+    let profile = request(
+        &app,
+        "remote_save",
+        json!({"config":config, "secret":{"value":"fixture-secret"}}),
+    )
+    .unwrap();
+    let worker = thread::spawn(move || {
+        for name in ["large.pdf", "notes.txt"] {
+            let head = next_request(&server);
+            assert_eq!(*head.method(), Method::Head);
+            assert_eq!(head.url(), format!("/fixture-bucket/test/folder/{name}"));
+            head.respond(
+                Response::empty(200)
+                    .with_header(header("Content-Length", "67108865"))
+                    .with_header(header("ETag", "\"fixture\""))
+                    .with_chunked_threshold(usize::MAX),
+            )
+            .unwrap();
+        }
+        let get = next_request(&server);
+        assert_eq!(*get.method(), Method::Get);
+        assert_eq!(get.url(), "/fixture-bucket/test/folder/notes.txt");
+        for (key, value) in [("If-Match", "\"fixture\""), ("Range", "bytes=0-65536")] {
+            assert!(
+                get.headers()
+                    .iter()
+                    .any(|h| h.field.equiv(key) && h.value.as_str() == value)
+            );
+        }
+        get.respond(
+            Response::from_data(vec![b'x'; 65_537])
+                .with_status_code(206)
+                .with_header(header("Content-Range", "bytes 0-65536/67108865")),
+        )
+        .unwrap();
+    });
+    let preview = |args| request(&app, "remote_preview", args);
+    let args = |path| json!({"id":profile["id"], "revision":1, "path":path});
+    for path in ["folder/", "../notes.txt"] {
+        assert!(preview(args(path)).is_err());
+    }
+    let mut wrong = args("folder/notes.txt");
+    wrong["revision"] = json!(2);
+    assert!(preview(wrong).unwrap_err().contains("已在其他窗口"));
+    let mut wrong = args("folder/notes.txt");
+    wrong["bucket"] = json!("other-bucket");
+    assert!(preview(wrong).unwrap_err().contains("不属于此连接范围"));
+    assert!(
+        preview(args("folder/large.pdf"))
+            .unwrap_err()
+            .contains("64 MiB")
+    );
+    let data = preview(args("folder/notes.txt")).unwrap();
+    assert_eq!(data["kind"], "text");
+    assert_eq!(data["text"]["text"], "x".repeat(65_536));
+    assert!(data["warning"].is_string());
+    worker.join().unwrap();
+}
+
+#[test]
+fn closing_a_preview_cancels_an_inflight_read_and_revokes_media() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let profile = request(&app, "remote_save", json!({
+        "config":s3(&format!("http://{}",server.server_addr())), "secret":{"value":"fixture-secret"}
+    })).unwrap();
+    let args = json!({"id":profile["id"], "revision":1, "path":"song.wav", "token":uuid::Uuid::new_v4().to_string()});
+    let close = || request(&app, "remote_preview_close", json!({"token":args["token"]})).unwrap();
+    for action in ["cancel", "close", "exit"] {
+        let client = app.clone();
+        let input = args.clone();
+        let worker = thread::spawn(move || request(&client, "remote_preview", input));
+        let head = next_request(&server);
+        assert_eq!(*head.method(), Method::Head);
+        head.respond(Response::empty(200).with_header(header("Content-Length", "8")))
+            .unwrap();
+        let get = next_request(&server);
+        if action == "cancel" {
+            close();
+        }
+        let _ = get.respond(Response::from_data(b"abcdefgh"));
+        let result = worker.join().unwrap();
+        if action == "cancel" {
+            assert!(result.unwrap_err().contains("取消"));
+        } else {
+            let preview = result.unwrap();
+            assert_eq!(preview["token"], args["token"]);
+            let id = preview["media"].as_str().unwrap();
+            let source = filemanager_core::preview::resolve(&app, id).unwrap();
+            let bytes = filemanager_core::media::response(&app, id, Some("bytes=1-3")).unwrap();
+            assert_eq!(bytes.body, b"bcd");
+            if action == "exit" {
+                app.close_remote_previews();
+                assert!(
+                    request(&app, "remote_preview", json!({"path":"late.txt"}))
+                        .unwrap_err()
+                        .contains("过期")
+                );
+            } else {
+                close();
+            }
+            assert!(!source.exists());
+            assert!(filemanager_core::preview::resolve(&app, id).is_err());
+        }
+    }
+    assert!(!app.data_dir.join("previews").exists());
+}
+
+#[test]
+fn shutdown_reaps_a_remote_converter_before_removing_its_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    // Only the child test uses a fake LibreOffice. Never change PATH for parallel tests.
+    let Some(marker) = std::env::var_os("FILEMANAGER_TEST_CONVERTER_PID") else {
+        let program = temp.path().join("libreoffice");
+        fs::write(
+            &program,
+            r#"#!/bin/sh
+echo "$$ $6" > "$FILEMANAGER_TEST_CONVERTER_PID"
+exec /bin/sleep 10
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(program, fs::Permissions::from_mode(0o700)).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap()])
+            .env("PATH", temp.path())
+            .env("FILEMANAGER_TEST_CONVERTER_PID", temp.path().join("pid"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let mut args = minio_usage_args(&app, &server, "fixed", "");
+    args["path"] = json!("example.docx");
+    let client = app.clone();
+    let worker = thread::spawn(move || request(&client, "remote_preview", args));
+    next_request(&server)
+        .respond(Response::empty(200).with_header(header("Content-Length", "8")))
+        .unwrap();
+    next_request(&server)
+        .respond(Response::from_data(b"abcdefgh"))
+        .unwrap();
+    let start = Instant::now();
+    let info = loop {
+        if let Ok(line) = fs::read_to_string(&marker)
+            && line.ends_with('\n')
+        {
+            break line;
+        }
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(5));
+    };
+    let (pid, dir) = info.trim_end().split_once(' ').unwrap();
+    assert!(Path::new(dir).join("source.docx").is_file());
+    let closing = Instant::now();
+    app.close_remote_previews();
+    assert!(closing.elapsed() < Duration::from_secs(5));
+    assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    assert!(!Path::new(dir).exists());
+    assert!(worker.join().unwrap().is_err());
 }
 
 #[test]
@@ -658,6 +1019,8 @@ fn batch_upload_reports_conflicts_and_continues_with_later_files() {
     let started=request(&app,"job_start",json!({"op":"remote_transfer","args":{"id":profile["id"],"revision":1,"direction":"upload","path":"","local_paths":[old,fresh]}})).unwrap();
     let job = finish_job(&app, &started["id"]);
     assert_eq!(job["status"], "failed");
+    assert_eq!(job["remote_write"]["id"], profile["id"]);
+    assert!(job["finished_at"].is_i64());
     let result = request(&app, "jobs", json!({"result_id":started["id"]})).unwrap();
     let summary = &result
         .as_array()

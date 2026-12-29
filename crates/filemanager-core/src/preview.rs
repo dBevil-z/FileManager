@@ -43,16 +43,21 @@ pub fn mime(p: &Path) -> &'static str {
         "pdf" => "application/pdf",
         "mp4" | "m4v" => "video/mp4",
         "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "mpeg" => "video/mpeg",
         "ogv" => "video/ogg",
         "mp3" => "audio/mpeg",
         "flac" => "audio/flac",
-        "ogg" => "audio/ogg",
+        "ogg" | "opus" => "audio/ogg",
+        "aac" => "audio/aac",
         "wav" => "audio/wav",
         "m4a" => "audio/mp4",
         _ => "application/octet-stream",
     }
 }
-fn image_preview(path: &Path, output: &Path, thumbnail: bool) -> Result<Value> {
+pub(crate) fn image_preview(path: &Path, output: &Path, thumbnail: bool) -> Result<Value> {
     let mut reader = image::ImageReader::open(path)
         .map_err(err)?
         .with_guessed_format()
@@ -179,37 +184,18 @@ pub fn get(core: &Core, args: &Value) -> Result<Value> {
         }
     }
     if kind == "pdf" {
-        if let Ok(s) = if thumbnail_only {
-            Err("thumbnail".into())
-        } else {
-            process::run("pdfinfo", [path.as_os_str()], None, 5)
-        } {
-            for line in s.lines() {
-                if let Some((k, v)) = line.split_once(':') {
-                    if matches!(
-                        k,
-                        "Pages" | "Title" | "Author" | "Creator" | "Page size" | "CreationDate"
-                    ) {
-                        metadata[k] = json!(v.trim());
-                    }
-                }
-            }
+        if !thumbnail_only {
+            metadata = pdf_metadata(&path);
         }
-        if !output.exists() {
-            let prefix = cache.join(&key);
-            let argv = vec![
-                "-f".into(),
-                page.to_string().into(),
-                "-singlefile".into(),
-                "-scale-to".into(),
-                if thumbnail_only { "320" } else { "1000" }.into(),
-                "-jpeg".into(),
-                path.as_os_str().to_owned(),
-                prefix.into_os_string(),
-            ];
-            if let Err(e) = process::run("pdftoppm", argv, None, 20) {
-                warning = Some(e);
-            }
+        if !output.exists()
+            && let Err(e) = pdf_page(
+                &path,
+                &output,
+                page,
+                if thumbnail_only { "320" } else { "1000" },
+            )
+        {
+            warning = Some(e);
         }
     }
     if matches!(kind, "video" | "audio") {
@@ -268,44 +254,15 @@ pub fn get(core: &Core, args: &Value) -> Result<Value> {
         && matches!(kind, "document" | "spreadsheet" | "presentation")
         && !output.exists()
     {
-        let converted = cache.join(&key);
-        fs::create_dir_all(&converted).map_err(err)?;
-        let profile = converted.join("profile");
-        let profile_url =
-            url::Url::from_directory_path(&profile).map_err(|_| "无法创建文档预览目录")?;
-        let argv = vec![
-            format!("-env:UserInstallation={profile_url}").into(),
-            "--headless".into(),
-            "--convert-to".into(),
-            "pdf".into(),
-            "--outdir".into(),
-            converted.as_os_str().to_owned(),
-            path.as_os_str().to_owned(),
-        ];
-        match process::run("libreoffice", argv, None, 40) {
-            Ok(_) => {
-                let pdf = converted
-                    .join(path.file_stem().unwrap_or_default())
-                    .with_extension("pdf");
-                if pdf.is_file() {
-                    let prefix = cache.join(&key);
-                    let argv = vec![
-                        "-singlefile".into(),
-                        "-scale-to".into(),
-                        "1000".into(),
-                        "-jpeg".into(),
-                        pdf.as_os_str().to_owned(),
-                        prefix.into_os_string(),
-                    ];
-                    if let Err(e) = process::run("pdftoppm", argv, None, 15) {
-                        warning = Some(e);
-                    }
-                    media = Some(register(core, pdf)?);
+        match office_pdf(&path, &cache.join(&key)) {
+            Ok(pdf) => {
+                if let Err(e) = pdf_page(&pdf, &output, 1, "1000") {
+                    warning = Some(e);
                 }
+                media = Some(register(core, pdf)?);
             }
             Err(e) => warning = Some(e),
         }
-        let _ = fs::remove_dir_all(profile);
     }
     let text = if matches!(kind, "text" | "code" | "markdown") {
         let limit = if thumbnail_only { 2048 } else { 64 * 1024 };
@@ -341,10 +298,7 @@ pub fn get(core: &Core, args: &Value) -> Result<Value> {
         warning.get_or_insert(e);
     }
     let inline = if args["inline"] == true && output.is_file() {
-        Some(format!(
-            "data:image/jpeg;base64,{}",
-            STANDARD.encode(fs::read(output).map_err(err)?)
-        ))
+        Some(inline_image(&output)?)
     } else {
         None
     };
@@ -352,7 +306,72 @@ pub fn get(core: &Core, args: &Value) -> Result<Value> {
         json!({"entry":e,"kind":kind,"metadata":metadata,"thumbnail":thumbnail,"inline":inline,"media":media,"mime":mime(&path),"text":text,"warning":warning}),
     )
 }
-fn svg_preview(path: &Path, output: &Path) -> Result<Value> {
+
+pub(crate) fn inline_image(output: &Path) -> Result<String> {
+    Ok(format!(
+        "data:image/jpeg;base64,{}",
+        STANDARD.encode(fs::read(output).map_err(err)?)
+    ))
+}
+
+pub(crate) fn pdf_metadata(path: &Path) -> Value {
+    let mut metadata = json!({});
+    if let Ok(s) = process::run("pdfinfo", [path.as_os_str()], None, 5) {
+        for line in s.lines() {
+            if let Some((k, v)) = line.split_once(':')
+                && matches!(
+                    k,
+                    "Pages" | "Title" | "Author" | "Creator" | "Page size" | "CreationDate"
+                )
+            {
+                metadata[k] = json!(v.trim());
+            }
+        }
+    }
+    metadata
+}
+
+pub(crate) fn pdf_page(path: &Path, output: &Path, page: u64, scale: &str) -> Result<()> {
+    let argv = [
+        "-f".into(),
+        page.to_string().into(),
+        "-singlefile".into(),
+        "-scale-to".into(),
+        scale.into(),
+        "-jpeg".into(),
+        path.as_os_str().to_owned(),
+        output.with_extension("").into_os_string(),
+    ];
+    process::run("pdftoppm", argv, None, 20).map(|_| ())
+}
+
+pub(crate) fn office_pdf(path: &Path, converted: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(converted).map_err(err)?;
+    let profile = converted.join("profile");
+    let profile_url =
+        url::Url::from_directory_path(&profile).map_err(|_| "无法创建文档预览目录")?;
+    let argv = [
+        format!("-env:UserInstallation={profile_url}").into(),
+        "--headless".into(),
+        "--convert-to".into(),
+        "pdf".into(),
+        "--outdir".into(),
+        converted.as_os_str().to_owned(),
+        path.as_os_str().to_owned(),
+    ];
+    let result = process::run("libreoffice", argv, None, 40);
+    let _ = fs::remove_dir_all(profile);
+    result?;
+    let pdf = converted
+        .join(path.file_name().unwrap_or_default())
+        .with_extension("pdf");
+    if !pdf.is_file() {
+        return Err("LibreOffice 未能转换此文档".into());
+    }
+    Ok(pdf)
+}
+
+pub(crate) fn svg_preview(path: &Path, output: &Path) -> Result<Value> {
     if fs::metadata(path).map_err(err)?.len() > 16 * 1024 * 1024 {
         return Err("SVG 超过 16 MB 预览限制".into());
     }
@@ -380,7 +399,7 @@ fn svg_preview(path: &Path, output: &Path) -> Result<Value> {
     let _ = fs::remove_file(png);
     result.map(|_| json!({"width":size.width(),"height":size.height()}))
 }
-fn iwork_preview(path: &Path, output: &Path) -> Result<()> {
+pub(crate) fn iwork_preview(path: &Path, output: &Path) -> Result<()> {
     let mut archive = zip::ZipArchive::new(fs::File::open(path).map_err(err)?).map_err(err)?;
     for name in [
         "preview.jpg",
@@ -510,7 +529,7 @@ fn text_sample(path: &Path, limit: u64) -> Result<Value> {
     Ok(json!({"text":String::from_utf8_lossy(&bytes),"revision":""}))
 }
 
-struct Reclaim;
+pub(crate) struct Reclaim;
 impl Drop for Reclaim {
     fn drop(&mut self) {
         #[cfg(all(target_os = "linux", target_env = "gnu"))]

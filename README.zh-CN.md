@@ -36,13 +36,13 @@
 
 | 分类       | 可以做什么                                                                                                                           |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 文件浏览   | 图标、列表、分栏视图；多标签会话恢复、双栏、面包屑、路径补全、过滤和虚拟列表。                                                       |
+| 文件浏览   | 支持图标、列表、分栏视图，多标签恢复、双栏、面包屑、路径补全、过滤和虚拟列表。图标和列表视图可逐级展开文件夹。底栏显示磁盘用量和已载入文件大小，可按需统计子目录。 |
 | 高级搜索 | 搜本机名称与路径，限定范围查正文，按类型、时间和大小筛选，管理历史和智能文件夹。 |
 | 文件操作   | 复制、移动、副本、批量重命名、链接、同名复核、任务取消，以及持久化撤销和回收站恢复。                                                 |
 | 预览与写作 | 查看图像、PDF 页面、媒体、文本和受支持的 Office 文档；Markdown 支持分屏、本地图片和未保存保护。                                      |
 | 项目组织   | 工作空间保存文件、文件夹与链接的引用；管理书签、集合、标签和收藏。                                                                   |
 | 存储工具   | 查看下载概览、按类别整理、检查重复与大文件、浏览已安装软件包；清理经过复核后执行。                                                   |
-| 远程存储   | 连接 MinIO、S3 兼容存储、阿里云 OSS、SFTP、FTP 和显式 FTPS；浏览目录并在后台上传、下载。见[接入指南](docs/remote-storage.zh-CN.md)。 |
+| 远程存储   | 连接 NAS（SMB）、MinIO、S3 兼容存储、阿里云 OSS、SFTP、FTP 和显式 FTPS；浏览目录、预览文件并在后台上传、下载。可管理本机 Docker NAS 的存储卷、校验和账号。见[接入指南](docs/remote-storage.zh-CN.md)。 |
 | 开发工具   | 只读 Git 状态、终端和编辑器、本地 AI 项目/MCP 配置、受支持日志的用量统计与本机服务。                                                 |
 | 外观定制   | 六套明暗皮肤、自定义强调色、文件夹颜色与符号、跟随系统、快捷键和减少动态效果。                                                       |
 | 桌面集成   | Drop Shelf、托盘、可选登录启动、CLI/深层链接，以及 KDE KRunner/D-Bus。                                                               |
@@ -98,8 +98,8 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.11_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.11_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.12_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.12_amd64.AppImage --appimage-extract-and-run`。
 - 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本；可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
@@ -130,11 +130,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.11_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.2.12_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.2.11_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.11_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.2.12_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.2.12_amd64.AppImage
 ```
 
 本地源码构建使用 `--no-sign`，无需维护者私钥；正式发行版由发布工作流签名。

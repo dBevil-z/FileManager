@@ -9,12 +9,27 @@ use std::{
     },
     time::Instant,
 };
+#[derive(Default)]
 pub struct Job {
     pub cancelled: AtomicBool,
     pub state: Mutex<Value>,
 }
 pub type Jobs = Arc<Mutex<HashMap<String, Arc<Job>>>>;
 thread_local! { static CURRENT:RefCell<Option<Arc<Job>>>=const{RefCell::new(None)}; static LAST:RefCell<Option<Instant>>=const{RefCell::new(None)}; }
+
+// Reuse the transfer and converter cancellation checkpoints without publishing a task or its result.
+pub(crate) fn with_job<T>(job: Arc<Job>, run: impl FnOnce() -> Result<T>) -> Result<T> {
+    struct Restore(Option<Arc<Job>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CURRENT.set(self.0.take());
+        }
+    }
+    let _restore = Restore(CURRENT.replace(Some(job)));
+    checkpoint()?;
+    run()
+}
+
 pub fn mark_running() {
     CURRENT.with(|j| {
         if let Some(job) = j.borrow().as_ref() {
@@ -99,6 +114,9 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
             | "clean_apply"
             | "tidy_plan"
             | "folder_size"
+            | "directory_usage"
+            | "remote_usage"
+            | "remote_bucket_usage"
             | "packages"
             | "agent_usage"
             | "agent_projects"
@@ -245,6 +263,11 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         ) && s["result"]["total"].is_u64()
         {
             let summary = s["result"].clone();
+            // A cancelled or partially failed batch can still have written files.
+            if summary["upload"] == true {
+                s["remote_write"] =
+                    json!({"id": summary["connection_id"], "bucket": summary["bucket"]});
+            }
             s["total"] = summary["total"].clone();
             s["completed"] = json!(
                 summary["total"]

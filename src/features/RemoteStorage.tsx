@@ -1,10 +1,21 @@
 import { useViewState } from "../hooks/useViewState";
 import { viewKey } from "../lib/view-memory";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
   Cloud,
+  CloudCog,
+  Database,
+  Eye,
+  EyeOff,
+  FolderLock,
+  HardDrive,
   KeyRound,
+  LoaderCircle,
   Pencil,
+  Plug,
   Plus,
   RefreshCw,
   Server,
@@ -26,7 +37,9 @@ import { useApp } from "../context";
 import { useAsync } from "../hooks/useAsync";
 import { t } from "../i18n";
 import { RemoteBrowser } from "./RemoteBrowser";
+import { NasManagement } from "./NasManagement";
 import { useViewScroll } from "../hooks/useViewScroll";
+import "../styles/remote-connection.css";
 
 type SshAuth = "agent" | "key" | "password";
 type Provider =
@@ -39,6 +52,7 @@ type Provider =
       virtual_host: boolean;
     }
   | { kind: "oss"; bucket: string; region: string; access_key: string }
+  | { kind: "smb"; user: string; share: string }
   | { kind: "sftp"; user: string; auth: SshAuth; key_file: string }
   | { kind: "ftp"; user: string };
 type Kind = Provider["kind"];
@@ -55,6 +69,7 @@ export type Profile = {
   config: Config;
   remember: boolean;
   needs_secret: boolean;
+  nas_admin?: boolean;
 };
 export type RemoteEntry = {
   name: string;
@@ -74,6 +89,7 @@ const providerName: Record<Kind, string> = {
   minio: "MinIO",
   s3: "S3",
   oss: "阿里云 OSS",
+  smb: "NAS（SMB）",
   sftp: "SFTP",
   ftp: "FTP / FTPS",
 };
@@ -81,15 +97,44 @@ const example: Record<Kind, string> = {
   minio: "http://minio.example.com:9000",
   s3: "https://s3.us-east-1.amazonaws.com",
   oss: "https://oss-cn-hangzhou.aliyuncs.com",
+  smb: "smb://nas.example.com:445",
   sftp: "sftp://server.example.com:22",
   ftp: "ftps://server.example.com:21",
 };
 
 function details(config: Config) {
   const { provider, endpoint, root } = config;
-  return [endpoint, "bucket" in provider ? provider.bucket : "", root]
-    .filter(Boolean)
-    .join(" / ");
+  const scope =
+    "bucket" in provider
+      ? provider.bucket
+      : provider.kind === "smb"
+        ? provider.share
+        : "";
+  return [endpoint, scope, root].filter(Boolean).join(" / ");
+}
+
+const protocols = [
+  [
+    "对象存储",
+    [
+      ["minio", Database],
+      ["s3", Cloud],
+      ["oss", CloudCog],
+    ],
+  ],
+  [
+    "文件服务器",
+    [
+      ["smb", HardDrive],
+      ["sftp", FolderLock],
+      ["ftp", Server],
+    ],
+  ],
+] as const;
+
+// Modal moves focus to the element with the native autofocus attribute.
+function initialFocus(input: HTMLInputElement | null) {
+  if (input) input.autofocus = true;
 }
 
 function ConnectionEditor({
@@ -107,15 +152,15 @@ function ConnectionEditor({
   const [label, setLabel] = useState(old?.label ?? "");
   const [endpoint, setEndpoint] = useState(old?.endpoint ?? "");
   const [root, setRoot] = useState(old?.root ?? "");
+  const [share, setShare] = useState(p?.kind === "smb" ? p.share : "");
   const [bucket, setBucket] = useState(p && "bucket" in p ? p.bucket : "");
   const [region, setRegion] = useState(p && "region" in p ? p.region : "");
-  const [accessKey, setAccessKey] = useState(
-    p?.kind === "minio" ? p.user : p && "access_key" in p ? p.access_key : "",
-  );
   const [virtualHost, setVirtualHost] = useState(
     p?.kind === "s3" && p.virtual_host,
   );
-  const [user, setUser] = useState(p && "user" in p ? p.user : "");
+  const [user, setUser] = useState(
+    p ? ("user" in p ? p.user : p.access_key) : "",
+  );
   const [auth, setAuth] = useState<SshAuth>(
     p?.kind === "sftp" ? p.auth : "agent",
   );
@@ -124,6 +169,10 @@ function ConnectionEditor({
   const [token, setToken] = useState("");
   const [remember, setRemember] = useState(profile?.remember ?? false);
   const [readOnly, setReadOnly] = useState(old?.read_only ?? false);
+  const [reveal, setReveal] = useState(false);
+  const [advanced, setAdvanced] = useState(
+    Boolean(root || virtualHost || (kind !== "oss" && (bucket || region))),
+  );
   const [status, setStatus] = useState<"test" | "save" | null>(null);
   const [message, setMessage] = useState<{
     error: boolean;
@@ -132,9 +181,11 @@ function ConnectionEditor({
   const errorRef = useRef<HTMLParagraphElement>(null);
   const form = useId();
   const object = kind === "minio" || kind === "s3" || kind === "oss";
+  const login = kind === "minio" || kind === "smb";
   const hasSecret = kind !== "sftp" || auth !== "agent";
   const needsSecret =
     object ||
+    kind === "smb" ||
     (kind === "ftp" && user.trim().toLowerCase() !== "anonymous") ||
     (kind === "sftp" && auth === "password");
   const provider: Provider =
@@ -143,14 +194,14 @@ function ConnectionEditor({
           kind,
           bucket: bucket.trim(),
           region: region.trim(),
-          user: accessKey.trim(),
+          user: user.trim(),
         }
       : kind === "s3"
         ? {
             kind,
             bucket: bucket.trim(),
             region: region.trim(),
-            access_key: accessKey.trim(),
+            access_key: user.trim(),
             virtual_host: virtualHost,
           }
         : kind === "oss"
@@ -158,7 +209,7 @@ function ConnectionEditor({
               kind,
               bucket: bucket.trim(),
               region: region.trim().replace(/^oss-/, ""),
-              access_key: accessKey.trim(),
+              access_key: user.trim(),
             }
           : kind === "sftp"
             ? {
@@ -167,7 +218,9 @@ function ConnectionEditor({
                 auth,
                 key_file: auth === "key" ? keyFile.trim() : "",
               }
-            : { kind, user: user.trim() };
+            : kind === "smb"
+              ? { kind, user: user.trim(), share: share.trim() }
+              : { kind, user: user.trim() };
   const keep = Boolean(
     profile &&
     !profile.needs_secret &&
@@ -183,12 +236,51 @@ function ConnectionEditor({
     if (message?.error) errorRef.current?.focus();
   }, [message]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function clearCredentials() {
+    setSecret("");
+    setToken("");
+    setReveal(false);
+  }
+
+  // Allow the user to fill a blank target after typing the password, but
+  // never carry a draft password or hidden session token to another target.
+  const fillingBlank = useRef<HTMLInputElement | null>(null);
+  function targetField(value: string, set: (next: string) => void) {
+    return {
+      value,
+      onFocus: (e: React.FocusEvent<HTMLInputElement>) => {
+        fillingBlank.current = value ? null : e.currentTarget;
+      },
+      onBlur: () => {
+        fillingBlank.current = null;
+      },
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
+        if (value && fillingBlank.current !== e.currentTarget)
+          clearCredentials();
+        set(e.currentTarget.value);
+      },
+    };
+  }
+
+  function changeProtocol(next: Kind) {
+    setKind(next);
+    setEndpoint("");
+    setRoot("");
+    setBucket("");
+    setRegion(next === "oss" ? "cn-hangzhou" : "");
+    setVirtualHost(false);
+    setShare("");
+    setUser("");
+    setAuth("agent");
+    setKeyFile("");
+    clearCredentials();
+    setRemember(false);
+    setAdvanced(false);
+  }
+
+  async function submit(action: "test" | "save") {
     if (status) return;
-    const submitter = (event.nativeEvent as SubmitEvent)
-      .submitter as HTMLButtonElement | null;
-    const action = submitter?.value === "test" ? "test" : "save";
+    fillingBlank.current = null;
     const args = {
       id: profile?.id,
       revision: profile?.revision,
@@ -205,6 +297,7 @@ function ConnectionEditor({
           : undefined,
       remember: hasSecret && remember,
     };
+    setReveal(false);
     setStatus(action);
     setMessage(null);
     try {
@@ -219,7 +312,7 @@ function ConnectionEditor({
           ),
         });
       } else {
-        if (kind === "minio") await request("remote_test", args);
+        if (login) await request("remote_test", args);
         saved(await request<Profile>("remote_save", args));
       }
     } catch (e) {
@@ -229,22 +322,74 @@ function ConnectionEditor({
     }
   }
 
+  const locationFields = (
+    <>
+      <Field label={kind === "oss" ? "Bucket" : t("Bucket（可选）")}>
+        <input
+          required={kind === "oss"}
+          value={bucket}
+          onChange={(e) => setBucket(e.target.value)}
+          placeholder={kind === "oss" ? "my-bucket" : t("留空列出所有可用桶")}
+          spellCheck={false}
+        />
+      </Field>
+      <Field label={kind === "oss" ? "Region" : t("Region（可选）")}>
+        <input
+          required={kind === "oss"}
+          value={region}
+          onChange={(e) => setRegion(e.target.value)}
+          placeholder={kind === "oss" ? "cn-hangzhou" : t("自动识别")}
+          spellCheck={false}
+        />
+      </Field>
+    </>
+  );
+  const passphrase = kind === "sftp" && auth === "key";
+  const advancedLabel =
+    kind === "minio" || kind === "s3"
+      ? t("Bucket、Region、起始目录和令牌")
+      : kind === "oss"
+        ? t("起始目录和令牌")
+        : t("起始目录");
   return (
     <Modal
+      className="remote-connection-editor"
       title={t(profile ? "编辑远程连接" : "添加远程连接")}
       onClose={() => !status && close()}
       footer={
         <>
+          {message && (
+            <p
+              tabIndex={-1}
+              ref={errorRef}
+              role={message.error ? "alert" : "status"}
+              className="connection-feedback"
+            >
+              {message.error ? (
+                <AlertCircle size={16} aria-hidden />
+              ) : (
+                <CheckCircle2 size={16} aria-hidden />
+              )}
+              {message.text}
+            </p>
+          )}
+          <Button
+            form={form}
+            onClick={(e) => {
+              if (e.currentTarget.form?.reportValidity()) void submit("test");
+            }}
+            disabled={Boolean(status)}
+            className="connection-test"
+          >
+            {status === "test" ? (
+              <LoaderCircle size={15} className="spin" aria-hidden />
+            ) : (
+              <Plug size={15} aria-hidden />
+            )}
+            {t(status === "test" ? "正在测试…" : "测试连接")}
+          </Button>
           <Button onClick={close} disabled={Boolean(status)}>
             {t("取消")}
-          </Button>
-          <Button
-            type="submit"
-            form={form}
-            value="test"
-            disabled={Boolean(status)}
-          >
-            {t(status === "test" ? "正在测试…" : "测试连接")}
           </Button>
           <Button
             type="submit"
@@ -253,12 +398,15 @@ function ConnectionEditor({
             tone="primary"
             disabled={Boolean(status)}
           >
+            {status === "save" && (
+              <LoaderCircle size={15} className="spin" aria-hidden />
+            )}
             {t(
               status === "save"
-                ? kind === "minio"
+                ? login
                   ? "正在登录…"
                   : "正在保存…"
-                : kind === "minio"
+                : login
                   ? "登录并保存"
                   : "保存连接",
             )}
@@ -268,255 +416,273 @@ function ConnectionEditor({
     >
       <form
         id={form}
-        onSubmit={submit}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit("save");
+        }}
         onChange={() => setMessage(null)}
         className="remote-form"
+        aria-busy={Boolean(status)}
       >
-        {message && (
-          <p
-            tabIndex={-1}
-            ref={errorRef}
-            role={message.error ? "alert" : "status"}
-            className={
-              message.error ? "remote-form-error" : "remote-form-success"
-            }
-          >
-            {message.text}
-          </p>
-        )}
         <fieldset disabled={Boolean(status)}>
-          <Field label={t("连接名称")}>
-            <input
-              required
-              maxLength={100}
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder={t("例如：项目归档")}
-            />
-          </Field>
-          <Field label={t("协议")}>
-            <Select
-              value={kind}
-              onChange={(e) => {
-                const next = e.target.value as Kind;
-                setKind(next);
-                setEndpoint("");
-                setRegion(next === "oss" ? "cn-hangzhou" : "");
-                setSecret("");
-                setToken("");
-              }}
-            >
-              <option value="minio">{t("MinIO（账号密码）")}</option>
-              <option value="s3">{t("S3 兼容（Access Key）")}</option>
-              <option value="oss">{t("阿里云 OSS")}</option>
-              <option value="sftp">SFTP</option>
-              <option value="ftp">FTP / FTPS</option>
-            </Select>
-          </Field>
-          <Field
-            label={t("服务器地址")}
-            hint={t(
-              kind === "minio"
-                ? "使用 MinIO API 地址，通常为 9000 端口；请勿填写控制台地址。"
-                : "填写协议、主机及可选端口。",
-            )}
+          <div
+            className="connection-protocols"
+            role="radiogroup"
+            aria-label={t("协议")}
           >
-            <input
-              type="url"
-              required
-              maxLength={2048}
-              value={endpoint}
-              onChange={(e) => setEndpoint(e.target.value)}
-              placeholder={example[kind]}
-              spellCheck={false}
-            />
-          </Field>
-          <Field
-            label={t("起始目录（可选）")}
-            hint={
-              object
-                ? t("相对于 Bucket 的对象前缀。")
-                : t("留空使用服务器的登录目录。")
-            }
-          >
-            <input
-              value={root}
-              onChange={(e) => setRoot(e.target.value)}
-              placeholder={object ? "backups/2026" : "/uploads"}
-              spellCheck={false}
-            />
-          </Field>
-          {object ? (
-            <>
-              {kind === "minio" && (
-                <p className="muted remote-form-span">
-                  {t(
-                    "使用 MinIO 本地账号和密码登录，也可填写 Access Key 和 Secret Key。",
-                  )}
-                </p>
-              )}
-              <Field
-                label={kind === "oss" ? "Bucket" : t("Bucket（可选）")}
-                hint={
-                  kind === "oss"
-                    ? undefined
-                    : t(
-                        "留空查看账号可列出的所有桶；也可指定已授权的桶直接进入。",
-                      )
-                }
-              >
-                <input
-                  required={kind === "oss"}
-                  value={bucket}
-                  onChange={(e) => setBucket(e.target.value)}
-                  spellCheck={false}
-                />
-              </Field>
-              <Field
-                label={kind === "oss" ? "Region" : t("Region（可选）")}
-                hint={
-                  kind === "oss"
-                    ? undefined
-                    : t(
-                        "留空自动识别 Bucket Region，无需配置 Region 的 MinIO 可直接连接。",
-                      )
-                }
-              >
-                <input
-                  required={kind === "oss"}
-                  value={region}
-                  onChange={(e) => setRegion(e.target.value)}
-                  spellCheck={false}
-                />
-              </Field>
-              <Field
-                label={kind === "minio" ? t("账号 / 用户名") : "Access Key ID"}
-              >
-                <input
-                  required
-                  autoComplete={kind === "minio" ? "username" : "off"}
-                  value={accessKey}
-                  onChange={(e) => setAccessKey(e.target.value)}
-                  spellCheck={false}
-                />
-              </Field>
-              <Field label={t("会话令牌（可选）")}>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  maxLength={16384}
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                />
-              </Field>
-              {kind === "s3" && (
-                <label className="remote-check">
-                  <input
-                    type="checkbox"
-                    checked={virtualHost}
-                    onChange={(e) => setVirtualHost(e.target.checked)}
-                  />
-                  {t("Bucket 使用子域名寻址（MinIO 通常留空）")}
-                </label>
-              )}
-            </>
-          ) : (
-            <>
-              <Field label={t("用户名")}>
-                <input
-                  required
-                  value={user}
-                  onChange={(e) => setUser(e.target.value)}
-                  autoComplete="username"
-                  spellCheck={false}
-                />
-              </Field>
-              {kind === "sftp" && (
-                <>
-                  <Field label={t("认证方式")}>
-                    <Select
-                      value={auth}
-                      onChange={(e) => {
-                        setAuth(e.target.value as SshAuth);
-                        setSecret("");
-                      }}
-                    >
-                      <option value="agent">SSH Agent</option>
-                      <option value="key">{t("SSH 私钥文件")}</option>
-                      <option value="password">{t("密码")}</option>
-                    </Select>
-                  </Field>
-                  {auth === "key" && (
-                    <Field label={t("SSH 私钥文件")}>
-                      <input
-                        required
-                        value={keyFile}
-                        onChange={(e) => setKeyFile(e.target.value)}
-                        placeholder="~/.ssh/id_ed25519"
-                        spellCheck={false}
-                      />
-                    </Field>
-                  )}
-                  <p className="muted remote-form-span">
-                    {t("SFTP 仅连接已记录在 SSH known_hosts 的主机。")}
-                  </p>
-                </>
-              )}
-            </>
-          )}
-          {hasSecret && (
-            <Field
-              label={
-                kind === "minio"
-                  ? t("密码")
-                  : object
-                    ? "Secret Access Key"
-                    : kind === "sftp" && auth === "key"
-                      ? t("私钥口令（可选）")
-                      : t("密码")
+            {protocols.map(([group, items]) => (
+              <div key={group}>
+                <h3>{t(group)}</h3>
+                {items.map(([id, Icon]) => (
+                  <label key={id}>
+                    <input
+                      type="radio"
+                      name="protocol"
+                      value={id}
+                      checked={kind === id}
+                      onChange={() => changeProtocol(id)}
+                    />
+                    <Icon size={16} aria-hidden />
+                    {id === "s3" ? t("S3 兼容") : t(providerName[id])}
+                  </label>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="connection-fields">
+            <div
+              className={
+                kind === "smb" || kind === "sftp"
+                  ? "connection-pair"
+                  : undefined
               }
-              hint={keep ? t("留空继续使用已保存的凭据。") : undefined}
+            >
+              <Field label={t("连接名称")}>
+                <input
+                  ref={profile?.needs_secret ? undefined : initialFocus}
+                  required
+                  maxLength={100}
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder={t("例如：项目归档")}
+                />
+              </Field>
+              {kind === "smb" && (
+                <Field label={t("共享名称")}>
+                  <input
+                    required
+                    {...targetField(share, setShare)}
+                    placeholder={t("例如：Public")}
+                    spellCheck={false}
+                  />
+                </Field>
+              )}
+              {kind === "sftp" && (
+                <Field label={t("认证方式")}>
+                  <Select
+                    value={auth}
+                    onChange={(e) => {
+                      setAuth(e.target.value as SshAuth);
+                      clearCredentials();
+                    }}
+                  >
+                    <option value="agent">SSH Agent</option>
+                    <option value="key">{t("SSH 私钥文件")}</option>
+                    <option value="password">{t("密码")}</option>
+                  </Select>
+                </Field>
+              )}
+            </div>
+            <Field
+              label={t("服务器地址")}
+              hint={
+                kind === "minio"
+                  ? t(
+                      "使用 MinIO API 地址，通常为 9000 端口；请勿填写控制台地址。",
+                    )
+                  : kind === "smb"
+                    ? t("默认端口为 445，共享名称请单独填写。")
+                    : kind === "sftp"
+                      ? t("SFTP 仅连接已记录在 SSH known_hosts 的主机。")
+                      : undefined
+              }
             >
               <input
-                type="password"
-                autoComplete={
-                  kind === "minio" ? "current-password" : "new-password"
-                }
-                required={(needsSecret && !keep) || Boolean(object && token)}
-                maxLength={4096}
-                value={secret}
-                onChange={(e) => setSecret(e.target.value)}
+                type="url"
+                required
+                maxLength={2048}
+                {...targetField(endpoint, setEndpoint)}
+                placeholder={example[kind]}
+                spellCheck={false}
               />
             </Field>
-          )}
-          {hasSecret && (
-            <label className="remote-check">
-              <input
-                type="checkbox"
-                checked={remember}
-                onChange={(e) => setRemember(e.target.checked)}
-              />
-              <span>
-                {t("在系统钥匙串中记住凭据")}
-                <small>{t("不勾选时，凭据仅在本次运行有效。")}</small>
-              </span>
-            </label>
-          )}
-          <label className="remote-check">
-            <input
-              type="checkbox"
-              checked={readOnly}
-              onChange={(e) => setReadOnly(e.target.checked)}
-            />
-            {t("只读连接")}
-          </label>
-          {/^(ftp|http):\/\//i.test(endpoint) && (
-            <p className="muted remote-form-span">
-              {t(
-                "此地址没有传输加密。公网连接请优先使用 HTTPS、FTPS 或 SFTP。",
+            {kind === "oss" && (
+              <div className="connection-pair">{locationFields}</div>
+            )}
+            <div className={hasSecret ? "connection-pair" : undefined}>
+              <Field
+                label={
+                  kind === "minio"
+                    ? t("账号 / 用户名")
+                    : object
+                      ? "Access Key ID"
+                      : t("用户名")
+                }
+              >
+                <input
+                  required
+                  {...targetField(user, setUser)}
+                  autoComplete={object && kind !== "minio" ? "off" : "username"}
+                  placeholder={
+                    kind === "minio" ? t("用户名或 Access Key") : undefined
+                  }
+                  spellCheck={false}
+                />
+              </Field>
+              {hasSecret && (
+                <Field
+                  label={
+                    kind === "s3" || kind === "oss"
+                      ? "Secret Access Key"
+                      : passphrase
+                        ? t("私钥口令（可选）")
+                        : t("密码")
+                  }
+                >
+                  <div className="connection-password">
+                    <input
+                      ref={profile?.needs_secret ? initialFocus : undefined}
+                      type={reveal ? "text" : "password"}
+                      autoComplete={login ? "current-password" : "new-password"}
+                      required={
+                        (needsSecret && !keep) || Boolean(object && token)
+                      }
+                      maxLength={4096}
+                      value={secret}
+                      placeholder={
+                        keep
+                          ? t("留空沿用原凭据")
+                          : kind === "minio"
+                            ? t("密码或 Secret Key")
+                            : undefined
+                      }
+                      spellCheck={false}
+                      onChange={(e) => setSecret(e.target.value)}
+                    />
+                    <IconButton
+                      label={t(reveal ? "隐藏密码" : "显示密码")}
+                      onClick={() => setReveal(!reveal)}
+                    >
+                      {reveal ? (
+                        <EyeOff size={16} aria-hidden />
+                      ) : (
+                        <Eye size={16} aria-hidden />
+                      )}
+                    </IconButton>
+                  </div>
+                </Field>
               )}
-            </p>
-          )}
+            </div>
+            {passphrase && (
+              <Field label={t("SSH 私钥文件")}>
+                <input
+                  required
+                  {...targetField(keyFile, setKeyFile)}
+                  placeholder="~/.ssh/id_ed25519"
+                  spellCheck={false}
+                />
+              </Field>
+            )}
+            {/^(ftp|http):\/\//i.test(endpoint) && (
+              <p className="inline-warning">
+                {t(
+                  "此地址没有传输加密。公网连接请优先使用 HTTPS、FTPS 或 SFTP。",
+                )}
+              </p>
+            )}
+            <div className="connection-settings">
+              {hasSecret && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    onChange={(e) => setRemember(e.target.checked)}
+                  />
+                  <span>
+                    {t("在系统钥匙串中记住凭据")}
+                    <small>{t("不勾选时，凭据仅在本次运行有效。")}</small>
+                  </span>
+                </label>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={readOnly}
+                  onChange={(e) => setReadOnly(e.target.checked)}
+                />
+                {t("只读连接")}
+              </label>
+            </div>
+            <div className="connection-advanced">
+              <button
+                type="button"
+                aria-expanded={advanced}
+                aria-controls={form + "-options"}
+                onClick={() => setAdvanced(!advanced)}
+              >
+                <span>{t("高级设置")}</span>
+                <small>{advancedLabel}</small>
+                <ChevronDown size={16} aria-hidden />
+              </button>
+              <div
+                id={form + "-options"}
+                className={object ? "connection-pair" : undefined}
+                hidden={!advanced}
+              >
+                {object && kind !== "oss" && locationFields}
+                <Field
+                  label={t("起始目录（可选）")}
+                  hint={
+                    object
+                      ? t("相对于 Bucket 的对象前缀。")
+                      : kind === "smb"
+                        ? t("相对共享目录的路径，留空打开整个共享。")
+                        : t("留空使用服务器的登录目录。")
+                  }
+                >
+                  <input
+                    value={root}
+                    onChange={(e) => setRoot(e.target.value)}
+                    placeholder={
+                      object || kind === "smb" ? "backups/2026" : "/uploads"
+                    }
+                    spellCheck={false}
+                  />
+                </Field>
+                {object && (
+                  <Field label={t("会话令牌（可选）")}>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      maxLength={16384}
+                      value={token}
+                      onChange={(e) => setToken(e.target.value)}
+                    />
+                  </Field>
+                )}
+                {kind === "s3" && (
+                  <label className="remote-check">
+                    <input
+                      type="checkbox"
+                      checked={virtualHost}
+                      onChange={(e) => setVirtualHost(e.target.checked)}
+                    />
+                    {t("Bucket 使用子域名寻址（MinIO 通常留空）")}
+                  </label>
+                )}
+              </div>
+            </div>
+          </div>
         </fieldset>
       </form>
     </Modal>
@@ -568,7 +734,9 @@ export function RemoteStoragePage() {
       <header className="page-heading remote-heading">
         <div className="heading-copy">
           <h2>{t("远程存储")}</h2>
-          <p>{t("连接对象存储或文件服务器，浏览目录并传输文件。")}</p>
+          <p>
+            {t("连接 NAS、对象存储或文件服务器，浏览目录、预览和传输文件。")}
+          </p>
         </div>
         <Button tone="primary" onClick={() => setEditing(null)}>
           <Plus size={16} aria-hidden="true" />
@@ -587,7 +755,9 @@ export function RemoteStoragePage() {
           icon={<Cloud size={29} aria-hidden="true" />}
           title={t("还没有远程连接")}
         >
-          {t("添加 MinIO、S3 兼容存储、阿里云 OSS、SFTP 或 FTP / FTPS。")}
+          {t(
+            "添加 NAS（SMB）、MinIO、S3 兼容存储、阿里云 OSS、SFTP 或 FTP / FTPS。",
+          )}
         </Empty>
       ) : (
         <div className="remote-layout">
@@ -639,6 +809,12 @@ export function RemoteStoragePage() {
                     {details(profile.config)}
                   </p>
                 </div>
+                {profile.nas_admin && !profile.needs_secret && (
+                  <NasManagement
+                    key={`${profile.id}:${profile.revision}`}
+                    profile={profile}
+                  />
+                )}
                 <IconButton
                   label={t("编辑远程连接")}
                   disabled={removing}

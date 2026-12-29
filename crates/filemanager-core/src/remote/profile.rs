@@ -53,6 +53,10 @@ pub(super) enum Provider {
         #[serde(default)]
         key_file: String,
     },
+    Smb {
+        user: String,
+        share: String,
+    },
     Ftp {
         user: String,
     },
@@ -174,6 +178,7 @@ impl Config {
             }
             Provider::Oss { .. } => url.scheme() == "https",
             Provider::Sftp { .. } => matches!(url.scheme(), "sftp" | "ssh"),
+            Provider::Smb { .. } => url.scheme() == "smb",
             Provider::Ftp { .. } => matches!(url.scheme(), "ftp" | "ftps"),
         };
         if !scheme
@@ -270,6 +275,18 @@ impl Config {
                     key_file.clear();
                 }
             }
+            Provider::Smb { user, share } => {
+                *user = user.trim().into();
+                *share = share.trim().into();
+                if user.is_empty()
+                    || !field(user, 255)
+                    || !super::smb::valid_component(share)
+                    || share.eq_ignore_ascii_case("IPC$")
+                {
+                    return Err("请填写有效的 NAS 用户名和共享名称".into());
+                }
+                super::smb::check_path(&self.root)?;
+            }
             Provider::Ftp { user } => {
                 if user.is_empty() || !field(user, 255) {
                     return Err("请填写 FTP 用户名；匿名连接使用 anonymous".into());
@@ -347,6 +364,7 @@ impl Stored {
     fn public(&self, id: &str, profiles: &Profiles) -> Value {
         json!({
             "id": id, "config": self.config, "revision": self.revision,
+            "nas_admin": self.config.is_managed_nas(),
             "remember": self.keyring_id.is_some(),
             "needs_secret": self.keyring_id.is_none() && self.config.needs_secret() && !profiles.session.contains_key(id)
         })

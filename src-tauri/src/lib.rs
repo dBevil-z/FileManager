@@ -209,8 +209,13 @@ pub fn run() {
             }
         });
     builder
-        .run(tauri::generate_context!())
-        .expect("FileManager desktop runtime");
+        .build(tauri::generate_context!())
+        .expect("FileManager desktop runtime")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<Core>().close_remote_previews();
+            }
+        });
 }
 
 #[cfg(all(test, target_os = "linux"))]

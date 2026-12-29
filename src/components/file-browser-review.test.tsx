@@ -3,6 +3,7 @@ import { act } from "react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { PreviewPane, Peek } from "./PreviewPane";
 import { FileBrowser } from "./FileBrowser";
+import { Shelf } from "../features/Shelf";
 import { request } from "../api";
 import { setLanguage } from "../i18n";
 import { ViewMemory, viewKey } from "../lib/view-memory";
@@ -107,6 +108,92 @@ it("drags exactly the effective selection after a paginated view refresh", async
   expect(transfer.setData).toHaveBeenCalledWith(
     "application/x-filemanager-paths",
     JSON.stringify([a.path]),
+  );
+});
+it("keeps web folder highlighting between children and clears it after leaving the folder", async () => {
+  const folder = {
+    ...a,
+    name: "folder",
+    path: "/files/folder",
+    kind: "folder",
+    is_dir: true,
+  };
+  vi.mocked(request).mockImplementation(async (op) =>
+    op === "list_directory"
+      ? ({
+          path: "/files",
+          entries: [folder],
+          total: 1,
+          warnings: [],
+          writable: true,
+        } as any)
+      : ({} as any),
+  );
+  const ui = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />),
+  );
+  const node = ui.container.querySelector<HTMLElement>(
+    `[data-path="${folder.path}"]`,
+  )!;
+  const icon = node.firstElementChild!;
+  const name = node.querySelector(".file-name")!;
+  const over = new MouseEvent("dragover", { bubbles: true });
+  Object.defineProperty(over, "dataTransfer", {
+    value: { dropEffect: "none" },
+  });
+  await act(async () => icon.dispatchEvent(over));
+  expect(node.classList.contains("drop-target")).toBe(true);
+  await act(async () =>
+    icon.dispatchEvent(
+      new MouseEvent("dragleave", { bubbles: true, relatedTarget: name }),
+    ),
+  );
+  expect(node.classList.contains("drop-target")).toBe(true);
+  const hit = vi.fn((): Element | null => name);
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: hit,
+  });
+  await act(async () =>
+    icon.dispatchEvent(new MouseEvent("dragleave", { bubbles: true })),
+  );
+  expect(node.classList.contains("drop-target")).toBe(true);
+  hit.mockReturnValue(null);
+  await act(async () =>
+    icon.dispatchEvent(new MouseEvent("dragleave", { bubbles: true })),
+  );
+  expect(node.classList.contains("drop-target")).toBe(false);
+});
+it("ignores unrelated Shelf drops after a cancelled web drag and preserves URI delimiters", async () => {
+  const file = entry("plan #1?.txt");
+  const app = appContext();
+  app.catalog = { ...app.catalog, holding: [file.path] };
+  vi.mocked(request).mockResolvedValue(file);
+  const { container } = await mount(
+    providers(new ViewMemory(), <Shelf close={() => {}} />, app),
+  );
+  const transfer = { setData: vi.fn(), getData: vi.fn(() => "") };
+  const dispatch = async (selector: string, type: string) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      altKey: true,
+    });
+    Object.defineProperty(event, "dataTransfer", { value: transfer });
+    await act(async () =>
+      container.querySelector(selector)!.dispatchEvent(event),
+    );
+  };
+  await dispatch(".holding-item", "dragstart");
+  await dispatch(".holding-item", "dragend");
+  await dispatch(".shelf-target", "drop");
+  transfer.getData.mockReturnValue(JSON.stringify([null]));
+  await dispatch(".shelf-target", "drop");
+  expect(app.operate).not.toHaveBeenCalled();
+  expect(app.navigate).not.toHaveBeenCalled();
+  expect(transfer.setData).toHaveBeenCalledWith(
+    "text/uri-list",
+    "file:///files/plan%20%231%3F.txt",
   );
 });
 it("reveals a later file despite a remembered filter and uses bounded pages", async () => {
@@ -287,7 +374,9 @@ it("keeps the list interactive during slow reads and coalesces directory changes
   expect(reads).toHaveBeenCalledTimes(1);
   await act(async () => finish({ path: props.path, entries: [b], total: 1 }));
   await settle();
-  expect(reads).toHaveBeenCalledTimes(2);
+  expect(
+    reads.mock.calls.filter(([op]) => op === "list_directory"),
+  ).toHaveLength(2);
   expect(ui.container.querySelector(".file-scroll")).toBe(list);
   expect(ui.container.querySelector('[data-path="/files/a.txt"]')).toBeTruthy();
 });
@@ -391,4 +480,253 @@ it("keeps the last listing on a snapshot race but shows permission errors", asyn
   await failRefresh("Permission denied");
   expect(ui.container.querySelector(".file-scroll")).toBeNull();
   expect(ui.container.textContent).toContain("Permission denied");
+});
+
+it("keeps nested selection, preview, and drop operations scoped to their real parent", async () => {
+  const folder = {
+    ...entry("projects"),
+    is_dir: true,
+    size: null,
+    kind: "folder",
+  };
+  const sub = { ...folder, name: "deep", path: folder.path + "/deep" };
+  const child = { ...a, path: sub.path + "/a.txt" };
+  const children = new Map([
+    [props.path, [folder, b] as Entry[]],
+    [folder.path, [sub]],
+    [sub.path, [child]],
+  ]);
+  vi.mocked(request).mockImplementation(async (op, args) => {
+    if (op !== "list_directory") return {};
+    const entries = children.get(String(args?.path))!;
+    return { path: args?.path, entries, total: entries.length, writable: true };
+  });
+  const app = appContext();
+  const { container } = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />, app),
+  );
+  const node = (e: Entry) =>
+    container.querySelector<HTMLElement>(`.file-item[data-path="${e.path}"]`)!;
+  const key = async (key: string, ctrlKey = false, shiftKey = false) => {
+    await act(async () =>
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key, ctrlKey, shiftKey, bubbles: true }),
+      ),
+    );
+  };
+  expect(
+    vi.mocked(request).mock.calls.filter(([op]) => op === "list_directory"),
+  ).toHaveLength(1);
+  await click(button(container, "展开 projects"));
+  await click(button(container, "展开 deep"));
+  expect(
+    node(child).closest("[data-drop-path]")?.getAttribute("data-drop-path"),
+  ).toBe(sub.path);
+  const event = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "dataTransfer", {
+    value: { getData: () => JSON.stringify(["/other/test"]) },
+  });
+  await act(async () => node(child).dispatchEvent(event));
+  expect(app.operate).toHaveBeenCalledWith("move", ["/other/test"], sub.path);
+  await click(node(child));
+  await act(async () =>
+    window.dispatchEvent(
+      new CustomEvent("filemanager-command", { detail: "peek" }),
+    ),
+  );
+  expect(app.peek).toHaveBeenCalledWith(child, [folder, sub, child, b]);
+  const command = (detail: string) =>
+    act(async () => {
+      window.dispatchEvent(new CustomEvent("filemanager-command", { detail }));
+    });
+  await click(node(b));
+  await command("copy");
+  await click(node(child));
+  await command("paste");
+  expect(app.operate).toHaveBeenLastCalledWith("copy", [b.path], sub.path);
+  await click(node(folder));
+  for (let i = 0; i < 3; i++) await key("ArrowDown", false, true);
+  expect(props.onSelect).toHaveBeenLastCalledWith([folder, b]);
+  await key("a", true);
+  expect(props.onSelect).toHaveBeenLastCalledWith([folder, b]);
+  await act(async () =>
+    node(folder).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+    ),
+  );
+  expect(props.onSelect).toHaveBeenLastCalledWith([b]);
+  await act(async () =>
+    window.dispatchEvent(
+      new CustomEvent("filemanager-command", { detail: "trash" }),
+    ),
+  );
+  expect(app.operate).toHaveBeenLastCalledWith("trash", [b.path]);
+  await click(node(child));
+  await key("ArrowLeft");
+  expect(props.onSelect).toHaveBeenLastCalledWith([sub]);
+  await click(button(container, "收起 projects"));
+  expect(node(child)).toBeNull();
+  expect(props.onSelect).toHaveBeenLastCalledWith([]);
+  await act(async () =>
+    node(b).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, shiftKey: true }),
+    ),
+  );
+  expect(props.onSelect).toHaveBeenLastCalledWith([b]);
+});
+
+it("does not revive a hidden child selection when adding its parent after refresh", async () => {
+  const folder = { ...entry("nested"), kind: "folder", is_dir: true };
+  const child = { ...a, path: folder.path + "/a.txt" };
+  vi.mocked(request).mockImplementation(async (op, args) => {
+    if (op !== "list_directory") return {};
+    const entries = args?.path === props.path ? [folder] : [child];
+    return { path: args?.path, entries, total: entries.length };
+  });
+  const app = appContext();
+  const memory = new ViewMemory();
+  const ui = await mount(providers(memory, <FileBrowser {...props} />, app));
+  const row = (entry: Entry) =>
+    ui.container.querySelector(`[data-path="${entry.path}"]`)!;
+  await click(button(ui.container, "展开 nested"));
+  await click(row(child));
+  await ui.render(
+    providers(memory, <FileBrowser {...props} />, { ...app, refresh: 1 }),
+  );
+  await act(async () =>
+    row(folder).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+    ),
+  );
+  await click(button(ui.container, "展开 nested"));
+  expect(props.onSelect).toHaveBeenLastCalledWith([folder]);
+});
+
+it("uses the displayed column for nested drop, paste and range selection", async () => {
+  localStorage.setItem("filemanager-view", "columns");
+  const folder = { ...entry("nested"), kind: "folder", is_dir: true };
+  const children = [a, b].map((file) => ({
+    ...file,
+    path: folder.path + "/" + file.name,
+  }));
+  vi.mocked(request).mockImplementation(async (op, args) => {
+    if (op !== "list_directory") return {};
+    const entries = args?.path === props.path ? [folder, b] : children;
+    return { path: args?.path, entries, total: entries.length };
+  });
+  const app = appContext();
+  const { container } = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />, app),
+  );
+  const row = (entry: Entry) =>
+    container.querySelector(`[data-path="${entry.path}"]`)!;
+  const command = (detail: string) =>
+    act(async () => {
+      window.dispatchEvent(new CustomEvent("filemanager-command", { detail }));
+    });
+  await click(row(b));
+  await command("copy");
+  await click(row(folder));
+  const drop = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, "dataTransfer", {
+    value: { getData: () => JSON.stringify(["/other/test"]) },
+  });
+  await act(async () => row(children[0]).dispatchEvent(drop));
+  expect(app.operate).toHaveBeenCalledWith(
+    "move",
+    ["/other/test"],
+    folder.path,
+  );
+  await act(async () =>
+    row(children[0]).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+    ),
+  );
+  expect(props.onSelect).toHaveBeenLastCalledWith([folder]);
+  await click(row(children[0]));
+  await command("paste");
+  expect(app.operate).toHaveBeenLastCalledWith("copy", [b.path], folder.path);
+  await act(async () =>
+    row(children[1]).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, shiftKey: true }),
+    ),
+  );
+  expect(props.onSelect).toHaveBeenLastCalledWith(children);
+  await command("paste");
+  expect(app.operate).toHaveBeenLastCalledWith("copy", [b.path], folder.path);
+  await command("peek");
+  expect(app.peek).toHaveBeenCalledWith(children[0], children);
+  await act(async () =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+    ),
+  );
+  expect(props.onSelect).toHaveBeenLastCalledWith([children[0]]);
+  await act(async () =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }),
+    ),
+  );
+  await command("trash");
+  expect(app.operate).toHaveBeenLastCalledWith(
+    "trash",
+    children.map((e) => e.path),
+  );
+});
+
+it("discards a late child listing, retries after an error and pages within the expanded folder", async () => {
+  const folder = { ...entry("nested"), kind: "folder", is_dir: true };
+  const first = { ...a, path: folder.path + "/a.txt" };
+  const next = { ...b, path: folder.path + "/b.txt" };
+  let finish!: (result: unknown) => void;
+  let count = 0;
+  vi.mocked(request).mockImplementation(async (op, args) => {
+    if (op !== "list_directory") return {};
+    if (args?.path === props.path)
+      return { path: props.path, entries: [folder], total: 1 };
+    if (++count === 1)
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    if (count === 2) throw new Error("Cannot read");
+    return {
+      path: folder.path,
+      snapshot: "inner",
+      total: 2,
+      entries: args?.offset ? [next] : [first],
+      next_offset: args?.offset ? 2 : 1,
+    };
+  });
+  const { container } = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />),
+  );
+  await click(button(container, "展开 nested"));
+  await click(button(container, "收起 nested"));
+  await click(button(container, "展开 nested"));
+  await act(async () =>
+    finish({ path: folder.path, entries: [next], total: 1 }),
+  );
+  expect(container.querySelector(".tree-status")?.textContent).toContain(
+    "Cannot read",
+  );
+  await click(button(container, "刷新列表"));
+  expect(container.querySelector(".tree-status")?.textContent).toContain("1/2");
+  await click(container.querySelector(".tree-status button"));
+  expect(request).toHaveBeenCalledWith(
+    "list_directory",
+    expect.objectContaining({
+      path: folder.path,
+      snapshot: "inner",
+      offset: 1,
+    }),
+  );
+  expect(
+    [...container.querySelectorAll(".file-item")].map((n) =>
+      n.getAttribute("data-path"),
+    ),
+  ).toEqual([folder.path, first.path, next.path]);
+  await click(button(container, "图标视图"));
+  expect(container.querySelectorAll(".file-item.list")).toHaveLength(2);
+  await click(button(container, "收起 nested"));
+  expect(container.querySelectorAll(".file-item")).toHaveLength(1);
 });

@@ -6,15 +6,60 @@ Open **Remote storage → Add connection** in the sidebar. Enter the server and 
 
 | Storage                | Example endpoint                          | Setup                                                                                                                                                                                                                                                                                                               |
 | ---------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| MinIO                  | `https://minio.example.com:9000`          | Select MinIO (username and password), enter the API endpoint and local credentials. Bucket and region are optional; path-style addressing is used.                                                                                                                                                                  |
+| MinIO                  | `https://minio.example.com:9000`          | Select MinIO, enter the API endpoint and local credentials. Bucket and region are optional; path-style addressing is used.                                                                                                                                                                  |
 | AWS S3 / S3 compatible | `https://s3.ap-southeast-1.amazonaws.com` | Enter the access key, secret key, and optional session token; choose the required addressing style. Leave bucket blank to list buckets, or region blank for automatic detection.                                                                                                                                    |
 | Alibaba Cloud OSS      | `https://oss-cn-hangzhou.aliyuncs.com`    | Select Alibaba Cloud OSS. Enter the regional endpoint, region (`cn-hangzhou`), bucket, AccessKey, and optional STS token. The app adds the bucket subdomain and uses [native OSS V4 signing](https://www.alibabacloud.com/help/en/oss/developer-reference/guidelines-for-upgrading-v1-signatures-to-v4-signatures). |
+| NAS (SMB)              | `smb://nas.example.com:445`               | Enter the share name, username, and password. The starting folder is relative to the share root. |
 | SFTP                   | `sftp://files.example.com:22`             | Enter the SSH user and choose an SSH agent, private key file, or password. The host key is checked against the system and user's OpenSSH `known_hosts` before authentication. Verify new fingerprints with the server administrator.                                                                                |
 | FTP or explicit FTPS   | `ftps://files.example.com:21`             | Enter the username and password, or use `anonymous`. Connections use passive mode. Explicit FTPS requires `AUTH TLS` and a system-trusted certificate. `ftp://` is unencrypted.                                                                                                                                     |
 
+## Connect a NAS over SMB
+
+1. Open **Remote storage → Add connection** and select **NAS (SMB)**. Enter a connection name and an endpoint. The default port is 445. For the local Docker example, use `smb://127.0.0.1:14445`.
+2. Enter a single share name such as `Fileos` in its own field. Leave the starting folder blank in **Advanced settings** for the share root, or enter a relative path such as `projects/docs`. Save a separate connection for each share.
+3. Enter your NAS username and password. **Test connection** checks that the starting folder is readable. **Sign in and save** runs this check automatically. Changing the address, share or account requires entering the password again.
+
+SMB 2 and 3 shares work without a mount. Read-only connections support preview and download. Configure permissions and link restrictions on the NAS. The starting folder controls navigation only. Uploads use a temporary file in the destination folder and a server-side rename that refuses to overwrite. Names containing SMB-reserved characters such as backslashes and colons, or ending in a space or period, cannot be uploaded.
+
+## Manage the local Docker NAS
+
+The [included NAS](../scripts/nas/) runs Samba and SnapRAID. Update existing deployments in place, retaining the password file and volumes. For a new deployment with no existing instance, run these commands from the project root.
+
+```sh
+cd scripts/nas
+test -e password || (umask 077 && openssl rand -hex 20 > password)
+docker compose up -d --build
+```
+
+In the desktop app, connect to `smb://127.0.0.1:14445`, share `Fileos`, as `fileos` using the password in `password`. Leave the starting folder blank and choose **Manage NAS** beside the connection name. Management uses the local Docker socket and requires Docker access, `/usr/bin/docker` and `/usr/bin/timeout`. Other SMB devices support file operations. Read-only administrator connections can inspect status only.
+
+- **Disks and array** reports filesystem capacity. The two local volumes share disk space. Do not add their capacities together or rely on them for drive failure protection. The container has no host disk devices attached.
+- Pause writes before using **Sync parity**. Sync includes modifications and deletions, so avoid it after accidental deletion. Run **Full scrub** after syncing to check data and parity. A failed scrub remains flagged until a successful scrub. Both actions run manually. Each SnapRAID command has a 60-second limit for small local tests. See the [SnapRAID manual](https://www.snapraid.it/manual).
+- Under **Device accounts**, new accounts default to read-only. Edit an account to change its password, grant write access or disable it. Leave the password blank to keep it. Changing only the password preserves current permissions. Password and permission changes disconnect existing sessions for that user. Refresh before editing a new account with a previously used name. If applying permissions was interrupted, refresh to retry recovery, then check access before manually enabling a disabled account. Deleting an account retains shared files. The deployment password file controls the administrator account.
+- Keep all three volumes (`data`, `parity`, `state`). Use `docker compose stop` and `docker compose up -d` to stop and resume. Avoid `down -v`, which removes volumes. Run `./test-admin.sh` for disposable container tests including a simulated parity failure.
+
+## Expand folders and check usage
+
+Click the arrow next to a folder to expand or collapse it in place. Click the folder name to enter it. Each level has its own pagination. The header checkbox selects the current page at the current level.
+
+The footer shows the size of files at this level, limited to the current page in paged listings. Choose **Include subfolders** to scan the entire current folder. You can cancel at any time. The scan reads directory metadata and marks totals as partial if a size is unknown, a read fails, or a limit is reached. NAS (SMB) and SFTP servers that report capacity also show used, total, and available space. S3, OSS, and FTP show folder totals only.
+
+The MinIO footer shows the selected bucket’s used space and, when available, its quota and a usage bar. Opening subfolders keeps the bucket total. Refreshing the listing requests an update. Server figures may lag behind writes.
+
+If the server does not report usage, FileManager sums the sizes of visible objects, excluding older versions. A configured starting folder limits this calculation to that prefix. The first page covers up to 1,000 objects. Choose **Calculate all pages** to scan up to 100 pages. Incomplete totals are labeled **At least**.
+
+## Preview files
+
+Click a filename or the eye icon to preview a file, including on read-only connections. Press **Esc** or click **Close** at the bottom right to return to the list. To save a copy, use **Download file** at the bottom left.
+
+- UTF-8 text, code, logs, CSV and Markdown show up to the first 64 KiB. Markdown does not load linked local or external images.
+- Preview common images and SVG. LibreOffice converts Word, Excel, PowerPoint and OpenDocument files to PDF for rendering with Poppler. Scroll continuously through PDFs and converted documents as nearby pages load automatically. You can also use the page buttons or switch between fit width and fit page. iWork files use embedded previews.
+- Audio and video playback depends on system codecs. View the first 200 entries of ZIP, 7z, TAR and TAR.GZ archives without extracting files to a user folder. Remote TAR.GZ and TGZ previews decode up to 64 MiB including TAR headers and padding. A warning accompanies the entries read when this limit is reached.
+- Other than text, the preview reads the whole file, up to 64 MiB. Private temporary files are released on close. Larger files, unsupported formats and documents that need missing converters can be downloaded instead.
+
 ## MinIO sign-in and all buckets (0.2.2)
 
-Select **MinIO (username and password)**, enter the server's **API** endpoint and credentials, then choose **Sign in and save**. MinIO root and local IAM usernames/passwords are used as S3 access/secret keys ([MinIO user documentation](https://min.io/docs/minio/linux/administration/identity-access-management/minio-user-management.html)). Access-key credentials also work. This entry does not perform LDAP/OIDC browser sign-in.
+Select **MinIO**. Use **Advanced settings** to set a bucket, region, starting folder, or session token. Enter the server's **API** endpoint and credentials, then choose **Sign in and save**. MinIO root and local IAM usernames/passwords are used as S3 access/secret keys ([MinIO user documentation](https://min.io/docs/minio/linux/administration/identity-access-management/minio-user-management.html)). Access-key credentials also work. This entry does not perform LDAP/OIDC browser sign-in.
 
 - **Region blank**: discover the bucket region automatically for default or custom-region MinIO. Enter a region manually only if the service cannot disclose it; an unconfigured region does not require entering `us-east-1`.
 - **Bucket blank**: list the buckets the account is authorized to enumerate, with pagination, current-page filtering, entry, and return navigation. Permissions remain enforced by MinIO. When enumeration is unavailable, enter an authorized bucket in the connection or use **Open a bucket directly**.
@@ -23,11 +68,11 @@ Select **MinIO (username and password)**, enter the server's **API** endpoint an
 
 The sign-in form verifies credentials before saving. Passwords follow the existing session/keyring choice. Enumeration uses S3 ListBuckets and server continuation tokens, bounded to 100,000 buckets and 4 MiB per XML response; connect directly to a bucket if those limits are exceeded. OSS still requires a named bucket and region. Bucket creation/deletion is outside this version.
 
-The endpoint contains only the scheme, host, and optional port. The starting folder is a bucket prefix for object stores. For file servers, leave it blank for the login directory or use an absolute path, including `/` for the server root. Enforce access restrictions through server permissions or bucket policies.
+The endpoint contains only the scheme, host, and optional port. The starting folder is a bucket prefix for object stores. For SFTP and FTP/FTPS, leave it blank for the login directory or use an absolute path, including `/` for the server root. Enforce access restrictions through server permissions or bucket policies.
 
-SQLite stores connection settings. Passwords, secret keys, tokens, and private key passphrases stay in memory unless you select **Remember credentials in the system keyring**. That option uses Linux Secret Service; without a working keyring, use the connection for the current run. HTTPS and FTPS use the system CA store.
+Changing a previously filled endpoint, share, username or private key path clears draft passwords, passphrases and tokens. SQLite stores connection settings. Passwords, secret keys, tokens, and private key passphrases stay in memory unless you select **Remember credentials in the system keyring**. That option uses Linux Secret Service; without a working keyring, use the connection for the current run. HTTPS and FTPS use the system CA store.
 
-The Rust core manages connection state and protocol adapters. It uses OpenDAL for S3/OSS, a dedicated SSH adapter for SFTP, and a dedicated FTP adapter for FTP/FTPS. The UI uses the existing Tauri interface and the job queue for transfers and cancellation. This feature runs inside the desktop app, with no separately deployed service or changes to the QuickJS plugin permission model. A separate service would make sense if shared connections, multiple users, or an independent API become requirements.
+The Rust core manages connection state and protocol adapters. It uses OpenDAL for S3/OSS, a built-in SMB client for NAS shares, a dedicated SSH adapter for SFTP, and a dedicated FTP adapter for FTP/FTPS. The UI uses the existing Tauri interface and the job queue for transfers and cancellation. This feature runs inside the desktop app, with no separately deployed service or changes to the QuickJS plugin permission model. A separate service would make sense if shared connections, multiple users, or an independent API become requirements.
 
 Object uploads support up to 80,000 MiB (10,000 parts of 8 MiB each). It uses existing buckets and UTF-8 names. Downloads are staged locally and only published after the expected size is received; existing local names are preserved. Uploads check for existing names and use conditional writes or non-overwriting rename where supported. FTP lacks a portable conditional rename, and versioned OSS buckets ignore the no-overwrite condition ([PutObject](https://www.alibabacloud.com/help/en/oss/developer-reference/putobject), [CompleteMultipartUpload](https://www.alibabacloud.com/help/en/oss/developer-reference/completemultipartupload)). Avoid concurrent writes to the same path in those cases. Automatic sync execution, overwrite mirrors, resuming, implicit FTPS, and filesystem mounts are outside this version.
 
@@ -43,14 +88,14 @@ Downloads descend through directory file descriptors and reject symlink parents.
 
 ## Remote directory pagination (0.2.1)
 
-Directories load 100 entries at a time in server order. **Next** continues the remote cursor beyond the former 5,000-entry limit. S3/OSS use server continuation tokens; SFTP/FTP retain their directory stream position. **Filter this page** searches only the current page.
+Directories load 100 entries at a time in server order. **Next** continues the remote cursor beyond the former 5,000-entry limit. S3/OSS use server continuation tokens; SMB, SFTP and FTP retain their directory stream position. **Filter this page** searches only the current page.
 
-The last 20 pages are cached for backward navigation. Selection is retained across pages. Refreshing or changing directory starts a new listing. Refresh if the directory changes while browsing. Cursors expire after 5 idle minutes, with at most 16 active cursors; leaving the page releases the active cursor.
+The last 20 pages are cached for backward navigation. Selection is retained across pages. The app keeps up to four directory listings for up to four minutes after navigation. Background uploads, sync uploads and upload retries invalidate older listings for the same connection and bucket, even on partial success. Refresh manually after changes by other clients. Server cursors expire after five idle minutes, with at most 16 active cursors.
 
 ## Directory sync preview (0.2.1)
 
 Open the target remote directory, choose **Sync preview**, select a local directory and direction, then start scanning. The preview compares relative paths, sizes, and modification times with a 2-second tolerance. It distinguishes local-only, remote-only, size/time differences, type conflicts, parent conflicts, and unsupported items. Results support status/path filters and pagination. Scanning is cancellable and performs no transfer, overwrite, or deletion.
 
-Equal sizes and similar timestamps do not establish content equality: such files are labeled **Same size; content unverified**. This is a scan snapshot, not a transaction across servers. Exceeding 100,000 items or 64 levels, or encountering an unreadable remote entry, fails the entire comparison rather than inferring missing files from a partial listing. Previews expire after 15 minutes, retaining at most 4 previews and 200,000 entries in total; closing the dialog releases the preview.
+When size is unknown, the scan still compares available timestamps. Files with no detected metadata difference are labeled **File contents unverified**. Sync uploads to a NAS stop before writing if selected paths or their parent folders collide with another target differing only in case. This is a scan snapshot, not a transaction across servers. Exceeding 100,000 items or 64 levels, or encountering an unreadable remote entry, fails the entire comparison rather than inferring missing files from a partial listing. Previews expire after 15 minutes, retaining at most 4 previews and 200,000 entries in total; closing the dialog releases the preview.
 
 Local 0.2.1 checks exercised recursive transfers, empty directories, 9 MiB hash comparisons, continuation after conflicts, symlink protection, and 6,007 entries across cursor pages for each of MinIO, SFTP, FTP, and explicit FTPS. Real cloud endpoints still require acceptance testing.

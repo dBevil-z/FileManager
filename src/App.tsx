@@ -93,7 +93,13 @@ import { LanTransfer } from "./features/LanTransfer";
 import { tabsReducer, restoreTabs } from "./lib/tabs";
 import { clearPreviewCache } from "./lib/previews";
 import { applySkin } from "./lib/themes";
-import { dragState } from "./lib/drag";
+import {
+  endNativeDrag,
+  takeDropKind,
+  dropPath,
+  nativeDropTarget,
+  highlightNativeDropTarget,
+} from "./lib/drag";
 import {
   ViewMemory,
   isPage,
@@ -578,14 +584,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     },
     [notify],
   );
-  const prompt = useCallback(
-    (title: string, initial = "", hint?: string) =>
+  const prompt = useCallback<AppContextValue["prompt"]>(
+    (title, initial = "", hint, selectionEnd) =>
       new Promise<string | null>((resolve) =>
         setAuxModal(
           <Prompt
             title={title}
             initial={initial}
             hint={hint}
+            selectionEnd={selectionEnd}
             done={(value) => {
               setAuxModal(null);
               resolve(value);
@@ -855,7 +862,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             ["done", "failed", "cancelled"].includes(job.status)
           ) {
             jobsSeen.current.add(job.id);
-            if (job.op === "search") continue;
+            if (
+              [
+                "search",
+                "directory_usage",
+                "remote_usage",
+                "remote_bucket_usage",
+              ].includes(job.op)
+            )
+              continue;
             refreshAll();
             if (job.error) notify(t(job.error), job.status === "failed");
             else if (
@@ -935,6 +950,13 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         return;
       }
 
+      if (
+        e.code === "Space" &&
+        (e.target as HTMLElement).closest(
+          ".tree-toggle,.tree-status button,.directory-usage button,.remote-browser button",
+        )
+      )
+        return;
       const shortcuts = { ...shortcutDefaults, ...settings.shortcuts };
       const pressed = keyString(e);
       const action = Object.keys(shortcuts).find(
@@ -1072,8 +1094,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             }),
           ),
         ),
-        listen("filemanager-drag-ended", () => {
-          setTimeout(() => (dragState.paths = []), 500);
+        listen<boolean>("filemanager-drag-ended", ({ payload }) => {
+          endNativeDrag(payload);
         }),
       ]);
       if (alive) unlisten.push(...listeners);
@@ -1097,23 +1119,25 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       .scaleFactor()
       .then((scale) =>
         getCurrentWindow().onDragDropEvent((event) => {
-          if (event.payload.type !== "drop" || modal || auxModal) return;
-          const target = document.elementFromPoint(
-            event.payload.position.x / scale,
-            event.payload.position.y / scale,
-          );
-          if (page.type === "folder") {
-            const destination =
-              target?.closest<HTMLElement>("[data-drop-path]")?.dataset
-                .dropPath || (activePane === 1 && dual ? rightPath : page.path);
-            const internal =
-              dragState.paths.length &&
-              event.payload.paths.every((p) => dragState.paths.includes(p));
-            void operate(
-              internal ? dragState.kind : "copy",
-              event.payload.paths,
-              destination,
+          if (event.payload.type === "leave" || modal || auxModal) {
+            if (event.payload.type === "drop") endNativeDrag(true);
+            else highlightNativeDropTarget(null);
+            return;
+          }
+          const target = nativeDropTarget(event.payload.position, scale);
+          if (event.payload.type !== "drop") {
+            highlightNativeDropTarget(
+              target?.closest<HTMLElement>("[data-path][data-drop-path]") ??
+                null,
             );
+            return;
+          }
+          highlightNativeDropTarget(null);
+          const kind = takeDropKind(event.payload.paths);
+          if (page.type === "folder") {
+            const destination = dropPath(target);
+            if (!destination) return;
+            void operate(kind, event.payload.paths, destination);
           } else if (target) {
             const transfer = new DataTransfer();
             transfer.setData(
@@ -1137,8 +1161,9 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     return () => {
       alive = false;
       off?.();
+      highlightNativeDropTarget(null);
     };
-  }, [page, dual, activePane, rightPath, operate, standalone, modal, auxModal]);
+  }, [page, operate, standalone, modal, auxModal]);
   useEffect(() => {
     if (!native || standalone) return;
     void desktop("watch_directories", {
@@ -1288,18 +1313,16 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             .catch(() => false),
         ),
       );
-      const items = layout.tabs
-        .slice(0, 12)
-        .flatMap((path, index) =>
-          directories[index]
-            ? [
-                {
-                  id: "workspace-" + index,
-                  path: normalizePath(path, boot.home),
-                },
-              ]
-            : [],
-        );
+      const items = layout.tabs.slice(0, 12).flatMap((path, index) =>
+        directories[index]
+          ? [
+              {
+                id: "workspace-" + index,
+                path: normalizePath(path, boot.home),
+              },
+            ]
+          : [],
+      );
       if (!items.length) {
         notify(t("布局中的目录均不可用"), true);
         return;
@@ -2106,14 +2129,21 @@ function Prompt({
   title,
   initial,
   hint,
+  selectionEnd,
   done,
 }: {
   title: string;
   initial: string;
   hint?: string;
+  selectionEnd?: number;
   done: (v: string | null) => void;
 }) {
   const [value, setValue] = useState(initial);
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (selectionEnd !== undefined)
+      field.current?.setSelectionRange(0, selectionEnd);
+  }, [selectionEnd]);
   return (
     <Modal
       title={title}
@@ -2138,10 +2168,13 @@ function Prompt({
         }}
       >
         <input
+          ref={field}
           className="prompt-input"
           autoFocus
           value={value}
-          onFocus={(e) => e.target.select()}
+          onFocus={
+            selectionEnd === undefined ? (e) => e.target.select() : undefined
+          }
           onChange={(e) => setValue(e.target.value)}
         />
         {hint && <p className="muted">{hint}</p>}

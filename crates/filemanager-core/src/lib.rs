@@ -158,10 +158,15 @@ impl Core {
             "remote_remove" => remote::remove(self, &args),
             "remote_test" => remote::test(self, &args),
             "remote_list" => remote::list(self, &args),
+            "remote_usage" => remote::usage(self, &args),
+            "remote_bucket_usage" => remote::bucket_usage(self, &args),
             "remote_mkdir" => remote::mkdir(self, &args),
             "remote_delete" => remote::delete(self, &args),
             "remote_upload" => remote::upload(self, &args),
             "remote_download" => remote::download(self, &args),
+            "remote_preview" => remote::preview(self, &args),
+            "remote_preview_page" => remote::preview_page(self, &args),
+            "remote_preview_close" => remote::preview_close(self, &args),
             "remote_list_close" => remote::list_close(self, &args),
             "remote_transfer" => remote::transfer(self, &args),
             "remote_transfer_report" => remote::transfer_report(self, &args),
@@ -214,6 +219,7 @@ impl Core {
                 Ok(json!({"stamp":format!("{}:{}:{}:{}",m.dev(),m.ino(),m.mtime(),m.mtime_nsec())}))
             }
             "list_directory" => files::list(self, &args),
+            "directory_usage" => files::directory_usage(self, &args),
             "checksum_verify" => checksums::verify(self, &args),
             "reveal_info" => {
                 let path = paths::decode(self, str_arg(&args, "path")?)?;

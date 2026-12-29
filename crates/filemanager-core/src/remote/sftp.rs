@@ -151,6 +151,18 @@ impl Client {
         Ok(self.checked_dir(parent(path))?.join(name(path)))
     }
 
+    pub fn disk(&self, path: &str) -> Result<Option<serde_json::Value>> {
+        let dir = self.checked_dir(path)?;
+        // OpenSSH fstatvfs accepts a read-only file handle, not an OPENDIR handle.
+        // The trailing "/." requires a directory even if the path changes.
+        let Ok(s) = self.sftp.open(&dir.join(".")).and_then(|mut f| f.statvfs()) else {
+            return Ok(None);
+        };
+        Ok(crate::system::disk_bytes(
+            s.f_blocks, s.f_bfree, s.f_bavail, s.f_frsize,
+        ))
+    }
+
     pub fn list(&mut self, path: &str, limit: usize) -> Result<Listing> {
         let remote = self.checked_dir(path)?;
         let mut dir = self.sftp.opendir(&remote).map_err(message)?;
@@ -158,6 +170,7 @@ impl Client {
         let start = Instant::now();
         let mut seen = 0;
         loop {
+            check_cancel()?;
             if start.elapsed() >= TIMEOUT {
                 return Err("远程目录读取超时".into());
             }
@@ -186,7 +199,7 @@ impl Client {
             } else {
                 listing.skipped += 1;
             }
-            if limit == 1 {
+            if listing.truncated || limit == 1 {
                 break;
             }
         }
@@ -249,24 +262,31 @@ impl Client {
         result.map_err(|error| cleanup_message(error, self.sftp.unlink(&staging).map_err(message)))
     }
 
-    pub fn download(&mut self, path: &str, target: &mut File) -> Result<u64> {
+    pub fn download(
+        &mut self,
+        path: &str,
+        target: &mut File,
+        mode: super::ReadMode,
+    ) -> Result<u64> {
         let remote = self.child(path)?;
         let meta = self.sftp.lstat(&remote).map_err(message)?;
         if !meta.is_file() {
             return Err("只能下载普通文件".into());
         }
         let size = meta.size.ok_or("SFTP 服务没有提供文件大小")?;
+        let prefix = mode.prefix(size)?;
         let mut file = self.sftp.open(&remote).map_err(message)?;
         let opened = file.stat().map_err(message)?;
         if opened.size != meta.size || opened.mtime != meta.mtime {
             return Err("远程文件已更改，请重试".into());
         }
         progress(path, 0, size);
+        let mut data = (&mut file).take(prefix.unwrap_or(u64::MAX));
         let mut buf = vec![0; CHUNK];
         let mut received = 0;
         loop {
             check_cancel()?;
-            let n = file.read(&mut buf).map_err(err)?;
+            let n = data.read(&mut buf).map_err(err)?;
             if n == 0 {
                 break;
             }
@@ -277,7 +297,7 @@ impl Client {
             target.write_all(&buf[..n]).map_err(err)?;
             progress(path, received, size);
         }
-        check_size(received, size)?;
+        check_size(received, prefix.unwrap_or(size))?;
         if file.stat().map_err(message)?.mtime != meta.mtime {
             return Err("远程文件已更改，请重试".into());
         }

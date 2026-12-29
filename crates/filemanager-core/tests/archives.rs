@@ -280,6 +280,46 @@ fn tar_links_cannot_escape_and_forward_hardlinks_are_restored() {
 }
 
 #[test]
+fn remote_gzip_preview_keeps_entries_at_and_across_the_decompression_limit() {
+    use std::io::Read;
+    let (temp, core) = setup();
+    let path = temp.path().join("large.tar.gz");
+    let limit = 64 * 1024 * 1024;
+    for size in [limit - 512, limit] {
+        let writer = flate2::write::GzEncoder::new(
+            fs::File::create(&path).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let mut tar = tar::Builder::new(writer);
+        for (name, bytes) in [("large.txt", size), ("later.txt", 1)] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes);
+            tar.append_data(&mut header, name, std::io::repeat(0).take(bytes))
+                .unwrap();
+        }
+        let file = tar.into_inner().unwrap().finish().unwrap();
+        let preview = call(
+            &core,
+            "archive_inspect",
+            json!({"path":path,"preview":true}),
+        );
+        assert_eq!(preview["items"].as_array().unwrap().len(), 1);
+        assert_eq!(preview["items"][0]["name"], "large.txt");
+        assert_eq!(preview["items"][0]["size"], size);
+        assert_eq!(preview["preview_limited"], true);
+        let local = call(&core, "archive_inspect", json!({"path":path}));
+        assert_eq!(local["items"][1]["name"], "later.txt");
+        assert_eq!(local["has_more"], false);
+
+        file.set_len(file.metadata().unwrap().len() / 2).unwrap();
+        assert!(
+            core.request(json!({"op":"archive_inspect","args":{"path":path,"preview":true}}))
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn truncated_gzip_trailer_never_publishes_success() {
     let (temp, core) = setup();
     let source = temp.path().join("source.txt");

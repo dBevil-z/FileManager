@@ -131,7 +131,9 @@ impl LocalDir {
             .prefix(".filemanager-download-")
             .tempfile_in(dir.proc_path())
             .map_err(err)?;
-        let bytes = backend.download(remote, staging.as_file_mut()).await?;
+        let bytes = backend
+            .download(remote, staging.as_file_mut(), super::ReadMode::Download)
+            .await?;
         if expected_size.is_some_and(|expected| bytes != expected) {
             return Err("远程源文件大小已改变，请重新扫描".into());
         }
@@ -488,7 +490,7 @@ impl Report {
     fn summary(&self, token: &str) -> Value {
         let failed = self.items.iter().filter(|r| r.status == "failed").count();
         let completed = self.items.iter().filter(|r| r.status == "done").count();
-        json!({"report_id": token, "total": self.total, "completed": completed, "failed": failed, "pending": self.total - completed - failed, "bytes": self.bytes, "retryable": self.retry.len(), "connection_id": self.id, "bucket": self.bucket})
+        json!({"report_id": token, "total": self.total, "completed": completed, "failed": failed, "pending": self.total - completed - failed, "bytes": self.bytes, "retryable": self.retry.len(), "connection_id": self.id, "bucket": self.bucket, "upload": self.upload})
     }
 }
 #[derive(Default)]
@@ -657,6 +659,17 @@ fn execute(
             .collect::<Result<_>>()?;
         plan
     };
+    // Sync and retries provide exact paths and bypass Transfer::plan.
+    if matches!(config.provider, profile::Provider::Smb { .. }) {
+        let mut targets = HashSet::new();
+        for item in &plan.items {
+            check_cancel()?;
+            super::smb::check_path(&item.remote)?;
+            if upload && !targets.insert(item.remote.trim_end_matches('/').to_lowercase()) {
+                return Err("所选项目存在同名目标，请分开传输".into());
+            }
+        }
+    }
     let observed_destination = plan
         .destination
         .as_ref()

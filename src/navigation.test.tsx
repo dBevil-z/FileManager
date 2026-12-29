@@ -135,6 +135,83 @@ const lastDirectory = () =>
     path: string;
   };
 
+it.each([
+  ["报告📄.v2.PDF", "报告📄.v2", false],
+  [".env.local", ".env", false],
+  [".env", ".env", false],
+  ["README", "README", false],
+  ["notes.", "notes.", false],
+  ["folder.v2", "folder.v2", true],
+] as const)(
+  "selects the editable name once when renaming %s",
+  async (name, stem, folder) => {
+    const original = rpc.getMockImplementation()!;
+    const path = download + "/" + name;
+    const file = {
+      ...entry(path),
+      kind: folder ? "folder" : "file",
+      is_dir: folder,
+      extension: name.slice(stem.length + 1).toLowerCase(),
+    };
+    rpc.mockImplementation(async (op, args) => {
+      const data = await original(op, args);
+      return op === "list_directory"
+        ? { ...(data as object), entries: [file] }
+        : data;
+    });
+    const { container } = await mount(<App />);
+    const row = container.querySelector(`[data-path="${path}"]`);
+    if (name === ".env.local") {
+      await click(row, "contextmenu");
+      await click(
+        button(container.querySelector('[role="menu"]')!, "重新命名…"),
+      );
+    } else {
+      await click(row);
+      await act(async () => {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "F2", bubbles: true }),
+        );
+      });
+    }
+    const field = container.querySelector<HTMLInputElement>(".prompt-input")!;
+    expect(document.activeElement).toBe(field);
+    expect(field.value.slice(field.selectionStart!, field.selectionEnd!)).toBe(
+      stem,
+    );
+    field.setSelectionRange(1, 2);
+    field.blur();
+    field.focus();
+    expect([field.selectionStart, field.selectionEnd]).toEqual([1, 2]);
+    const renamed = "draft" + name.slice(stem.length);
+    await input(field, renamed);
+    await click(button(container, "确认"));
+    expect(rpc).toHaveBeenCalledWith("rename_apply", {
+      items: [{ path, name: renamed }],
+    });
+  },
+);
+
+it("still confirms manual extension changes before applying the rename", async () => {
+  const { container } = await mount(<App />);
+  await deep(container);
+  await click(
+    container.querySelector('[data-path$="/notes.md"]'),
+    "contextmenu",
+  );
+  await click(button(container.querySelector('[role="menu"]')!, "重新命名…"));
+  await input(
+    container.querySelector<HTMLInputElement>(".prompt-input")!,
+    "notes.txt",
+  );
+  await click(button(container, "确认"));
+  expect(container.querySelector(".modal h2")?.textContent).toBe(
+    "更改文件扩展名？",
+  );
+  await click(button(container, "取消"));
+  expect(rpc.mock.calls.some(([op]) => op === "rename_apply")).toBe(false);
+});
+
 it("opens place roots in separate tabs and preserves the original directory state", async () => {
   const ui = await mount(<App />);
   await deep(ui.container);

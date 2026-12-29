@@ -48,6 +48,40 @@ fn lists_real_files_and_hides_dotfiles_without_following_links() {
 }
 
 #[test]
+fn directory_usage_uses_the_current_volume_and_scans_only_on_request() {
+    use std::os::unix::{ffi::OsStringExt, fs::symlink};
+    let (temp, core) = setup();
+    let dir = temp
+        .path()
+        .join(std::ffi::OsString::from_vec(vec![b'x', 0xff]));
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    put(&dir.join("sub/data"), "12345");
+    fs::hard_link(dir.join("sub/data"), dir.join("link")).unwrap();
+    put(&dir.join(".hidden"), "abc");
+    let path = filemanager_core::paths::encode(&dir);
+    let disk = call(&core, "directory_usage", json!({"path":path}));
+    assert!(disk.get("size").is_none());
+    assert_eq!(disk["disk"]["path"], path);
+    assert!(disk["disk"]["total"].as_u64().unwrap() > 0);
+    let alias = temp.path().join("alias");
+    symlink(&dir, &alias).unwrap();
+    let result = call(
+        &core,
+        "directory_usage",
+        json!({"path":alias,"recursive":true}),
+    );
+    assert_eq!(result["size"], 8);
+    assert_eq!(result["files"], 2);
+    assert_eq!(result["folders"], 1);
+    assert_eq!(result["errors"], 0);
+    assert_eq!(result["truncated"], false);
+    assert!(
+        core.request(json!({"op":"directory_usage","args":{"path":alias.join("link")}}))
+            .is_err()
+    );
+}
+
+#[test]
 fn moves_and_undoes_the_exact_file_even_with_shell_characters() {
     let (temp, core) = setup();
     let source = temp.path().join("source");

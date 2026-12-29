@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!smb.conf
+!start.sh
+!accounts.py
+!fileos-admin.py
+!snapraid.conf

@@ -22,6 +22,7 @@ FileManager focuses on Linux desktop workflows. Items below distinguish implemen
 - [x] Reuse and restore directory tabs, create blank Office documents and customize the global window shortcut (0.2.9).
 - [x] Improve large-folder scrolling, preview refresh, filename editing, GPU selection and local diagnostics (0.2.10).
 - [x] [Desktop-style Advanced Search](docs/advanced-search.md), local name and path search, index suggestions, history controls and recent visits (0.2.11).
+- [x] [NAS and remote files](docs/remote-storage.md), SMB 2/3, accounts and parity on the local Docker NAS, expandable folders, usage and previews (0.2.12).
 - [ ] Investigate WebKit memory retention. Compare folder switching on the same build and retest the ≤10 MiB PSS increase goal after 30 cycles and 60 seconds idle.
 - [ ] Test large indexes, device disconnection and search across more desktop environments.
 

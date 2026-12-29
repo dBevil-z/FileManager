@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.2.12 — NAS and remote files · 2026-12-29
+
+- Browse SMB 2/3 shares without a mount. Manage share accounts, volumes and SnapRAID parity on the optional local Docker NAS.
+- Set up connections by protocol, expand subfolders, check usage and preview remote files, including multi-page documents.
+- Fix column selection, paste and drag targets, case conflicts in SMB sync, and stale directory listings after background uploads.
+- See the [release notes](docs/releases/v0.2.12.md) and [remote storage guide](docs/remote-storage.md).
+
 ## 0.2.11 — Advanced Search and recent activity · 2026-12-26
 
 - Repeat searches and reopen files below a centered search field. Remove individual records, clear each list or pause recording.

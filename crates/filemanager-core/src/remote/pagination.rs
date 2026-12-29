@@ -30,6 +30,7 @@ pub(super) enum Reader {
     Buckets(super::object_service::Buckets),
     Object(super::object::Reader),
     Sftp(super::sftp::Reader),
+    Smb(super::smb::Reader),
     Ftp(Box<super::ftp::Reader>),
 }
 
@@ -51,6 +52,7 @@ impl Reader {
         match Backend::connect(core, config, secret).await? {
             Backend::Object(op) => Ok(Self::Object(super::object::Reader::open(op, path).await?)),
             Backend::Sftp(client) => Ok(Self::Sftp(client.reader(path)?)),
+            Backend::Smb(client) => Ok(Self::Smb(client.reader(path).await?)),
             Backend::Ftp(client) => Ok(Self::Ftp(Box::new(client.reader(path).await?))),
         }
     }
@@ -61,6 +63,7 @@ impl Reader {
             Self::Buckets(reader) => reader.next().await,
             Self::Object(reader) => reader.next().await,
             Self::Sftp(reader) => reader.next(),
+            Self::Smb(reader) => reader.next().await,
             Self::Ftp(reader) => reader.next().await,
         }
     }

@@ -225,7 +225,7 @@ const statuses: Record<Status, string> = {
   parent_conflict: "上级目录冲突",
   size_differs: "文件大小不同",
   metadata_differs: "修改时间不同",
-  unverified: "大小相同，内容未校验",
+  unverified: "文件内容未校验",
   directory: "双方均为目录",
   unsupported: "符号链接或特殊文件",
 };

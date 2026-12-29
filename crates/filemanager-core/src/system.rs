@@ -1,6 +1,6 @@
 use crate::{Core, Result, err, process};
 use serde_json::{Value, json};
-use std::{fs, os::unix::ffi::OsStrExt, path::Path};
+use std::{fs, path::Path};
 
 fn text(path: &str) -> Option<String> {
     fs::read_to_string(path)
@@ -62,15 +62,18 @@ fn redact_names(info: &mut Value) {
 }
 
 pub fn disk(path: &Path) -> Option<Value> {
-    let p = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut s = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    if unsafe { libc::statvfs(p.as_ptr(), s.as_mut_ptr()) } != 0 {
+    let s = rustix::fs::statvfs(path).ok()?;
+    let mut disk = disk_bytes(s.f_blocks, s.f_bfree, s.f_bavail, s.f_frsize)?;
+    disk["path"] = json!(crate::paths::encode(path));
+    Some(disk)
+}
+
+pub(crate) fn disk_bytes(blocks: u64, free: u64, available: u64, unit: u64) -> Option<Value> {
+    if available > free || free > blocks || blocks == 0 || unit == 0 {
         return None;
     }
-    let s = unsafe { s.assume_init() };
-    Some(
-        json!({"path":path,"total":s.f_blocks*s.f_frsize,"free":s.f_bavail*s.f_frsize,"used":(s.f_blocks-s.f_bfree)*s.f_frsize}),
-    )
+    let total = blocks.checked_mul(unit)?;
+    Some(json!({"total":total,"free":available*unit,"used":(blocks-free)*unit}))
 }
 pub fn mounts() -> Result<Value> {
     let content = fs::read_to_string("/proc/self/mountinfo").map_err(err)?;
@@ -250,6 +253,17 @@ pub fn resources() -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_usage_excludes_reserved_blocks_and_rejects_invalid_stats() {
+        assert_eq!(
+            disk_bytes(100, 25, 20, 1024),
+            Some(json!({"total":102400, "used":76800, "free":20480}))
+        );
+        assert!(disk_bytes(100, 101, 0, 1024).is_none());
+        assert!(disk_bytes(100, 10, 30, 1024).is_none());
+        assert!(disk_bytes(u64::MAX, 1, 1, 2).is_none());
+    }
 
     #[test]
     fn load_averages_require_three_finite_nonnegative_values() {

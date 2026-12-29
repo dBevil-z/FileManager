@@ -231,6 +231,22 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
+              <h3>0.2.12 · FileManager</h3>
+              <ul>
+                <li>
+                  {t(
+                    "远程存储支持 NAS（SMB），可管理本机 Docker NAS 的账号和校验数据。",
+                  )}
+                </li>
+                <li>
+                  {t("按协议填写连接信息，展开远程目录、统计用量并预览文件。")}
+                </li>
+                <li>
+                  {t(
+                    "分栏全选和粘贴跟随当前列，按住 Ctrl 开始拖动可复制文件。",
+                  )}
+                </li>
+              </ul>
               <h3>0.2.11 · FileManager</h3>
               <ul>
                 <li>

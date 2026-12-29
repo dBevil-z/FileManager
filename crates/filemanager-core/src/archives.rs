@@ -591,9 +591,35 @@ pub fn inspect(core: &Core, args: &Value) -> Result<Value> {
             offset + 200 < entries.len()
         }
         Format::Tar => inspect_tar(file, offset, &mut add)?,
+        Format::Gzip if args["preview"] == true => {
+            let mut reader = PreviewTar {
+                input: MultiGzDecoder::new(file).take(64 * 1024 * 1024),
+                limited: false,
+            };
+            let result = inspect_tar(&mut reader, offset, &mut add);
+            if reader.limited {
+                jobs::checkpoint()?;
+                return Ok(
+                    json!({"items":items, "stamp":stamp, "has_more":true, "preview_limited":true}),
+                );
+            }
+            result?
+        }
         Format::Gzip => inspect_tar(MultiGzDecoder::new(file), offset, &mut add)?,
     };
     Ok(json!({"items":items, "stamp":stamp, "has_more":has_more}))
+}
+
+// TAR treats the same artificial EOF as success between entries and corruption inside one.
+struct PreviewTar<R> {
+    input: io::Take<R>,
+    limited: bool,
+}
+impl<R: Read> Read for PreviewTar<R> {
+    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+        self.limited |= !output.is_empty() && self.input.limit() == 0;
+        self.input.read(output)
+    }
 }
 
 // Check extension lengths before tar collects GNU and PAX metadata into memory.

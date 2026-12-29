@@ -5,6 +5,7 @@ import { RemoteStoragePage, type Listing, type Profile } from "./RemoteStorage";
 import { request } from "../api";
 import { ViewMemory } from "../lib/view-memory";
 import {
+  appContext,
   button,
   click,
   input,
@@ -112,6 +113,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await cleanupUI();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
@@ -124,6 +126,40 @@ async function openDeep(container: HTMLElement) {
 }
 const filter = (container: HTMLElement) =>
   container.querySelector<HTMLInputElement>(".remote-list-filter input")!;
+
+it("drops stale cursors when a background upload finishes outside the current folder", async () => {
+  const memory = new ViewMemory();
+  const app = appContext();
+  const ui = await mount(providers(memory, <RemoteStoragePage />, app));
+  await openDeep(ui.container);
+  const token = [...cursors.keys()][0];
+  await click(button(ui.container, "上级目录"));
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args: any) =>
+    op === "remote_list" && args.path === "projects/deep/"
+      ? list(["uploaded.txt"], args.path)
+      : original(op, args),
+  );
+  const completed = {
+    id: "upload",
+    op: "remote_transfer",
+    status: "failed" as const,
+    completed: 1,
+    total: 2,
+    bytes: 42,
+    current: "",
+    finished_at: Date.now(),
+    remote_write: { id: "alpha", bucket: "assets" },
+  };
+  await ui.render(
+    providers(memory, <RemoteStoragePage />, { ...app, jobs: [completed] }),
+  );
+  await click(button(ui.container, "deep"));
+  expect(ui.container.textContent).toContain("uploaded.txt");
+  expect(cursors.has(token)).toBe(false);
+  await ui.unmount();
+  memory.dispose();
+});
 
 it("returns to the same connection, Bucket, directory, filter, selection and page after a menu switch", async () => {
   const memory = new ViewMemory();
@@ -225,10 +261,11 @@ it("keeps credentials required after restart and isolates edited connection revi
   expect(ui.container.textContent).toContain("此连接需要凭据");
   expect(rpc.mock.calls.some(([op]) => op === "remote_list")).toBe(false);
   await click(button(ui.container, "输入凭据"));
-  await input(
-    ui.container.querySelector<HTMLInputElement>('input[type="password"]')!,
-    "not-a-real-secret",
-  );
+  const password = ui.container.querySelector<HTMLInputElement>(
+    '.connection-password input[type="password"]',
+  )!;
+  await vi.waitFor(() => expect(document.activeElement).toBe(password));
+  await input(password, "not-a-real-secret");
   expect(JSON.stringify(memory.snapshot())).not.toContain("not-a-real-secret");
   await ui.render(providers(memory, <div />));
   profiles = profiles.map((p) =>
@@ -238,5 +275,269 @@ it("keeps credentials required after restart and isolates edited connection revi
   expect(ui.container.querySelector(".remote-buckets-table")).not.toBeNull();
   expect(ui.container.querySelector(".remote-breadcrumbs")).toBeNull();
   await ui.unmount();
+  memory.dispose();
+});
+
+const editorFields = (container: HTMLElement) => (name: string) =>
+  [...container.querySelectorAll<HTMLLabelElement>(".remote-form label")].find(
+    (label) => label.textContent === name,
+  )!.control as HTMLInputElement;
+
+it("keeps required fields visible, masks credentials on submit and clears them when switching protocols", async () => {
+  const memory = new ViewMemory();
+  const ui = await mount(providers(memory, <RemoteStoragePage />));
+  const { container } = ui;
+  await click(button(container, "添加连接"));
+  const field = editorFields(container);
+  expect(container.querySelector('.modal button[type="submit"]')).toBe(
+    button(container, "登录并保存"),
+  );
+  const choose = (kind: string) =>
+    click(container.querySelector(`input[value="${kind}"]`));
+  expect(field("Bucket（可选）").closest("[hidden]")).not.toBeNull();
+  await input(field("连接名称"), "demo");
+  await input(field("服务器地址"), "https://demo.example");
+  await input(field("账号 / 用户名"), "tester");
+  await input(field("密码"), "secret");
+  await click(button(container, "显示密码"));
+  expect(field("密码").type).toBe("text");
+  rpc.mockRejectedValueOnce("登录失败");
+  await click(button(container, "登录并保存"));
+  expect(document.activeElement?.getAttribute("role")).toBe("alert");
+  expect(document.activeElement?.textContent).toContain("登录失败");
+  expect(field("密码").type).toBe("password");
+  expect(rpc.mock.calls.some(([op]) => op === "remote_save")).toBe(false);
+  await click(button(container, "高级设置"));
+  await input(field("会话令牌（可选）"), "token");
+  await choose("s3");
+  expect(field("Secret Access Key").value).toBe("");
+  expect(field("会话令牌（可选）").value).toBe("");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await choose("oss");
+  expect(field("Bucket").required).toBe(true);
+  expect(field("Bucket").closest("[hidden]")).toBeNull();
+  expect(field("Region").value).toBe("cn-hangzhou");
+  await choose("sftp");
+  expect(field("认证方式").value).toBe("agent");
+  expect(container.querySelector(".connection-password")).toBeNull();
+  await choose("ftp");
+  await input(field("用户名"), "anonymous");
+  expect(field("密码").required).toBe(false);
+  await ui.unmount();
+  memory.dispose();
+});
+
+it("does not send draft credentials to a different server, user or share", async () => {
+  const memory = new ViewMemory();
+  const { container } = await mount(providers(memory, <RemoteStoragePage />));
+  await click(button(container, "添加连接"));
+  const field = editorFields(container);
+  await input(field("连接名称"), "demo");
+  await input(field("密码"), "draft-secret");
+  await input(field("服务器地址"), "https://one.example");
+  await input(field("账号 / 用户名"), "user1");
+  expect(field("密码").value).toBe("draft-secret");
+  await click(button(container, "高级设置"));
+  await input(field("会话令牌（可选）"), "draft-token");
+  await click(button(container, "高级设置"));
+  await click(button(container, "显示密码"));
+  await input(field("服务器地址"), "https://two.example");
+  expect(field("密码").value).toBe("");
+  expect(field("密码").type).toBe("password");
+  expect(field("会话令牌（可选）").value).toBe("");
+  await input(field("密码"), "second-secret");
+  await input(field("账号 / 用户名"), "user2");
+  expect(field("密码").value).toBe("");
+  await click(button(container, "测试连接"));
+  expect(rpc.mock.calls.some(([op]) => op === "remote_test")).toBe(false);
+  await click(container.querySelector('input[value="smb"]'));
+  await input(field("共享名称"), "first");
+  await input(field("密码"), "nas-secret");
+  await input(field("共享名称"), "second");
+  expect(field("密码").value).toBe("");
+  memory.dispose();
+});
+
+it("tests, saves and reopens a read-only NAS share without persisting its password in view state", async () => {
+  const memory = new ViewMemory();
+  const config: Profile["config"] = {
+    label: "NAS",
+    endpoint: "smb://127.0.0.1:14445",
+    root: "归档/2026",
+    read_only: true,
+    provider: { kind: "smb", user: "demo", share: "公共资料" },
+  };
+  rpc.mockImplementation(async (op) => {
+    if (op === "remote_profiles") return [];
+    if (op === "remote_test") return { ok: true };
+    if (op === "remote_save") return { ...profiles[0], config };
+    if (op === "remote_list") return list(["notes.md"]);
+    if (op === "remote_usage")
+      return { disk: { total: 1024, used: 256, free: 768 } };
+    throw new Error(op);
+  });
+  const ui = await mount(providers(memory, <RemoteStoragePage />));
+  const { container } = ui;
+  await click(button(container, "添加连接"));
+  await click(container.querySelector('input[value="smb"]'));
+  const field = editorFields(container);
+  await input(field("连接名称"), config.label);
+  await input(field("服务器地址"), config.endpoint);
+  expect(field("共享名称").required).toBe(true);
+  await input(field("共享名称"), "公共资料");
+  await click(button(container, "高级设置"));
+  await input(field("起始目录（可选）"), config.root);
+  await input(field("用户名"), "demo");
+  expect(field("密码").required).toBe(true);
+  await input(field("密码"), "sample-secret");
+  await click(field("只读连接"));
+  const draft = {
+    config,
+    remember: false,
+    secret: { value: "sample-secret", token: "" },
+  };
+  await click(button(container, "测试连接"));
+  expect(rpc).toHaveBeenLastCalledWith("remote_test", draft);
+  expect(container.textContent).toContain("连接成功，可以读取起始目录。");
+  await click(button(container, "登录并保存"));
+  expect(rpc).toHaveBeenCalledWith("remote_save", draft);
+  expect(container.textContent).toContain("NAS（SMB）");
+  expect(container.textContent).toContain("公共资料 / 归档/2026");
+  expect(container.textContent).toContain("可用 768 B");
+  expect(container.textContent).not.toContain("上传文件");
+  expect(container.querySelector('[aria-label="删除 notes.md"]')).toBeNull();
+  expect(JSON.stringify(memory.snapshot())).not.toContain("sample-secret");
+  await click(button(container, "编辑远程连接"));
+  expect(button(container, "高级设置").getAttribute("aria-expanded")).toBe(
+    "true",
+  );
+  expect(field("共享名称").value).toBe("公共资料");
+  expect(field("密码").value).toBe("");
+  expect(field("密码").required).toBe(false);
+  await input(field("共享名称"), "other");
+  expect(field("密码").required).toBe(true);
+  await ui.unmount();
+  memory.dispose();
+});
+
+it("previews only requested files in a read-only bucket without following Markdown references", async () => {
+  const memory = new ViewMemory();
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args: any) => {
+    if (op === "remote_list" && args.path === "projects/deep/")
+      return list(["notes.md"], args.path);
+    if (op === "remote_preview")
+      return {
+        kind: "markdown",
+        text: {
+          text: "# Preview\n![local](/private.png) ![remote](https://example.test/a.png)",
+        },
+      };
+    return original(op, args);
+  });
+  const ui = await mount(providers(memory, <RemoteStoragePage />));
+  await openDeep(ui.container);
+  expect(rpc.mock.calls.some(([op]) => op === "remote_preview")).toBe(false);
+  expect(ui.container.querySelector('[aria-label="删除 notes.md"]')).toBeNull();
+  await click(button(ui.container, "预览 notes.md"));
+  expect(rpc).toHaveBeenCalledWith("remote_preview", {
+    id: "alpha",
+    revision: 1,
+    bucket: "assets",
+    path: "projects/deep/notes.md",
+    token: expect.any(String),
+  });
+  const modal = ui.container.querySelector(".remote-preview")!;
+  expect(modal.querySelector("h1")?.textContent).toBe("Preview");
+  expect(modal.querySelector("img")).toBeNull();
+  expect(
+    rpc.mock.calls.some(([op]) =>
+      ["preview", "markdown_image", "job_start"].includes(op),
+    ),
+  ).toBe(false);
+  const actions = modal.querySelectorAll("footer button");
+  expect([...actions].map((b) => b.textContent)).toEqual(["下载文件", "关闭"]);
+  await click(actions[1]);
+  expect(rpc.mock.calls.some(([op]) => op === "job_start")).toBe(false);
+  expect(ui.container.querySelector(".remote-preview")).toBeNull();
+  expect(JSON.stringify(memory.snapshot())).not.toContain("private.png");
+  await ui.unmount();
+  memory.dispose();
+});
+
+it("scrolls between remote pages by token and releases both active and late previews", async () => {
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(590);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(2274);
+  const memory = new ViewMemory();
+  const original = rpc.getMockImplementation()!;
+  let finish!: (value: unknown) => void;
+  const tokens: string[] = [];
+  rpc.mockImplementation(async (op, args: any) => {
+    if (op === "remote_list" && args.path === "projects/deep/")
+      return list(["report.pdf"], args.path);
+    if (op === "remote_preview") {
+      tokens.push(args.token);
+      if (tokens.length > 1)
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      return {
+        kind: "pdf",
+        token: tokens[0],
+        inline: "first",
+        metadata: { Pages: 2 },
+      };
+    }
+    if (op === "remote_preview_page") return { inline: "second" };
+    if (op === "remote_preview_close") return {};
+    return original(op, args);
+  });
+  const ui = await mount(providers(memory, <RemoteStoragePage />));
+  await openDeep(ui.container);
+  await click(button(ui.container, "report.pdf"));
+  const modal = ui.container.querySelector(".remote-preview")!;
+  const box = modal.querySelector<HTMLElement>(".pdf-page-content")!;
+  expect(modal.querySelector(".pdf-page-controls span")?.textContent).toBe(
+    "1 / 2",
+  );
+  await act(async () => {
+    box.scrollTop = 1160;
+    box.dispatchEvent(new Event("scroll"));
+  });
+  await settle();
+  expect(modal.querySelector(".pdf-page-controls span")?.textContent).toBe(
+    "2 / 2",
+  );
+  expect(rpc).toHaveBeenCalledWith("remote_preview_page", {
+    token: tokens[0],
+    page: 2,
+  });
+  expect(modal.querySelector('img[alt="第 2 页"]')?.getAttribute("src")).toBe(
+    "second",
+  );
+  await click(button(modal, "上一页"));
+  expect(modal.querySelector(".pdf-page-controls span")?.textContent).toBe(
+    "1 / 2",
+  );
+  expect(
+    rpc.mock.calls.filter(([op]) => op === "remote_preview_page"),
+  ).toHaveLength(1);
+  expect(modal.textContent).not.toContain("在系统应用中打开");
+  await click(button(modal, "关闭"));
+  expect(rpc).toHaveBeenCalledWith("remote_preview_close", {
+    token: tokens[0],
+  });
+  await click(button(ui.container, "预览 report.pdf"));
+  await ui.unmount();
+  expect(rpc).toHaveBeenCalledWith("remote_preview_close", {
+    token: tokens[1],
+  });
+  rpc.mockClear();
+  finish({ token: tokens[1] });
+  await settle();
+  expect(rpc).toHaveBeenCalledWith("remote_preview_close", {
+    token: tokens[1],
+  });
   memory.dispose();
 });

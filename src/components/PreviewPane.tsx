@@ -420,6 +420,11 @@ export function Peek({
             </div>
           )}
         </div>
+        <footer>
+          <Button tone="primary" onClick={close}>
+            {t("关闭")}
+          </Button>
+        </footer>
         <IconButton
           className="peek-prev"
           label={t("上一项")}
@@ -452,20 +457,19 @@ function PdfPages({ entry, first }: { entry: Entry; first: PreviewData }) {
         : request<PreviewData>("preview", { path: entry.path, page }),
     [entry.path, page, first],
   );
+  const src =
+    load.data?.inline ||
+    (load.data?.thumbnail && mediaUrl(load.data.thumbnail));
   return (
     <div className="pdf-pages">
-      <div className="pdf-page-content">
+      <div key={page} className="pdf-page-content">
         {load.loading ? (
           <Loading />
-        ) : load.data?.thumbnail ? (
-          <img
-            className="preview-image"
-            src={mediaUrl(load.data.thumbnail)}
-            alt={`Page ${page}`}
-          />
+        ) : src ? (
+          <img className="preview-image" src={src} alt={t("第 {0} 页", page)} />
         ) : (
           <ErrorState
-            error={load.error || first.warning || t("无法读取 PDF 页面")}
+            error={t(load.error || first.warning || "无法读取 PDF 页面")}
           />
         )}
       </div>

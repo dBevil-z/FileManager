@@ -2,6 +2,12 @@
 
 [English](verification.md) · [简体中文](verification.zh-CN.md)
 
+## 0.2.12 NAS and remote files · 2026-12-29
+
+Local checks passed 229 frontend tests, 170 Rust tests and six release-script tests, including the 100,000-file paging benchmark and four SMB tests. A local Docker NAS exercised account changes, read-only access, file transfers and sync conflicts. Disposable containers covered interrupted permission updates and parity damage.
+
+An isolated Ubuntu 24.04 X11 session covered the native connection editor, NAS management, column selection, Ctrl-drag copy, cancelled drags and moves. Source and destination files were checked after each operation. Cross-application and Wayland drag workflows remain unverified. See the [remote storage guide](remote-storage.md) for setup and limits.
+
 ## 0.2.11 Advanced Search · 2026-12-26
 
 Local checks passed 178 frontend tests, 150 Rust tests and six release-script tests. The default suite skips package signatures, public upgrade and the separate directory pagination benchmark. Isolated native WebKit and browser sessions covered fallback scans, a separate plocate index, workspace scope, return from reveal, history clearing and the 200,000-item traversal limit. [Measurements and remaining checks](advanced-search.md#local-workload)

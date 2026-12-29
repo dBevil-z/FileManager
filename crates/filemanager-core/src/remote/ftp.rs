@@ -1,5 +1,7 @@
 use super::{
-    CHUNK, Listing, check_cancel, check_size, cleanup_message, deadline, name, parent,
+    CHUNK, Listing, check_cancel, check_size, cleanup_message, deadline, name,
+    pagination::{self, Step},
+    parent,
     profile::{Config, Provider, Secret},
     progress, source_unchanged, tls_config,
 };
@@ -44,6 +46,47 @@ fn message(e: FtpError) -> String {
 fn unsupported(e: &FtpError) -> bool {
     matches!(e, FtpError::UnexpectedResponse(r)
         if matches!(r.status, Status::BadCommand | Status::NotImplemented | Status::NotImplementedParameter))
+}
+
+fn parse_entry(dir: &str, line: &str, mlsd: bool) -> Option<Step> {
+    let (parsed, original_name, has_size, has_modified) = if mlsd {
+        // suppaftp splits names on semicolons and defaults missing metadata to zero.
+        let Some((facts, name)) = line.split_once("; ") else {
+            return Some(Step::Skipped);
+        };
+        let has = |field| {
+            facts.split(';').any(|fact| {
+                fact.split_once('=')
+                    .is_some_and(|(key, _)| key.eq_ignore_ascii_case(field))
+            })
+        };
+        (
+            ListParser::parse_mlsd(&format!("{facts}; _")),
+            Some(name),
+            has("size"),
+            has("modify"),
+        )
+    } else {
+        (line.parse(), None, true, true)
+    };
+    let Ok(entry) = parsed else {
+        return Some(Step::Skipped);
+    };
+    let name = original_name.unwrap_or_else(|| entry.name());
+    if matches!(name, "." | "..") {
+        return None;
+    }
+    if !(entry.is_directory() || entry.is_file()) {
+        return Some(Step::Skipped);
+    }
+    Some(pagination::entry(
+        dir,
+        name,
+        entry.is_directory(),
+        has_size.then_some(entry.size() as u64),
+        has_modified
+            .then(|| chrono::DateTime::<chrono::Utc>::from(entry.modified()).timestamp_millis()),
+    ))
 }
 
 impl Client {
@@ -179,6 +222,7 @@ impl Client {
             let mut result = Listing::default();
             let mut seen = 0;
             loop {
+                check_cancel()?;
                 let mut line = Vec::new();
                 let count = (&mut data)
                     .take(MAX_LIST_LINE + 1)
@@ -209,41 +253,15 @@ impl Client {
                     return Ok(result);
                 }
                 seen += 1;
-                let (parsed, original_name) = if mlsd {
-                    // The list parser treats semicolons in a name as fact delimiters.
-                    // Parse only the metadata and keep the name exactly as sent.
-                    let Some((facts, name)) = line.split_once("; ") else {
-                        result.skipped += 1;
+                match parse_entry(dir, line, mlsd) {
+                    Some(Step::Entry(entry)) => result.retain_entry(entry),
+                    Some(Step::Skipped) => result.skipped += 1,
+                    None => {
+                        seen -= 1;
                         continue;
-                    };
-                    (ListParser::parse_mlsd(&format!("{facts}; _")), Some(name))
-                } else {
-                    (line.parse(), None)
-                };
-                match parsed {
-                    Ok(entry) => {
-                        let name = original_name.unwrap_or_else(|| entry.name());
-                        if matches!(name, "." | "..") {
-                            seen -= 1;
-                            continue;
-                        }
-                        if !(entry.is_directory() || entry.is_file()) {
-                            result.skipped += 1;
-                            continue;
-                        }
-                        let modified = chrono::DateTime::<chrono::Utc>::from(entry.modified())
-                            .timestamp_millis();
-                        result.push(
-                            dir,
-                            name,
-                            entry.is_directory(),
-                            Some(entry.size() as u64),
-                            Some(modified),
-                        );
                     }
-                    _ => result.skipped += 1,
                 }
-                if limit == 1 && seen > 0 {
+                if result.truncated || limit == 1 {
                     return Ok(result);
                 }
             }
@@ -378,10 +396,17 @@ impl Client {
         }
     }
 
-    pub async fn download(&mut self, path: &str, target: &mut File) -> Result<u64> {
+    pub async fn download(
+        &mut self,
+        path: &str,
+        target: &mut File,
+        mode: super::ReadMode,
+    ) -> Result<u64> {
         let size = deadline(async { self.stream.size(path).await.map_err(message) }).await? as u64;
-        let mut data =
-            deadline(async { self.stream.retr_as_stream(path).await.map_err(message) }).await?;
+        let prefix = mode.prefix(size)?;
+        let mut data = deadline(async { self.stream.retr_as_stream(path).await.map_err(message) })
+            .await?
+            .take(prefix.unwrap_or(u64::MAX));
         progress(path, 0, size);
         let mut received = 0;
         let mut buf = vec![0; CHUNK];
@@ -397,6 +422,11 @@ impl Client {
             }
             target.write_all(&buf[..n]).map_err(err)?;
             progress(path, received, size);
+        }
+        // A partial RETR ends with this preview's connection, without a completion reply.
+        if let Some(limit) = prefix {
+            check_size(received, limit)?;
+            return Ok(received);
         }
         deadline(async {
             self.stream
@@ -418,7 +448,7 @@ pub(super) struct Reader {
 }
 
 impl Reader {
-    pub async fn next(&mut self) -> Result<Option<super::pagination::Step>> {
+    pub async fn next(&mut self) -> Result<Option<Step>> {
         deadline(async {
             loop {
                 let Some(data) = self.data.as_mut() else {
@@ -442,45 +472,36 @@ impl Reader {
                     return Err("FTP 目录中存在过长的条目".into());
                 }
                 let Ok(line) = std::str::from_utf8(&line) else {
-                    return Ok(Some(super::pagination::Step::Skipped));
+                    return Ok(Some(Step::Skipped));
                 };
                 let line = line.trim_end_matches(['\r', '\n']);
                 if line.is_empty() || (!self.mlsd && line.starts_with("total ")) {
                     continue;
                 }
-                let (parsed, original_name) = if self.mlsd {
-                    let Some((facts, name)) = line.split_once("; ") else {
-                        return Ok(Some(super::pagination::Step::Skipped));
-                    };
-                    (ListParser::parse_mlsd(&format!("{facts}; _")), Some(name))
-                } else {
-                    (line.parse(), None)
-                };
-                return Ok(Some(match parsed {
-                    Ok(entry) => {
-                        let name = original_name.unwrap_or_else(|| entry.name());
-                        if matches!(name, "." | "..") {
-                            continue;
-                        }
-                        if entry.is_directory() || entry.is_file() {
-                            super::pagination::entry(
-                                &self.path,
-                                name,
-                                entry.is_directory(),
-                                Some(entry.size() as u64),
-                                Some(
-                                    chrono::DateTime::<chrono::Utc>::from(entry.modified())
-                                        .timestamp_millis(),
-                                ),
-                            )
-                        } else {
-                            super::pagination::Step::Skipped
-                        }
-                    }
-                    Err(_) => super::pagination::Step::Skipped,
-                }));
+                if let Some(step) = parse_entry(&self.path, line, self.mlsd) {
+                    return Ok(Some(step));
+                }
             }
         })
         .await
     }
+}
+
+#[test]
+fn listing_distinguishes_unknown_mlsd_size_from_empty_files() {
+    let file = |line: &str, mlsd| match parse_entry("", line, mlsd) {
+        Some(Step::Entry(entry)) => entry,
+        _ => panic!("expected entry"),
+    };
+    let missing = file("type=file;modify=20260101000000; report;size=12.txt", true);
+    assert_eq!(missing.size, None);
+    assert!(missing.modified.is_some());
+    assert_eq!(file("type=file;size=1; no-date", true).modified, None);
+    assert_eq!(missing.name, "report;size=12.txt");
+    assert_eq!(file("type=file;Size=0; empty.txt", true).size, Some(0));
+    assert_eq!(file("type=file;size=9; known.txt", true).size, Some(9));
+    assert_eq!(
+        file("-rw-r--r-- 1 user group 12 Nov 5 13:46 file.txt", false).size,
+        Some(12)
+    );
 }

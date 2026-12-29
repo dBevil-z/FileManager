@@ -1,0 +1,91 @@
+.modal.nas-panel {
+  width: 610px;
+  font-size: 12px;
+}
+.nas-panel h2 {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.nas-panel h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.nas-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nas-refresh {
+  margin-left: auto;
+}
+.nas-volumes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+  margin: 10px 0 8px;
+}
+.nas-volumes > div {
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 14px;
+}
+.nas-volumes svg {
+  color: var(--accent);
+}
+.nas-capacity {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 11px;
+}
+.nas-volumes progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 12px 0 8px;
+  accent-color: var(--accent);
+}
+.nas-note {
+  font-size: 11px;
+  color: var(--text-2);
+  line-height: 1.65;
+  margin-top: 3px;
+}
+.nas-parity {
+  margin: 18px 0 20px;
+  flex-wrap: wrap;
+}
+.nas-parity > .flex-1 {
+  min-width: min(210px, 100%);
+}
+.nas-accounts {
+  border-top: 1px solid var(--line-strong);
+  padding: 18px 0 10px;
+}
+.nas-account {
+  min-height: 40px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.nas-account > svg {
+  color: var(--muted);
+}
+.nas-enabled {
+  color: var(--success);
+}
+.nas-buttons {
+  display: flex;
+  width: 56px;
+}
+.nas-editor {
+  display: grid;
+  gap: 16px;
+}
+.nas-editor .field {
+  margin: 0;
+}
+.nas-editor .connection-password input {
+  width: 100%;
+  padding-right: 40px;
+}

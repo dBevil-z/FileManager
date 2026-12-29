@@ -5,6 +5,7 @@ export type PreviewData = {
   entry?: Entry;
   kind?: string;
   thumbnail?: string;
+  inline?: string;
   media?: string;
   mime?: string;
   metadata?: Record<string, unknown>;

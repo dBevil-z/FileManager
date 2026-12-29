@@ -99,7 +99,9 @@ pub(super) fn differences<K: Ord + Clone + AsRef<Path>>(
                 (None, Some(_)) => "remote_only",
                 (Some(l), Some(r)) if l.kind != r.kind => "type_conflict",
                 (Some(l), Some(_)) if l.kind == "directory" => "directory",
-                (Some(l), Some(r)) if l.size != r.size => "size_differs",
+                (Some(l), Some(r)) if l.size.zip(r.size).is_some_and(|(a, b)| a != b) => {
+                    "size_differs"
+                }
                 (Some(l), Some(r))
                     if l.modified
                         .zip(r.modified)
@@ -248,6 +250,30 @@ pub(crate) fn apply(core: &Core, args: &Value) -> Result<Value> {
         scan_local(&root)?,
         block(scan_remote(core, &config, &secret, &path))?,
     );
+    if upload && matches!(config.provider, profile::Provider::Smb { .. }) {
+        // Sync selects files only. Check implicit parents before creating any of them.
+        let mut targets = HashMap::new();
+        for file in &selected {
+            let mut name = file.as_str();
+            while !name.is_empty() {
+                if let Some(previous) = targets.insert(name.to_lowercase(), name) {
+                    if previous != name {
+                        return Err("所选项目存在同名目标，请分开传输".into());
+                    }
+                    break;
+                }
+                name = super::parent(name).trim_end_matches('/');
+            }
+        }
+        if fresh.iter().any(|entry| {
+            entry.remote.is_some()
+                && targets
+                    .get(&entry.path.to_lowercase())
+                    .is_some_and(|name| *name != entry.path)
+        }) {
+            return Err("NAS 上已有仅大小写不同的同名项目，请检查后重新扫描".into());
+        }
+    }
     let mut files = Vec::with_capacity(selected.len());
     for entry in fresh.iter().filter(|entry| selected.contains(&entry.path)) {
         let snapshot = source_only(entry, upload)
@@ -330,6 +356,12 @@ mod tests {
             remote.insert(name.into(), r);
         }
         local.insert("only-here".into(), snapshot("file", 1, 0));
+        local.insert("unknown".into(), snapshot("file", 1, 0));
+        let mut unknown = snapshot("file", 0, 0);
+        unknown.size = None;
+        remote.insert("unknown".into(), unknown.clone());
+        local.insert("time-only".into(), snapshot("file", 1, 5000));
+        remote.insert("time-only".into(), unknown);
         local.insert("conflict/child".into(), snapshot("file", 1, 0));
         remote.insert("only-there".into(), snapshot("file", 1, 0));
         let statuses: BTreeMap<_, _> = differences(local, remote)
@@ -337,6 +369,8 @@ mod tests {
             .map(|e| (e.path, e.status))
             .collect();
         assert_eq!(statuses["same"], "unverified");
+        assert_eq!(statuses["unknown"], "unverified");
+        assert_eq!(statuses["time-only"], "metadata_differs");
         assert_eq!(statuses["changed"], "size_differs");
         assert_eq!(statuses["time"], "metadata_differs");
         assert_eq!(statuses["conflict"], "type_conflict");

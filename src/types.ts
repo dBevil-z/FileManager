@@ -209,6 +209,8 @@ export type Job = {
   result?: unknown;
   result_expired?: boolean;
   created?: number;
+  finished_at?: number;
+  remote_write?: { id: string; bucket: string | null };
   details?: Partial<
     Record<
       | "first_path"

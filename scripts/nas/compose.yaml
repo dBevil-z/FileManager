@@ -1,0 +1,20 @@
+name: fileos-nas
+services:
+  samba:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:14445:445"
+    volumes:
+      - data:/srv/fileos
+      - parity:/srv/parity
+      - state:/var/lib/fileos
+    secrets:
+      - password
+secrets:
+  password:
+    file: ./password
+volumes:
+  data:
+  parity:
+  state:

@@ -7,6 +7,13 @@ import { desktop, errorText, native, request } from "../api";
 import { useAsync } from "../hooks/useAsync";
 import type { Entry } from "../types";
 import { basename } from "../lib/files";
+import {
+  startFileDrag,
+  webDropPaths,
+  nativeDropTarget,
+  leaveDropTarget,
+  highlightNativeDropTarget,
+} from "../lib/drag";
 import { FileIcon, GlassFolder } from "../components/FileIcon";
 import { Button, IconButton } from "../components/ui";
 import { ArchiveDialog } from "../components/ArchiveDialog";
@@ -24,7 +31,6 @@ export function Shelf({
         .filter((p) => !["root", "home", "music"].includes(p.id))
         .slice(0, 6)
         .map((p) => p.path);
-  const [dragPaths, setDragPaths] = useState<string[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [sharing, setSharing] = useState(false);
 
@@ -115,17 +121,21 @@ export function Shelf({
       const win = getCurrentWindow();
       const scale = await win.scaleFactor();
       return win.onDragDropEvent((e) => {
-        if (e.payload.type === "drop") {
-          const target = document
-            .elementFromPoint(
-              e.payload.position.x / scale,
-              e.payload.position.y / scale,
-            )
-            ?.closest<HTMLElement>("[data-shelf-path]");
-          if (target?.dataset.shelfPath)
-            void send(target.dataset.shelfPath, e.payload.paths);
-          else void addHolding(e.payload.paths);
+        if (e.payload.type === "leave" || document.querySelector(".modal")) {
+          highlightNativeDropTarget(null);
+          return;
         }
+        const hit = nativeDropTarget(e.payload.position, scale);
+        const target = hit?.closest<HTMLElement>("[data-shelf-path]");
+        if (e.payload.type !== "drop") {
+          highlightNativeDropTarget(target ?? null);
+          return;
+        }
+        highlightNativeDropTarget(null);
+        if (!hit?.closest(".shelf-window") || !e.payload.paths.length) return;
+        if (target?.dataset.shelfPath)
+          void send(target.dataset.shelfPath, e.payload.paths);
+        else void addHolding(e.payload.paths);
       });
     })()
       .then((fn) => {
@@ -136,17 +146,9 @@ export function Shelf({
     return () => {
       alive = false;
       off?.();
+      highlightNativeDropTarget(null);
     };
   }, [standalone, app.catalog.holding.join("\0")]);
-  function getPaths(e: React.DragEvent) {
-    try {
-      return JSON.parse(
-        e.dataTransfer.getData("application/x-filemanager-paths"),
-      ) as string[];
-    } catch {
-      return dragPaths;
-    }
-  }
   const content = (
     <section className={`shelf-window ${standalone ? "shelf-standalone" : ""}`}>
       <header data-tauri-drag-region>
@@ -184,15 +186,21 @@ export function Shelf({
             key={path}
             onClick={() => void send(path, shortcutPaths)}
             onDragOver={(e) => {
+              if (native) return;
               e.preventDefault();
+              e.dataTransfer.dropEffect = e.altKey ? "move" : "copy";
               e.currentTarget.classList.add("drop-target");
             }}
-            onDragLeave={(e) => e.currentTarget.classList.remove("drop-target")}
+            onDragLeave={(e) => {
+              if (!native) leaveDropTarget(e);
+            }}
             onDrop={(e) => {
               e.preventDefault();
               e.stopPropagation();
+              if (native) return;
               e.currentTarget.classList.remove("drop-target");
-              void send(path, getPaths(e), e.altKey);
+              const paths = webDropPaths(e);
+              if (paths.length) void send(path, paths, e.altKey);
             }}
           >
             <kbd>{i + 1}</kbd>
@@ -273,10 +281,16 @@ export function Shelf({
       </div>
       <div
         className="shelf-holding"
-        onDragOver={(e) => e.preventDefault()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (native) return;
+          e.dataTransfer.dropEffect = "copy";
+        }}
         onDrop={(e) => {
           e.preventDefault();
-          void addHolding(getPaths(e));
+          if (native) return;
+          const paths = webDropPaths(e);
+          if (paths.length) void addHolding(paths);
         }}
       >
         {files.data?.length ? (
@@ -293,22 +307,7 @@ export function Shelf({
                 const paths = selectedPaths.includes(path)
                   ? selectedPaths
                   : [path];
-                setDragPaths(paths);
-                if (native) {
-                  e.preventDefault();
-                  void desktop("drag_files", { paths });
-                } else {
-                  e.dataTransfer.setData(
-                    "application/x-filemanager-paths",
-                    JSON.stringify(paths),
-                  );
-                  e.dataTransfer.setData(
-                    "text/uri-list",
-                    paths
-                      .map((item) => `file://${encodeURI(item)}`)
-                      .join("\r\n"),
-                  );
-                }
+                startFileDrag(e, paths, "copy", app.notify);
               }}
               title={path}
             >
@@ -352,7 +351,11 @@ export function Shelf({
       <footer>
         <span>{t("文件保留在原位置")}</span>
         <div className="flex-1" />
-        <span>{t("1–9 复制到目录 · Alt 拖动移动 · Esc 关闭")}</span>
+        <span>
+          {native
+            ? t("1–9 复制到目录 · Alt+1–9 移动 · Esc 关闭")
+            : t("1–9 复制到目录 · Alt 拖动移动 · Esc 关闭")}
+        </span>
       </footer>
     </section>
   );
