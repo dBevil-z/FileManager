@@ -142,6 +142,27 @@ it("uses native motion events to keep the highlighted folder identical to the dr
   expect(folder.classList.contains("drop-target")).toBe(false);
 });
 
+it("highlights the sidebar folder and copies external drops onto its children outside the browser", async () => {
+  session = { page: { type: "places" } };
+  dragState.paths = [];
+  const ui = await mount(<App />);
+  expect(ui.container.querySelector(".places-page")).not.toBeNull();
+  const destination = "/home/demo/Documents";
+  const folder = ui.container.querySelector(
+    `.sidebar [data-drop-path="${destination}"]`,
+  )!;
+  hitTestAtDrop(folder.querySelector("svg"));
+  await nativeDrop(undefined, "enter");
+  expect(folder.classList.contains("drop-target")).toBe(true);
+  hitTestAtDrop(folder.querySelector("span"));
+  await nativeDrop(undefined, "over");
+  expect(folder.classList.contains("drop-target")).toBe(true);
+  expect(operation()).toBeUndefined();
+  await nativeDrop();
+  expect(folder.classList.contains("drop-target")).toBe(false);
+  expect(operation()).toMatchObject({ kind: "copy", paths, destination });
+});
+
 async function drag(source: Element, ctrlKey = false) {
   const event = new MouseEvent("dragstart", {
     bubbles: true,
@@ -391,9 +412,11 @@ it("moves Shelf items with Alt+number and ignores native drops over a modal", as
   );
   const target = ui.container.querySelector<HTMLElement>("[data-shelf-path]")!;
   await act(async () =>
-    document.body.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "1", altKey: true, bubbles: true }),
-    ),
+    ui.container
+      .querySelector(".holding-item input")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "1", altKey: true, bubbles: true }),
+      ),
   );
   expect(app.operate).toHaveBeenCalledWith(
     "move",
@@ -407,4 +430,57 @@ it("moves Shelf items with Alt+number and ignores native drops over a modal", as
   await nativeDrop();
   expect(app.updateCatalog).not.toHaveBeenCalled();
   expect(app.operate).toHaveBeenCalledTimes(1);
+});
+
+it.each(["ancestor", "tab"])(
+  "drops onto the explicit %s without activating a different tab",
+  async (kind) => {
+    const dest = kind === "ancestor" ? "/home/demo" : "/tmp/other";
+    session = {
+      page: { type: "folder", path: root },
+      activeTab: "active",
+      folderTabs: [
+        { id: "active", path: root },
+        { id: "other", path: "/tmp/other" },
+      ],
+    };
+    const { container } = await mount(<App />);
+    const target = container.querySelector(
+      `.folder-toolbar [data-drop-path="${dest}"],.folder-tab [data-drop-path="${dest}"]`,
+    )!;
+    hitTestAtDrop(target.querySelector("span") || target);
+    await nativeDrop(undefined, "over");
+    expect(target.classList.contains("drop-target")).toBe(true);
+    await nativeDrop();
+    expect(operation()).toMatchObject({ destination: dest, kind: "move" });
+    expect(
+      container
+        .querySelector('[role="tab"][aria-selected="true"]')
+        ?.getAttribute("title"),
+    ).toBe(root);
+  },
+);
+
+it("copies or removes selected Shelf references without changing files or dropping newly added items", async () => {
+  const app = appContext();
+  app.catalog = { ...app.catalog, holding: [...paths, root + "/keep.txt"] };
+  vi.mocked(request).mockImplementation(async (_op, args) => ({
+    name: "demo",
+    path: args?.path,
+    kind: "text",
+    extension: "txt",
+  }));
+  const { container } = await mount(
+    providers(new ViewMemory(), <Shelf standalone close={() => {}} />, app),
+  );
+  await click(container.querySelector(".holding-item input"));
+  await click(container.querySelector('[aria-label="复制所选路径"]'));
+  expect(app.saveText).toHaveBeenCalledWith(paths[0]);
+  await click(container.querySelector('[aria-label="移除所选引用"]'));
+  const update = vi.mocked(app.updateCatalog).mock.calls[0][0];
+  expect(
+    update({ ...app.catalog, holding: [...app.catalog.holding, "/new"] })
+      .holding,
+  ).toEqual([root + "/keep.txt", "/new"]);
+  expect(app.operate).not.toHaveBeenCalled();
 });

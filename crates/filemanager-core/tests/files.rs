@@ -381,6 +381,49 @@ fn a_replacement_cannot_remove_another_selected_source_or_its_parent() {
 }
 
 #[test]
+fn explicit_skip_survives_a_disappearing_target_but_global_skip_only_affects_conflicts() {
+    let (t, c) = setup();
+    let dest = t.path().join("dest");
+    fs::create_dir(&dest).unwrap();
+    let source = t.path().join("note");
+    let other = t.path().join("other");
+    let target = dest.join("note");
+    put(&source, "leave in place");
+    put(&other, "move");
+    put(&target, "conflict");
+    let mut args = json!({"kind":"move","paths":[source, other],"destination":dest});
+    let check = call(&c, "operate_check", args.clone());
+    let path = check["conflicts"][0]["source"]["path"].as_str().unwrap();
+    args["resolutions"][path] = json!("skip");
+    args["conflict"] = json!("skip");
+    fs::remove_file(&target).unwrap();
+    assert_eq!(call(&c, "operate", args)["count"], 1);
+    assert!(source.exists() && !target.exists());
+    assert!(!other.exists() && dest.join("other").exists());
+}
+
+#[test]
+fn batch_trash_has_one_recoverable_record_across_a_restart() {
+    let (t, c) = setup();
+    let paths: Vec<_> = (0..64)
+        .map(|i| t.path().join(format!("sample-{i}")))
+        .collect();
+    for path in &paths {
+        put(path, "keep");
+    }
+    let result = call(&c, "operate", json!({"kind":"trash","paths":paths}));
+    assert_eq!(result["count"], paths.len());
+    assert!(paths.iter().all(|p| !p.exists()));
+    let c = Core::with_paths(c.data_dir.clone(), c.home_dir.clone(), c.trash_dir.clone()).unwrap();
+    let restored = call(&c, "undo", json!({"id":result["id"]}));
+    assert_eq!(restored["count"], paths.len());
+    assert_eq!(restored["conflicts"], json!([]));
+    for p in paths {
+        assert_eq!(fs::read_to_string(p).unwrap(), "keep");
+    }
+}
+
+#[test]
 fn replacing_after_the_confirmed_target_changes_is_rejected() {
     let (t, c) = setup();
     let dest = t.path().join("dest");

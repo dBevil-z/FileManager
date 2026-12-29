@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { FolderOpen, RefreshCw } from "lucide-react";
+import {
+  Copy,
+  FolderOpen,
+  FolderSync,
+  ListChecks,
+  RefreshCw,
+} from "lucide-react";
 import { errorText, request } from "../api";
 import {
   Button,
@@ -15,6 +21,7 @@ import { useAsync } from "../hooks/useAsync";
 import { t } from "../i18n";
 import { formatBytes } from "../lib/files";
 import type { Profile } from "./RemoteStorage";
+import "../styles/transfer-dialogs.css";
 
 export type TransferSummary = {
   report_id: string;
@@ -69,6 +76,8 @@ export function TransferReport({
   return (
     <Modal
       title={t("传输逐项结果")}
+      icon={<ListChecks size={16} />}
+      className="transfer-review"
       wide
       onClose={close}
       footer={
@@ -111,17 +120,31 @@ export function TransferReport({
           · {formatBytes(data.data.summary.bytes)}
         </p>
       )}
-      <label className="remote-check">
-        <input
-          type="checkbox"
-          checked={failedOnly}
-          onChange={(e) => {
-            setFailedOnly(e.target.checked);
-            setOffset(0);
-          }}
-        />
-        {t("只看失败项")}
-      </label>
+      <div className="transfer-controls">
+        <label className="remote-check">
+          <input
+            type="checkbox"
+            checked={failedOnly}
+            onChange={(e) => {
+              setFailedOnly(e.target.checked);
+              setOffset(0);
+            }}
+          />
+          {t("只看失败项")}
+        </label>
+        <Button
+          disabled={!data.data?.items.length || data.loading || !!data.error}
+          onClick={() =>
+            data.data &&
+            void app.saveText(
+              data.data.items.map((item) => item.path).join("\n"),
+            )
+          }
+        >
+          <Copy size={14} aria-hidden />
+          {t("复制本页路径")}
+        </Button>
+      </div>
       {data.error ? (
         <ErrorState error={t(data.error)} retry={() => void data.refresh()} />
       ) : data.loading ? (
@@ -129,13 +152,6 @@ export function TransferReport({
       ) : (
         data.data && (
           <>
-            {data.data.count > 100 && (
-              <NumberedPages
-                offset={offset}
-                total={data.data.count}
-                change={setOffset}
-              />
-            )}
             {!data.data.items.length ? (
               <Empty
                 icon={<FolderOpen size={24} aria-hidden="true" />}
@@ -155,7 +171,7 @@ export function TransferReport({
                     {data.data.items.map((entry) => (
                       <tr key={entry.path}>
                         <td title={entry.path}>{entry.path}</td>
-                        <td>
+                        <td data-result={entry.status}>
                           {t(
                             entry.status === "done"
                               ? "已完成"
@@ -230,7 +246,122 @@ const statuses: Record<Status, string> = {
   unsupported: "符号链接或特殊文件",
 };
 
-function NumberedPages({
+type ComparisonRow = {
+  key: string;
+  path: string;
+  eligible: boolean;
+  left: Pick<Snapshot, "kind" | "size"> | null;
+  right: Pick<Snapshot, "kind" | "size"> | null;
+  result: string;
+};
+
+function cell(snapshot: ComparisonRow["left"]) {
+  if (snapshot?.kind === "directory") return t("文件夹");
+  if (snapshot?.kind === "unsupported") return t("不支持");
+  return formatBytes(snapshot?.size);
+}
+
+export function ComparisonTable({
+  rows,
+  columns,
+  chosen,
+  change,
+  disabled,
+}: {
+  rows: ComparisonRow[];
+  columns: [string, string];
+  chosen: string[];
+  change?: (next: string[]) => void;
+  disabled: boolean;
+}) {
+  const eligible = rows.filter((row) => row.eligible).map((row) => row.key);
+  const selected = new Set(chosen);
+  const additions = eligible.filter((key) => !selected.has(key));
+  const hidden =
+    selected.size - rows.filter((row) => selected.has(row.key)).length;
+  const overflow = selected.size + additions.length > 1000;
+  return (
+    <>
+      {change && (
+        <div className="transfer-controls">
+          <span role="status">
+            {t("本页可选 {0} 项", eligible.length)}
+            {hidden > 0 && (
+              <strong> · {t("另有 {0} 项已选但未显示", hidden)}</strong>
+            )}
+            {overflow && <strong> · {t("最多选择 1000 个文件")}</strong>}
+          </span>
+          <Button
+            disabled={disabled || !additions.length || overflow}
+            onClick={() => change([...chosen, ...additions])}
+          >
+            {t("全选本页可用文件")}
+          </Button>
+          <Button
+            disabled={disabled || !chosen.length}
+            onClick={() => change([])}
+          >
+            {t("清除选择")}
+          </Button>
+        </div>
+      )}
+      {!rows.length ? (
+        <p className="muted">{t("没有匹配的项目")}</p>
+      ) : (
+        <div className="remote-table-wrap">
+          <table className="remote-table remote-sync-table">
+            <thead>
+              <tr>
+                <th scope="col">{t("相对路径")}</th>
+                <th scope="col">{columns[0]}</th>
+                <th scope="col">{columns[1]}</th>
+                <th scope="col">{t("比较结果")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const checked = selected.has(row.key);
+                return (
+                  <tr key={row.key} data-selected={checked}>
+                    <td title={row.path}>
+                      {change && row.eligible ? (
+                        <label>
+                          <input
+                            aria-label={t("选择 {0}", row.path)}
+                            type="checkbox"
+                            checked={checked}
+                            disabled={
+                              disabled || (selected.size >= 1000 && !checked)
+                            }
+                            onChange={(event) =>
+                              change(
+                                event.target.checked
+                                  ? [...chosen, row.key]
+                                  : chosen.filter((key) => key !== row.key),
+                              )
+                            }
+                          />
+                          {row.path}
+                        </label>
+                      ) : (
+                        row.path
+                      )}
+                    </td>
+                    <td>{cell(row.left)}</td>
+                    <td>{cell(row.right)}</td>
+                    <td>{row.result}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function NumberedPages({
   offset,
   total,
   change,
@@ -239,6 +370,7 @@ function NumberedPages({
   total: number;
   change: (offset: number) => void;
 }) {
+  if (total <= 100) return null;
   return (
     <div className="remote-pagination">
       <Button
@@ -284,7 +416,6 @@ export function SyncPreview({
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
-  const [settling, setSettling] = useState(false);
   const [chosen, setChosen] = useState<string[]>([]);
   const [applying, setApplying] = useState(false);
   const canTransfer =
@@ -332,11 +463,7 @@ export function SyncPreview({
 
   const job = jobId ? app.jobs.find((j) => j.id === jobId) : undefined;
   const jobStatus = job?.status;
-  const active = Boolean(
-    starting ||
-    settling ||
-    (jobId && (!jobStatus || ["queued", "running"].includes(jobStatus))),
-  );
+  const active = starting || !!jobId;
   const planRef = useRef<string | null>(null);
   const jobRef = useRef<string | null>(null);
   const mounted = useRef(true);
@@ -375,25 +502,25 @@ export function SyncPreview({
       mounted.current = false;
       if (jobRef.current)
         void request("job_cancel", { id: jobRef.current }).catch(() => {});
-      if (planRef.current)
-        void request("remote_sync_close", {
-          id: profile.id,
-          plan_id: planRef.current,
-        }).catch(() => {});
+      releasePlan();
     };
   }, [profile.id]);
   useEffect(() => {
-    if (!jobId || !jobStatus || ["queued", "running"].includes(jobStatus))
+    if (
+      !jobId ||
+      jobRef.current !== jobId ||
+      !jobStatus ||
+      ["queued", "running"].includes(jobStatus)
+    )
       return;
     jobRef.current = null;
-    setSettling(true);
-    let disposed = false;
     void request<{ id: string; error?: string; result?: Summary }[]>("jobs", {
       result_id: jobId,
+      only_requested: true,
     })
       .then((jobs) => {
         const result = jobs.find((j) => j.id === jobId);
-        if (disposed) {
+        if (!mounted.current) {
           if (result?.result?.plan_id)
             void request("remote_sync_close", {
               id: profile.id,
@@ -409,36 +536,38 @@ export function SyncPreview({
             t(result?.error || "扫描已结束，预览结果不可用，请重新扫描"),
           );
       })
-      .catch((e) => !disposed && setError(t(errorText(e))))
-      .finally(() => !disposed && setSettling(false));
-    return () => {
-      disposed = true;
-    };
+      .catch((e) => mounted.current && setError(t(errorText(e))))
+      .finally(() => mounted.current && setJobId(null));
   }, [jobId, jobStatus, profile.id]);
-  async function start() {
-    if (active || !localDir.trim()) return;
-    setStarting(true);
+  function releasePlan() {
+    if (!planRef.current) return;
+    void request("remote_sync_close", {
+      id: profile.id,
+      plan_id: planRef.current,
+    }).catch(() => {});
+    planRef.current = null;
+  }
+  function discardPreview() {
+    releasePlan();
+    setSummary(null);
+    setChosen([]);
     setError("");
+  }
+  async function start() {
+    if (active || applying || !localDir.trim()) return;
+    setStarting(true);
     setOffset(0);
     setStatus("");
     setQuery("");
     setSearch("");
-    if (planRef.current) {
-      void request("remote_sync_close", {
-        id: profile.id,
-        plan_id: planRef.current,
-      }).catch(() => {});
-      planRef.current = null;
-    }
-    setSummary(null);
-    setChosen([]);
+    discardPreview();
     try {
       const result = await request<{ id: string }>("job_start", {
         op: "remote_sync_preview",
         args: { ...conn, path, local_dir: localDir, direction },
       });
       if (!mounted.current) {
-        void request("job_cancel", { id: result.id });
+        void request("job_cancel", { id: result.id }).catch(() => {});
         return;
       }
       jobRef.current = result.id;
@@ -449,20 +578,11 @@ export function SyncPreview({
       if (mounted.current) setStarting(false);
     }
   }
-  function cell(snapshot: Snapshot | null) {
-    return snapshot
-      ? snapshot.kind === "directory"
-        ? t("文件夹")
-        : snapshot.kind === "unsupported"
-          ? t("不支持")
-          : snapshot.size === null
-            ? "—"
-            : formatBytes(snapshot.size)
-      : "—";
-  }
   return (
     <Modal
       title={t("目录同步预览")}
+      icon={<FolderSync size={16} />}
+      className="transfer-review"
       wide
       onClose={() => {
         if (!applying) close();
@@ -475,7 +595,13 @@ export function SyncPreview({
           {canTransfer && currentPreview && !active && (
             <Button
               tone="primary"
-              disabled={!chosen.length || applying}
+              disabled={
+                !chosen.length ||
+                applying ||
+                !page.data ||
+                page.loading ||
+                !!page.error
+              }
               onClick={() => void apply()}
             >
               {t("传输所选（{0}）", chosen.length)}
@@ -483,7 +609,10 @@ export function SyncPreview({
           )}
           {active ? (
             <Button
-              disabled={!jobId}
+              disabled={
+                !jobId ||
+                (!!jobStatus && !["queued", "running"].includes(jobStatus))
+              }
               onClick={() =>
                 void request("job_cancel", { id: jobId }).catch((e) =>
                   setError(t(errorText(e))),
@@ -494,8 +623,8 @@ export function SyncPreview({
             </Button>
           ) : (
             <Button
-              tone="primary"
-              disabled={!localDir.trim()}
+              tone={summary ? "normal" : "primary"}
+              disabled={applying || !localDir.trim()}
               onClick={() => void start()}
             >
               <RefreshCw size={15} aria-hidden="true" />
@@ -518,21 +647,19 @@ export function SyncPreview({
               value={localDir}
               onChange={(e) => {
                 setLocalDir(e.target.value);
-                setSummary(null);
-                setChosen([]);
+                discardPreview();
               }}
               disabled={active || applying}
               placeholder="~/Documents"
             />
             <Button
-              disabled={active}
+              disabled={active || applying}
               onClick={() =>
                 void choose()
                   .then(([value]) => {
                     if (value) {
                       setLocalDir(value);
-                      setSummary(null);
-                      setChosen([]);
+                      discardPreview();
                     }
                   })
                   .catch((e) => setError(t(errorText(e))))
@@ -549,8 +676,7 @@ export function SyncPreview({
             disabled={active || applying}
             onChange={(e) => {
               setDirection(e.target.value as "upload" | "download");
-              setSummary(null);
-              setChosen([]);
+              discardPreview();
             }}
           >
             <option value="upload">{t("本地 → 远程")}</option>
@@ -635,70 +761,25 @@ export function SyncPreview({
           ) : (
             page.data && (
               <>
-                {page.data.count > 100 && (
-                  <NumberedPages
-                    offset={offset}
-                    total={page.data.count}
-                    change={setOffset}
-                  />
-                )}
-                {!page.data.entries.length ? (
-                  <Empty
-                    icon={<FolderOpen size={24} aria-hidden="true" />}
-                    title={t("没有匹配的项目")}
-                  />
-                ) : (
-                  <div className="remote-table-wrap">
-                    <table className="remote-table remote-sync-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">{t("相对路径")}</th>
-                          <th scope="col">{t("本地")}</th>
-                          <th scope="col">{t("远程")}</th>
-                          <th scope="col">{t("比较结果")}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {page.data.entries.map((entry) => (
-                          <tr key={entry.path}>
-                            <td title={entry.path}>
-                              {canTransfer &&
-                                (summary.direction === "upload"
-                                  ? entry.status === "local_only" &&
-                                    entry.local?.kind === "file"
-                                  : entry.status === "remote_only" &&
-                                    entry.remote?.kind === "file") && (
-                                  <input
-                                    aria-label={t("选择 {0}", entry.path)}
-                                    type="checkbox"
-                                    checked={chosen.includes(entry.path)}
-                                    disabled={
-                                      applying ||
-                                      (chosen.length >= 1000 &&
-                                        !chosen.includes(entry.path))
-                                    }
-                                    onChange={(event) =>
-                                      setChosen((old) =>
-                                        event.target.checked
-                                          ? [...old, entry.path]
-                                          : old.filter(
-                                              (item) => item !== entry.path,
-                                            ),
-                                      )
-                                    }
-                                  />
-                                )}{" "}
-                              {entry.path}
-                            </td>
-                            <td>{cell(entry.local)}</td>
-                            <td>{cell(entry.remote)}</td>
-                            <td>{t(statuses[entry.status])}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                <ComparisonTable
+                  columns={[t("本地"), t("远程")]}
+                  rows={page.data.entries.map((entry) => ({
+                    key: entry.path,
+                    path: entry.path,
+                    left: entry.local,
+                    right: entry.remote,
+                    result: t(statuses[entry.status]),
+                    eligible:
+                      summary.direction === "upload"
+                        ? entry.status === "local_only" &&
+                          entry.local?.kind === "file"
+                        : entry.status === "remote_only" &&
+                          entry.remote?.kind === "file",
+                  }))}
+                  chosen={chosen}
+                  change={canTransfer ? setChosen : undefined}
+                  disabled={applying}
+                />
                 <NumberedPages
                   offset={offset}
                   total={page.data.count}

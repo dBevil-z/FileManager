@@ -168,8 +168,11 @@ pub fn desktop(core: &Core, args: &Value) -> Result<Value> {
     }
     if action == "open_url" {
         let url = url::Url::parse(str_arg(args, "url")?).map_err(err)?;
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err("只支持 HTTP 和 HTTPS 链接".into());
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("请使用不含账号和密码的 HTTP 或 HTTPS 链接。".into());
         }
         return launch("xdg-open", &[OsString::from(url.as_str())]);
     }

@@ -13,6 +13,19 @@ pnpm install --frozen-lockfile
 pnpm desktop
 ```
 
+## Clean local builds
+
+After builds and tests finish, check that the installed copy is running and quit any app launched from `target/debug`. Run the first command to preview paths and disk usage. The second removes the listed outputs.
+
+```bash
+pnpm clean:build
+pnpm clean:build --apply
+```
+
+Alternatively, run `python3 scripts/clean_build.py` with the same optional `--apply` flag. Cleanup targets debug executables, intermediate Cargo outputs for debug and release, and Vite's `dist/index.html` and `dist/assets` in this checkout. It keeps `target/release/filemanager`, bundles, the user installation, databases, backups, dependency downloads and other projects. It stops on busy Cargo locks, redirected output directories or nested mounts. Keep builds, packaging and tests idle during cleanup.
+
+The next build recompiles dependencies. For a one-off session, `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=1 pnpm desktop` reduces incremental cache and debug information.
+
 ## Checks
 
 ```bash

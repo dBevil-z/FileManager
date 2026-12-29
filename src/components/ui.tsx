@@ -13,6 +13,9 @@ import {
 import {
   X,
   LoaderCircle,
+  Maximize2,
+  Minimize2,
+  PanelsTopLeft,
   AlertCircle,
   ChevronDown,
   ChevronRight,
@@ -103,6 +106,7 @@ export function Modal({
   children,
   onClose,
   wide = false,
+  icon,
   footer,
   className,
 }: {
@@ -110,53 +114,71 @@ export function Modal({
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  icon?: ReactNode;
   footer?: ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [previous] = useState(() => document.activeElement);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement;
-    const k = (e: KeyboardEvent) => {
-      if (ref.current !== [...document.querySelectorAll(".modal")].at(-1))
-        return;
+    const dialog = ref.current!;
+    const top = () =>
+      dialog === [...document.querySelectorAll(".modal")].at(-1);
+    const visible = (el: HTMLElement) =>
+      el.tabIndex >= 0 &&
+      !el.matches(":disabled") &&
+      !el.closest("[hidden],[inert],details:not([open]) > :not(summary)") &&
+      (el.checkVisibility
+        ? el.checkVisibility({ visibilityProperty: true })
+        : getComputedStyle(el).display !== "none");
+    const key = (e: KeyboardEvent) => {
+      if (!top() || e.isComposing || e.defaultPrevented) return;
       if (e.key === "Escape") {
+        if (dialog.querySelector('[role="menu"]')) return;
+        e.preventDefault();
         e.stopPropagation();
         closeRef.current();
       }
-      if (e.key === "Tab") {
-        const els = ref.current?.querySelectorAll<HTMLElement>(
-          'button:not(:disabled),input,textarea,select,[tabindex="0"]',
-        );
-        if (!els?.length) return;
-        const first = els[0],
-          last = els[els.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
+      if (e.key !== "Tab") return;
+      const els = [
+        ...dialog.querySelectorAll<HTMLElement>(
+          "a[href],button,input:not([type=hidden]),textarea,select,summary,[tabindex]",
+        ),
+      ].filter(visible);
+      const index = els.indexOf(document.activeElement as HTMLElement);
+      if (index < 0 || (e.shiftKey ? index === 0 : index === els.length - 1)) {
+        e.preventDefault();
+        els.at(e.shiftKey ? -1 : 0)?.focus();
       }
     };
-    window.addEventListener("keydown", k, true);
-    const localValue = window.setTimeout(
-      () =>
-        (
-          ref.current?.querySelector<HTMLElement>("[autofocus]") ||
-          ref.current?.querySelector<HTMLElement>("input,textarea,select") ||
-          ref.current?.querySelector<HTMLElement>("button")
-        )?.focus(),
-      40,
-    );
+    window.addEventListener("keydown", key, true);
+    if (top() && !dialog.contains(document.activeElement)) {
+      const els = [
+        ...dialog.querySelectorAll<HTMLElement>(
+          "[autofocus],input:not([type=hidden]),textarea,select",
+        ),
+      ].filter(visible);
+      (
+        els.find((el) => el.hasAttribute("autofocus")) ??
+        els.find((el) => el.matches("input,textarea,select")) ??
+        dialog.querySelector<HTMLElement>("header button:last-child")
+      )?.focus({ preventScroll: true });
+    }
     return () => {
-      window.clearTimeout(localValue);
-      window.removeEventListener("keydown", k, true);
-      previous?.focus();
+      window.removeEventListener("keydown", key, true);
+      if (
+        previous instanceof HTMLElement &&
+        previous.isConnected &&
+        (!document.querySelector(".modal") ||
+          previous.closest(".modal") ===
+            [...document.querySelectorAll(".modal")].at(-1))
+      )
+        previous.focus({ preventScroll: true });
     };
-  }, []);
+  }, [previous]);
   return (
     <div
       className="modal-backdrop"
@@ -168,13 +190,30 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={["modal", wide && "wide", className]
+        className={["modal", wide && "wide", expanded && "expanded", className]
           .filter(Boolean)
           .join(" ")}
         ref={ref}
       >
         <header>
-          <h2>{title}</h2>
+          <span className="dialog-mark" aria-hidden="true">
+            {icon ?? <PanelsTopLeft size={16} />}
+          </span>
+          <h2
+            title={title}
+            onDoubleClick={wide ? () => setExpanded((v) => !v) : undefined}
+          >
+            {title}
+          </h2>
+          {wide && (
+            <IconButton
+              label={t(expanded ? "还原窗口大小" : "展开对话框")}
+              aria-pressed={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            </IconButton>
+          )}
           <IconButton label={t("关闭")} onClick={onClose}>
             <X size={17} />
           </IconButton>
@@ -194,8 +233,10 @@ export type MenuItem = {
   action?: () => void;
   separator?: boolean;
   children?: MenuItem[];
+  quick?: boolean;
 };
 export function Menu({
+  heading,
   items,
   x,
   y,
@@ -203,6 +244,7 @@ export function Menu({
   autoFocus = false,
   anchorLeft,
 }: {
+  heading?: string;
   items: MenuItem[];
   x: number;
   y: number;
@@ -251,7 +293,8 @@ export function Menu({
     <div
       role="menu"
       ref={ref}
-      className="context-menu"
+      aria-label={heading}
+      className={heading ? "context-menu file-actions-menu" : "context-menu"}
       style={{ left: x, top: y }}
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
@@ -260,11 +303,29 @@ export function Menu({
           e.target.closest('[role="menu"]') !== ref.current
         )
           return;
+        const quick = (e.target as HTMLElement).closest("[data-quick]");
+        if (quick && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          e.preventDefault();
+          const next =
+            e.key === "ArrowLeft"
+              ? quick.previousElementSibling
+              : quick.nextElementSibling;
+          if (
+            next instanceof HTMLButtonElement &&
+            next.hasAttribute("data-quick")
+          )
+            next.focus();
+          return;
+        }
         if (e.key === "ArrowLeft" && autoFocus) {
           e.preventDefault();
           close();
         }
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (
+          e.key === "ArrowDown" ||
+          e.key === "ArrowUp" ||
+          (heading && ["Home", "End", "Tab"].includes(e.key))
+        ) {
           e.preventDefault();
           const buttons = [
             ...ref.current!.querySelectorAll<HTMLButtonElement>(
@@ -274,13 +335,23 @@ export function Menu({
           const index = buttons.indexOf(
             document.activeElement as HTMLButtonElement,
           );
+          const forward =
+            e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey);
           buttons[
-            (index + (e.key === "ArrowDown" ? 1 : buttons.length - 1)) %
-              buttons.length
+            e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? buttons.length - 1
+                : (index + (forward ? 1 : buttons.length - 1)) % buttons.length
           ]?.focus();
         }
       }}
     >
+      {heading && (
+        <div className="file-actions-heading" title={heading}>
+          {heading}
+        </div>
+      )}
       {items.map((item, i) =>
         item.separator ? (
           <hr key={i} />
@@ -288,6 +359,12 @@ export function Menu({
           <button
             role="menuitem"
             key={i}
+            data-quick={item.quick || undefined}
+            title={
+              item.quick
+                ? [item.label, item.key].filter(Boolean).join(" · ")
+                : undefined
+            }
             disabled={item.disabled}
             className={item.danger ? "danger-text" : ""}
             aria-haspopup={item.children ? "menu" : undefined}
@@ -337,7 +414,7 @@ export function Menu({
           >
             {item.icon || <span className="menu-icon-space" />}
             <span>{item.label}</span>
-            {item.key && <kbd>{item.key}</kbd>}
+            {item.key && !item.quick && <kbd>{item.key}</kbd>}
             {item.children && <ChevronRight size={13} />}
           </button>
         ),

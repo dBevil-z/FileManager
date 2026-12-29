@@ -162,6 +162,8 @@ export type Page =
       workspace?: string;
       folder?: string;
     }
+  | { type: "places" }
+  | { type: "favourites" }
   | { type: "tasks" }
   | { type: "checksums" }
   | { type: "workspace"; id: string }

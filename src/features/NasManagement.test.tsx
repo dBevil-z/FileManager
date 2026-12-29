@@ -179,3 +179,12 @@ it("keeps account controls available while array status is unavailable", async (
   expect(button(c, "全量巡检").disabled).toBe(true);
   expect(button(c, "添加账号").disabled).toBe(false);
 });
+
+it("filters accounts locally while keeping the volume usage visible", async () => {
+  const c = await open();
+  await input(c.querySelector('input[type="search"]')!, "REA");
+  expect(c.querySelector(".nas-percent")?.textContent).toBe("70%");
+  expect(c.querySelectorAll(".nas-account")).toHaveLength(1);
+  expect(c.querySelector(".nas-account")?.textContent).toContain("reader");
+  expect(rpc).toHaveBeenCalledTimes(1);
+});

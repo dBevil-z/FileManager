@@ -9,6 +9,7 @@ import {
   button,
   click,
   installViewDOM,
+  input,
   mount,
   providers,
   settle,
@@ -205,4 +206,29 @@ it("stops waiting for a stalled product image without hiding the placeholder", a
   } finally {
     timeout.mockRestore();
   }
+});
+it("filters volumes by pressure, links to cleanup, and copies a searched value without exposing private names", async () => {
+  const app = appContext();
+  const { container } = await mount(
+    providers(new ViewMemory(), <SystemPage />, app),
+  );
+  await click(button(container, "查看存储卷"));
+  await click(button(container, "空间紧张 · 1"));
+  expect(container.querySelectorAll("article")).toHaveLength(1);
+  expect(container.innerHTML).not.toMatch(/private-volume|alice/);
+  await click(button(container, "智能清理"));
+  expect(app.navigate).toHaveBeenCalledWith({ type: "clean" });
+  await click(button(container, "详细信息"));
+  const search =
+    container.querySelector<HTMLInputElement>("input[type=search]")!;
+  await input(search, "KDE");
+  expect(container.querySelectorAll("dd")).toHaveLength(1);
+  await click(button(container, "复制字段 桌面环境"));
+  expect(app.saveText).toHaveBeenCalledWith("KDE Plasma");
+  await input(search, "内核");
+  expect(container.querySelector("dd")?.textContent).toContain("6.8.0-test");
+  await input(search, "alice");
+  expect(
+    container.querySelector(".system-details-grid")?.children,
+  ).toHaveLength(0);
 });

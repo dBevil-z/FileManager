@@ -15,6 +15,7 @@ import {
 } from "../test/view-ui";
 import type { Entry } from "../types";
 import { AdvancedSearch } from "./AdvancedSearch";
+import { defaultFilters } from "./SearchPanels";
 
 vi.mock("../hooks/useSearch", () => ({ useSearch: vi.fn() }));
 vi.mock("../api", async (importOriginal) => ({
@@ -149,11 +150,15 @@ it("opens selection with Enter and previews with Space while preserving open-fil
       );
     });
   }
+  await key(field, " ");
+  expect(app.peek).not.toHaveBeenCalled();
   await key(field, "ArrowDown");
+  await key(field, " ");
+  expect(app.peek).toHaveBeenCalledWith(entry, [entry]);
   await key(field, "Enter");
   expect(app.open).toHaveBeenCalledWith(entry);
   await key(ui.container.querySelector(".search-file-link")!, " ");
-  expect(app.peek).toHaveBeenCalledWith(entry, [entry]);
+  expect(app.peek).toHaveBeenCalledTimes(2);
   expect(ui.container.querySelector("mark")?.textContent).toBe("计划");
   expect(
     ui.container.querySelector(".search-file-link")?.getAttribute("title"),
@@ -198,4 +203,159 @@ it("keeps matching history reachable by keyboard without a system index", async 
   });
   expect(document.activeElement?.textContent).toBe("项目计划");
   expect(run).not.toHaveBeenCalled();
+});
+
+it("launches scoped shortcuts without scanning on mount or losing a pending keyword", async () => {
+  const ui = await mount(
+    providers(new ViewMemory(), <AdvancedSearch folder="/work" />),
+  );
+  expect(run).not.toHaveBeenCalled();
+  await click(button(ui.container, "下载"));
+  expect(run).not.toHaveBeenCalled();
+  await input(searchField(ui.container), "计划");
+  await click(button(ui.container, "大文件"));
+  expect(run).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      roots: ["/home/demo/Downloads"],
+      query: "计划",
+      min_size: 100 * 1024 * 1024,
+      machine: false,
+      index_only: false,
+    }),
+  );
+  await click(button(ui.container, "返回首页"));
+  await click(button(ui.container, "近 24 小时"));
+  expect(run).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      roots: ["/home/demo/Downloads"],
+      query: "",
+      modified_days: 1,
+      min_size: undefined,
+    }),
+  );
+  await click(button(ui.container, "返回首页"));
+  await click(button(ui.container, "图片"));
+  expect(run).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      kind: "image",
+      modified_days: undefined,
+    }),
+  );
+});
+
+it("narrows and sorts loaded results without rescanning and opens the visible item", async () => {
+  const image = {
+    ...entry,
+    name: "计划.png",
+    path: "/work/计划.png",
+    kind: "image",
+    size: 7000,
+  };
+  const pdf = {
+    ...entry,
+    name: "计划2.pdf",
+    path: "/work/计划2.pdf",
+    size: 4200,
+  };
+  vi.mocked(useSearch).mockReturnValue({
+    ...task,
+    result: { entries: [entry, image, pdf], visited: 8, truncated: false },
+  });
+  const app = appContext();
+  const ui = await mount(
+    providers(
+      new ViewMemory(),
+      <AdvancedSearch folder="/work" initialQuery="计划" />,
+      app,
+    ),
+  );
+  const first = () =>
+    ui.container.querySelector(".search-result-row .search-file-link")!;
+  const sort = ui.container.querySelector<HTMLSelectElement>(
+    'select[aria-label="切换搜索排序"]',
+  )!;
+  await act(async () => {
+    sort.value = "size";
+    sort.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(first().getAttribute("title")).toBe(image.path);
+  await click(button(ui.container, "PDF"));
+  expect(first().getAttribute("title")).toBe(pdf.path);
+  expect(ui.container.querySelectorAll(".search-result-row")).toHaveLength(2);
+  for (const key of ["ArrowDown", "Enter"]) {
+    await act(async () => {
+      searchField(ui.container).dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+  }
+  expect(app.open).toHaveBeenCalledWith(pdf);
+  await click(button(ui.container, "复制路径"));
+  expect(app.saveText).toHaveBeenCalledWith(pdf.path);
+  await click(button(ui.container, "添加到 Holding"));
+  const update = vi.mocked(app.updateCatalog).mock.calls[0][0];
+  const added = update({ ...app.catalog, holding: [image.path] });
+  expect(update(added).holding).toEqual([image.path, pdf.path]);
+  await click(button(ui.container, "全部"));
+  expect(ui.container.querySelectorAll(".search-result-row")).toHaveLength(3);
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("promotes a narrowed type to a saved search and keeps it when the keyword changes", async () => {
+  vi.mocked(useSearch).mockReturnValue({
+    ...task,
+    result: {
+      entries: [
+        entry,
+        { ...entry, name: "图.png", path: "/work/图.png", kind: "image" },
+      ],
+      visited: 6,
+      truncated: false,
+    },
+  });
+  const app = appContext();
+  app.catalog = {
+    ...app.catalog,
+    searches: [
+      {
+        id: "plans",
+        name: "计划",
+        scope: { folder: "/work" },
+        filters: { ...defaultFilters, query: "计划" },
+      },
+    ],
+  };
+  vi.mocked(app.prompt).mockResolvedValue("计划");
+  const ui = await mount(
+    providers(
+      new ViewMemory(),
+      <AdvancedSearch folder="/work" id="plans" />,
+      app,
+    ),
+  );
+  await click(button(ui.container, "PDF"));
+  await click(button(ui.container, "保存搜索条件"));
+  const update = vi.mocked(app.updateCatalog).mock.calls[0][0];
+  expect(update(app.catalog).searches[0].filters.kind).toBe("pdf");
+  await input(searchField(ui.container), "会议");
+  await click(button(ui.container, "搜索"));
+  expect(run).toHaveBeenLastCalledWith(
+    expect.objectContaining({ kind: "pdf", query: "会议" }),
+  );
+  await click(button(ui.container, "返回首页"));
+  expect(app.switchMenu).toHaveBeenCalledWith({ type: "search" }, true);
+});
+
+it("returns to a clean desktop when the filter panel is open", async () => {
+  const ui = await mount(
+    providers(
+      new ViewMemory(),
+      <AdvancedSearch folder="/work" initialQuery="计划" />,
+    ),
+  );
+  await click(button(ui.container, "筛选条件"));
+  await click(button(ui.container, "返回首页"));
+  expect(ui.container.querySelector(".search-filter-panel")).toBeNull();
+  expect(searchField(ui.container).value).toBe("");
+  expect(document.activeElement).toBe(searchField(ui.container));
 });

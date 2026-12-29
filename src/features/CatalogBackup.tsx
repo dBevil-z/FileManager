@@ -1,3 +1,4 @@
+import { FolderInput } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useApp } from "../context";
 import { request, errorText } from "../api";
@@ -90,6 +91,7 @@ export function CatalogBackup() {
       </div>
       {incoming && preview && (
         <Modal
+          icon={<FolderInput size={16} />}
           title={t("预览资料导入")}
           onClose={() => {
             if (!busy) setIncoming(null);

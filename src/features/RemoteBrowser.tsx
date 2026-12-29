@@ -8,6 +8,10 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Copy,
+  FolderInput,
+  Search,
+  Star,
   Eye,
   File,
   Folder,
@@ -18,15 +22,17 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { errorText, native, request } from "../api";
+import { errorText, request } from "../api";
 import {
   Button,
   Empty,
   ErrorState,
   IconButton,
   Loading,
+  Select,
 } from "../components/ui";
 import { useApp } from "../context";
+import type { Job } from "../types";
 import { getLocale, t } from "../i18n";
 import { formatBytes } from "../lib/files";
 import { DirectoryUsage, MinioBucketUsage } from "../components/DirectoryUsage";
@@ -39,6 +45,9 @@ import {
 } from "./RemoteStorageTools";
 
 export type Connection = { id: string; revision: number; bucket?: string };
+
+const cachePrefix = (conn: Connection) =>
+  viewKey("remote-pages", conn.id, conn.revision, conn.bucket || "") + ":";
 
 type CachedPages = {
   pages: { number: number; listing: Listing }[];
@@ -61,6 +70,7 @@ function useRemotePages(
     conn.bucket || "",
     path,
   );
+  const cacheKey = cachePrefix(conn) + path;
   const [pages, setPages] = useState<CachedPages["pages"]>([]);
   const [index, setIndex] = useState(0);
   const [loadedScope, setLoadedScope] = useState("");
@@ -143,7 +153,7 @@ function useRemotePages(
     ],
   );
   useEffect(() => {
-    const saved = memory.takeRuntime<CachedPages>(scope);
+    const saved = memory.takeRuntime<CachedPages>(cacheKey);
     if (!remember || (saved && saved.lastWrite !== lastWrite)) {
       // Expanded folders and pages from before an upload need a fresh cursor.
       if (saved) closeCursor(saved.cursor);
@@ -174,7 +184,7 @@ function useRemotePages(
       ) {
         // Keep a bounded metadata window for a quick return; never persist tokens.
         memory.cacheRuntime(
-          scope,
+          cacheKey,
           {
             pages: value.pages,
             index: value.index,
@@ -229,8 +239,19 @@ function useRemotePages(
     }
   };
   const reload = useCallback(() => refresh(false), [refresh]);
+  const listing = loadedScope === scope ? pages[index]?.listing : undefined;
+  const [expanded, setExpanded] = useState(new Set<RemoteEntry>());
+  useEffect(() => {
+    setExpanded((old) => (old.size ? new Set() : old));
+  }, [listing]);
   return {
-    listing: loadedScope === scope ? pages[index]?.listing : undefined,
+    listing,
+    expanded,
+    toggleExpanded: (entry: RemoteEntry) => {
+      const next = new Set(expanded);
+      if (!next.delete(entry)) next.add(entry);
+      setExpanded(next);
+    },
     number: loadedScope === scope ? pages[index]?.number || 1 : 1,
     loading: loading || (!error && loadedScope !== scope),
     restoring,
@@ -361,7 +382,6 @@ function BucketList({
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
-      {(data.hasNext || data.hasPrevious || data.number > 1) && pagination}
       {data.error ? (
         <ErrorState error={t(data.error)} retry={() => void data.refresh()} />
       ) : data.loading ? (
@@ -424,7 +444,98 @@ function BucketList({
           </table>
         </div>
       )}
-      {pagination}
+      {(data.hasNext || data.hasPrevious || data.number > 1) && pagination}
+    </>
+  );
+}
+
+function RemotePlaces({
+  base,
+  path,
+  enter,
+  busy,
+  loaded,
+}: {
+  base: string;
+  path: string;
+  enter: (path: string) => void;
+  busy: boolean;
+  loaded: boolean;
+}) {
+  const app = useApp();
+  const [saved, setSaved] = useViewState<string[]>(
+    base + ":places",
+    [],
+    (v): v is string[] =>
+      Array.isArray(v) && v.every((s) => typeof s === "string"),
+  );
+  const active = saved.includes(path);
+  async function jump() {
+    const value = await app.prompt(
+      t("跳转到远程目录"),
+      path || "/",
+      t("相对于起始目录，例如 projects/docs/。输入 / 回到起始目录。"),
+    );
+    if (value === null || !value) return;
+    if (value === "/") return enter("");
+    const dir = value.replace(/^\//, "").replace(/\/$/, "");
+    if (
+      !dir ||
+      dir.trimStart() !== dir ||
+      dir.split("/").some((part) => !part || part === "." || part === "..") ||
+      /[\u0000-\u001f\u007f-\u009f]/.test(dir) ||
+      new TextEncoder().encode(dir + "/").length > 4096
+    ) {
+      app.notify(
+        t("远程路径无效，不能包含空段、控制字符或 . / .. 路径段"),
+        true,
+      );
+      return;
+    }
+    enter(dir + "/");
+  }
+  return (
+    <>
+      <IconButton
+        label={t("跳转到远程目录")}
+        disabled={busy}
+        onClick={() => void jump()}
+      >
+        <FolderInput size={16} />
+      </IconButton>
+      {path && (
+        <IconButton
+          label={t(active ? "取消收藏此目录" : "收藏此目录")}
+          active={active}
+          aria-pressed={active}
+          disabled={!active && !loaded}
+          onClick={() => {
+            if (active) setSaved(saved.filter((p) => p !== path));
+            else if (saved.length >= 12)
+              app.notify(t("每个位置最多收藏 12 个目录"), true);
+            else setSaved([...saved, path]);
+          }}
+        >
+          <Star size={15} fill={active ? "currentColor" : "none"} />
+        </IconButton>
+      )}
+      {saved.length > 0 && (
+        <Select
+          aria-label={t("常用目录")}
+          disabled={busy}
+          value=""
+          onChange={(e) => enter(e.target.value)}
+        >
+          <option value="" disabled>
+            {t("常用目录")}
+          </option>
+          {saved.map((dir) => (
+            <option key={dir} value={dir}>
+              {dir}
+            </option>
+          ))}
+        </Select>
+      )}
     </>
   );
 }
@@ -437,6 +548,11 @@ function RemoteFiles({
   bucket?: string;
 }) {
   const app = useApp();
+  const memory = useViewMemory();
+  const placeVersion =
+    memory.get<number>(
+      viewKey("remote-place-version", profile.id, profile.revision),
+    ) ?? profile.revision;
   const base = viewKey(
     "remote-files",
     profile.id,
@@ -447,6 +563,8 @@ function RemoteFiles({
   const scope = viewKey(base, path);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useViewState(scope + ":query", "");
+  const [category, setCategory] = useViewState(scope + ":type", "all");
+  const [sort, setSort] = useViewState(base + ":sort", "default");
   const [selected, setSelected] = useViewState<string[]>(
     scope + ":selected",
     [],
@@ -460,6 +578,7 @@ function RemoteFiles({
   const [transfer, setTransfer] = useState<{
     id: string;
     uploadPath?: string;
+    finished?: Job;
   } | null>(null);
   const [outcome, setOutcome] = useState<TransferSummary | null>(null);
   const conn = {
@@ -483,7 +602,9 @@ function RemoteFiles({
     ".feature-page",
   );
   const listing = data.listing;
-  const job = transfer && app.jobs.find((j) => j.id === transfer.id);
+  const job =
+    transfer &&
+    (transfer.finished ?? app.jobs.find((j) => j.id === transfer.id));
   const pending = Boolean(
     transfer && (!job || job.status === "queued" || job.status === "running"),
   );
@@ -500,11 +621,12 @@ function RemoteFiles({
     return data.refresh();
   }
   useEffect(() => {
-    if (!transfer || !jobStatus || ["queued", "running"].includes(jobStatus))
-      return;
+    if (!transfer || !job || pending) return;
+    setTransfer({ ...transfer, finished: job });
     let disposed = false;
     void request<{ id: string; result?: TransferSummary }[]>("jobs", {
       result_id: transfer.id,
+      only_requested: true,
     })
       .then((jobs) => {
         if (!disposed)
@@ -519,10 +641,32 @@ function RemoteFiles({
   const enter = (next: string) => {
     if (!busy) setPath(next);
   };
-  const visible =
-    listing?.entries.filter((e) =>
-      e.name.toLowerCase().includes(query.trim().toLowerCase()),
-    ) ?? [];
+  const names = new Intl.Collator(getLocale(), {
+    numeric: true,
+    sensitivity: "base",
+  });
+  const search = query.trim().toLowerCase();
+  const matches = (entry: RemoteEntry) =>
+    (category === "all" ||
+      (category === "folders" ? entry.is_dir : !entry.is_dir)) &&
+    entry.name.toLowerCase().includes(search);
+  function filterPage(entries: RemoteEntry[], expanded: Set<RemoteEntry>) {
+    // Keep expanded branches mounted so filtering can still reach their child pages.
+    const rows = entries.filter((e) => expanded.has(e) || matches(e));
+    if (sort === "default") return rows;
+    return rows.sort((a, b) => {
+      if (sort === "size" || sort === "modified") {
+        const delta = (b[sort] ?? -Infinity) - (a[sort] ?? -Infinity);
+        if (delta) return delta;
+      }
+      return names.compare(a.name, b.name);
+    });
+  }
+  const rows = filterPage(listing?.entries ?? [], data.expanded);
+  const visible = new Set(rows.filter(matches).map((e) => e.path));
+  const chosen = new Set(selected);
+  const additions = [...visible].filter((path) => !chosen.has(path));
+  const overflow = chosen.size + additions.length > 1000;
   const locked = busy || data.loading || !listing;
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
@@ -535,13 +679,13 @@ function RemoteFiles({
       setBusy(false);
     }
   };
-  async function choose(directories: boolean, multiple = false) {
-    if (native) {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const files = await open({ directory: directories, multiple });
-      return files ? (typeof files === "string" ? [files] : files) : [];
-    }
-    return app.pickFiles({ directories, multiple, filesOnly: !directories });
+  function choose(directories: boolean, multiple = false) {
+    return app.pickFiles({
+      directories,
+      multiple,
+      filesOnly: !directories,
+      limit: multiple ? 1000 : undefined,
+    });
   }
   async function upload(directories: boolean) {
     const files = await choose(directories, true);
@@ -567,6 +711,7 @@ function RemoteFiles({
     const name = await app.prompt(t("新建文件夹"));
     if (!name) return;
     await request("remote_mkdir", { ...conn, path, name });
+    memory.dispose(cachePrefix(conn));
     setSelected([]);
     await refresh();
   }
@@ -580,6 +725,7 @@ function RemoteFiles({
     )
       return;
     await request("remote_delete", { ...conn, path: entry.path });
+    memory.dispose(cachePrefix(conn));
     setSelected((old) =>
       old.filter(
         (p) => p !== entry.path && !(entry.is_dir && p.startsWith(entry.path)),
@@ -602,9 +748,10 @@ function RemoteFiles({
     timeStyle: "short",
   });
   const actions: RowActions = {
+    filterPage,
     conn,
     date,
-    selected,
+    selected: chosen,
     toggle,
     enter,
     preview: setPreview,
@@ -666,6 +813,18 @@ function RemoteFiles({
               </button>
             </span>
           ))}
+          <RemotePlaces
+            base={viewKey(
+              "remote-files",
+              profile.id,
+              placeVersion,
+              bucket || "",
+            )}
+            path={path}
+            enter={enter}
+            busy={busy}
+            loaded={!!listing && !data.loading}
+          />
         </nav>
         <div className="remote-actions">
           <IconButton
@@ -767,35 +926,69 @@ function RemoteFiles({
         </div>
       )}
       <div className="remote-list-filter">
-        <input
-          type="search"
-          aria-label={t("筛选本页")}
-          placeholder={t("筛选本页")}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <span className="muted">{t("本页 {0} 项", visible.length)}</span>
+        <label className="search-input">
+          <Search size={14} />
+          <input
+            type="search"
+            aria-label={t("筛选本页")}
+            placeholder={t("筛选本页")}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <Select
+          aria-label={t("本页类型")}
+          value={category}
+          onChange={(e) => setCategory(e.target.value)}
+        >
+          <option value="all">{t("所有类型")}</option>
+          <option value="folders">{t("仅目录")}</option>
+          <option value="files">{t("仅文件")}</option>
+        </Select>
+        <Select
+          aria-label={t("本页排序")}
+          value={sort}
+          onChange={(e) => setSort(e.target.value)}
+        >
+          <option value="default">{t("原始顺序")}</option>
+          <option value="name">{t("名称 A–Z")}</option>
+          <option value="modified">{t("最近修改优先")}</option>
+          <option value="size">{t("由大到小")}</option>
+        </Select>
+        <span className="muted">{t("本页 {0} 项", visible.size)}</span>
       </div>
       <div className="remote-selection-bar">
+        {(data.hasNext || data.number > 1) && pagination}
         <span>{t("已选择 {0} 项", selected.length)}</span>
-        <Button
-          disabled={!selected.length || busy || pending}
-          onClick={() => void run(() => download(selected))}
-        >
-          <Download size={15} aria-hidden="true" />
-          {t("下载所选")}
-        </Button>
-        <Button disabled={!selected.length} onClick={() => setSelected([])}>
-          {t("清除选择")}
-        </Button>
-        <small className="muted">{t("目录会递归传输，同名文件保留。")}</small>
+        {selected.length > 0 && (
+          <>
+            <Button
+              disabled={busy || pending}
+              onClick={() => void run(() => download(selected))}
+            >
+              <Download size={15} aria-hidden="true" />
+              {t("下载所选")}
+            </Button>
+            <Button onClick={() => void app.saveText(selected.join("\n"))}>
+              <Copy size={14} />
+              {t("复制相对路径")}
+            </Button>
+            <Button onClick={() => setSelected([])}>{t("清除选择")}</Button>
+            <small className="muted">
+              {t("包含其他页和筛选隐藏的选择。目录递归传输，同名文件保留。")}
+            </small>
+          </>
+        )}
       </div>
-      {selected.length >= 1000 && (
+      {(overflow || selected.length >= 1000) && (
         <p className="remote-note" role="status">
-          {t("已达到 1,000 项选择上限。")}
+          {t(
+            selected.length >= 1000
+              ? "已达到 1,000 项选择上限。"
+              : "最多选择 1,000 项，请减少勾选或缩小筛选范围。",
+          )}
         </p>
       )}
-      {(data.hasNext || data.number > 1) && pagination}
       {data.error && (
         <ErrorState error={t(data.error)} retry={() => void refresh()} />
       )}
@@ -822,11 +1015,11 @@ function RemoteFiles({
                 {t("有 {0} 个条目无法显示。", listing.skipped)}
               </p>
             )}
-            {!visible.length ? (
+            {!rows.length ? (
               <Empty
                 icon={<Folder size={24} aria-hidden="true" />}
                 title={t(
-                  query
+                  query || category !== "all"
                     ? "本页没有匹配项目"
                     : listing.next_cursor
                       ? "本页没有可显示项目"
@@ -850,22 +1043,13 @@ function RemoteFiles({
                           type="checkbox"
                           aria-label={t("选择本层本页")}
                           title={t("选择本层本页")}
-                          checked={
-                            visible.length > 0 &&
-                            visible.every((e) => selected.includes(e.path))
-                          }
+                          disabled={!visible.size || overflow}
+                          checked={!!visible.size && !additions.length}
                           onChange={(e) =>
-                            setSelected((old) =>
+                            setSelected(
                               e.target.checked
-                                ? [
-                                    ...new Set([
-                                      ...old,
-                                      ...visible.map((e) => e.path),
-                                    ]),
-                                  ].slice(0, 1000)
-                                : old.filter(
-                                    (p) => !visible.some((e) => e.path === p),
-                                  ),
+                                ? [...selected, ...additions]
+                                : selected.filter((p) => !visible.has(p)),
                             )
                           }
                         />
@@ -877,11 +1061,12 @@ function RemoteFiles({
                     </tr>
                   </thead>
                   <tbody>
-                    {visible.map((entry) => (
+                    {rows.map((entry) => (
                       <RemoteRow
                         key={entry.path}
                         entry={entry}
                         depth={0}
+                        page={data}
                         actions={actions}
                       />
                     ))}
@@ -892,7 +1077,6 @@ function RemoteFiles({
           </>
         )
       )}
-      {(data.hasNext || data.number > 1) && pagination}
       <div className="directory-usage">
         {listing && (
           <DirectoryUsage
@@ -951,9 +1135,13 @@ function RemoteFiles({
 }
 
 type RowActions = {
+  filterPage: (
+    entries: RemoteEntry[],
+    expanded: Set<RemoteEntry>,
+  ) => RemoteEntry[];
   conn: Connection;
   date: Intl.DateTimeFormat;
-  selected: string[];
+  selected: Set<string>;
   toggle: (path: string) => void;
   enter: (path: string) => void;
   preview: (entry: RemoteEntry) => void;
@@ -964,11 +1152,19 @@ type RowActions = {
 
 type RowProps = { entry: RemoteEntry; depth: number; actions: RowActions };
 
-function RemoteRow({ entry, depth, actions }: RowProps) {
-  const [expanded, setExpanded] = useState(false);
+function RemoteRow({
+  entry,
+  depth,
+  actions,
+  page,
+}: RowProps & {
+  page: Pick<ReturnType<typeof useRemotePages>, "expanded" | "toggleExpanded">;
+}) {
+  const app = useApp();
+  const expanded = page.expanded.has(entry);
   const Icon = entry.is_dir ? Folder : File;
   const Chevron = expanded ? ChevronDown : ChevronRight;
-  const selected = actions.selected.includes(entry.path);
+  const selected = actions.selected.has(entry.path);
   return (
     <>
       <tr aria-selected={selected}>
@@ -977,6 +1173,7 @@ function RemoteRow({ entry, depth, actions }: RowProps) {
             type="checkbox"
             aria-label={t("选择 {0}", entry.name)}
             checked={selected}
+            disabled={!selected && actions.selected.size >= 1000}
             onChange={() => actions.toggle(entry.path)}
           />
         </td>
@@ -994,7 +1191,7 @@ function RemoteRow({ entry, depth, actions }: RowProps) {
                 }
                 aria-expanded={expanded}
                 className="remote-tree-toggle"
-                onClick={() => setExpanded(!expanded)}
+                onClick={() => page.toggleExpanded(entry)}
               >
                 <Chevron size={15} />
               </IconButton>
@@ -1011,7 +1208,11 @@ function RemoteRow({ entry, depth, actions }: RowProps) {
                   : actions.preview(entry)
               }
             >
-              <Icon size={16} aria-hidden="true" />
+              <Icon
+                className={entry.is_dir ? "remote-folder" : ""}
+                size={17}
+                aria-hidden="true"
+              />
               <span>{entry.name}</span>
             </button>
           </div>
@@ -1032,6 +1233,12 @@ function RemoteRow({ entry, depth, actions }: RowProps) {
                 <Eye size={15} />
               </IconButton>
             )}
+            <IconButton
+              label={t("复制相对路径 {0}", entry.name)}
+              onClick={() => void app.saveText(entry.path)}
+            >
+              <Copy size={14} />
+            </IconButton>
             <IconButton
               label={t("下载 {0}", entry.name)}
               disabled={actions.locked}
@@ -1061,12 +1268,13 @@ function RemoteRow({ entry, depth, actions }: RowProps) {
 function RemoteChildren({ entry, depth, actions }: RowProps) {
   const data = useRemotePages(actions.conn, entry.path, false);
   const { listing, loading, error, hasNext, hasPrevious } = data;
+  const rows = actions.filterPage(listing?.entries ?? [], data.expanded);
   return (
     <>
       {(loading ||
         error ||
-        !listing?.entries.length ||
-        listing.skipped > 0 ||
+        !rows.length ||
+        (listing?.skipped ?? 0) > 0 ||
         hasNext ||
         hasPrevious) && (
         <tr>
@@ -1105,11 +1313,13 @@ function RemoteChildren({ entry, depth, actions }: RowProps) {
                   {listing &&
                     listing.skipped > 0 &&
                     t("有 {0} 个条目无法显示。", listing.skipped)}
-                  {!listing?.entries.length &&
+                  {!rows.length &&
                     t(
-                      hasNext || hasPrevious || listing?.skipped
-                        ? "本页没有可显示项目"
-                        : "此目录为空",
+                      listing?.entries.length
+                        ? "本页没有匹配项目"
+                        : hasNext || hasPrevious || listing?.skipped
+                          ? "本页没有可显示项目"
+                          : "此目录为空",
                     )}
                 </>
               )}
@@ -1119,11 +1329,12 @@ function RemoteChildren({ entry, depth, actions }: RowProps) {
       )}
       {!loading &&
         !error &&
-        listing?.entries.map((child) => (
+        rows.map((child) => (
           <RemoteRow
             key={child.path}
             entry={child}
             depth={depth}
+            page={data}
             actions={actions}
           />
         ))}

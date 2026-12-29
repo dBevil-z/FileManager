@@ -1,0 +1,160 @@
+.operation-dialog > .modal-content,
+.operation-form,
+.operation-draft {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 13px;
+  font-size: 12px;
+}
+.operation-dialog .field {
+  min-width: 0;
+  margin: 0;
+  gap: 5px;
+}
+.operation-dialog .field select {
+  height: 36px;
+  font-size: 12px;
+}
+.operation-dialog .archive-destination input {
+  min-width: min(150px, 100%);
+}
+.operation-dialog :is(input[type="checkbox"], select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.operation-summary,
+.operation-bar,
+.operation-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.operation-bar {
+  flex-wrap: wrap;
+}
+.operation-bar > input[type="search"] {
+  min-width: min(100%, 130px);
+}
+.operation-summary {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--selected);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.operation-summary > svg,
+.conflict-version small {
+  color: var(--accent);
+}
+.operation-summary > strong:not(.flex-1) {
+  flex: none;
+}
+.operation-path {
+  font: 11.5px/1.45 monospace;
+  user-select: text;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.operation-note {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.operation-list {
+  max-height: clamp(140px, 29vh, 280px);
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.operation-dialog.expanded .operation-list {
+  max-height: max(30vh, calc(100vh - 515px));
+}
+.operation-row {
+  padding: 5px 10px;
+  min-height: 36px;
+  gap: 6px;
+}
+.operation-row > small {
+  flex: none;
+}
+.operation-row label,
+label.operation-row {
+  cursor: pointer;
+}
+.operation-row:hover {
+  background: var(--hover);
+}
+.operation-row:has(input:checked) {
+  background: var(--selected);
+}
+.operation-row + .operation-row,
+.conflict-item + .conflict-item {
+  border-top: 1px solid var(--line);
+}
+.operation-dialog .tidy-rule-meta {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.operation-rule-edit .field:last-of-type {
+  grid-column: 1 / -1;
+}
+.operation-draft {
+  gap: 6px;
+}
+.operation-draft textarea {
+  font: 12px/1.5 monospace;
+  min-height: 72px;
+  max-height: 32vh;
+}
+.operation-dialog .conflict-review {
+  max-height: 52vh;
+}
+.operation-dialog.expanded .conflict-review {
+  max-height: max(45vh, calc(100vh - 300px));
+}
+.conflict-item {
+  padding: 10px 12px;
+}
+.conflict-item[data-policy="replace"] {
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  box-shadow: inset 3px 0 var(--danger);
+}
+.conflict-versions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding-top: 7px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.conflict-version {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+}
+.conflict-version strong {
+  color: var(--text);
+}
+.conflict-version small {
+  margin-left: 5px;
+  font-size: 11px;
+}
+.conflict-version span:nth-of-type(n + 2) {
+  grid-column: 1 / -1;
+}
+@media (max-width: 560px) {
+  .operation-dialog .new-file-fields,
+  .conflict-versions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .conflict-versions > svg {
+    display: none;
+  }
+  .operation-row {
+    padding-inline: 6px;
+    gap: 3px;
+  }
+}

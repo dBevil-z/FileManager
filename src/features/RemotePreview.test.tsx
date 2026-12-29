@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { request } from "../api";
 import { ViewMemory } from "../lib/view-memory";
 import {
+  appContext,
+  input,
   button,
   click,
   installViewDOM,
@@ -126,5 +128,57 @@ it("assembles native media ranges and releases the temporary file and playback U
   expect(revokeObjectURL).not.toHaveBeenCalled();
   await ui.unmount();
   expect(revokeObjectURL).toHaveBeenCalledWith("blob:video");
+  memory.dispose();
+});
+
+it("jumps to a valid PDF page and ignores out-of-range submissions", async () => {
+  installViewDOM();
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(34290);
+  const { container } = await mount(
+    <RemoteDocument first={{ inline: "1", metadata: { Pages: 30 } }} />,
+  );
+  const field = container.querySelector<HTMLInputElement>(
+    '[aria-label="跳转到页"]',
+  )!;
+  const box = container.querySelector(".pdf-page-content")!;
+  await input(field, "31");
+  await click(field.form, "submit");
+  expect(box.scrollTop).toBe(0);
+  await input(field, "20");
+  await click(field.form, "submit");
+  expect(box.scrollTop).toBe(19 * (Math.round(800 * Math.SQRT2) + 12));
+});
+
+it("copies the remote relative path and preview text independently", async () => {
+  installViewDOM();
+  vi.mocked(request).mockImplementation(async () => ({
+    kind: "text",
+    text: { text: "example" },
+  }));
+  const memory = new ViewMemory();
+  const app = appContext();
+  const { container } = await mount(
+    providers(
+      memory,
+      <RemotePreview
+        conn={{ id: "alpha", revision: 1 }}
+        entry={{
+          name: "file.txt",
+          path: "pub/file.txt",
+          is_dir: false,
+          size: 7,
+          modified: null,
+        }}
+        close={vi.fn()}
+      />,
+      app,
+    ),
+  );
+  await click(button(container, "复制相对路径"));
+  await click(button(container, "复制预览文本"));
+  expect(app.saveText).toHaveBeenNthCalledWith(1, "pub/file.txt");
+  expect(app.saveText).toHaveBeenNthCalledWith(2, "example");
   memory.dispose();
 });

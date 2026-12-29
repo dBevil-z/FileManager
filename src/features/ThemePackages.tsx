@@ -1,3 +1,4 @@
+import { Palette } from "lucide-react";
 import { useState } from "react";
 import { useApp } from "../context";
 import { request, errorText } from "../api";
@@ -123,6 +124,7 @@ export function ThemePackages() {
       </p>
       {preview && (
         <Modal
+          icon={<Palette size={16} />}
           wide
           title={t("预览主题包")}
           onClose={() => {
@@ -158,7 +160,7 @@ export function ThemePackages() {
                 <strong>{t(mode === "dark" ? "深色" : "浅色")}</strong>
                 <div className="theme-preview-swatches">
                   {preview[mode].map((bg, i) => (
-                    <span key={i} style={{ background: bg }} title={t("文档")}>
+                    <span key={i} style={{ background: bg }} title={bg}>
                       Aa
                     </span>
                   ))}

@@ -26,7 +26,13 @@ const kinds = [
   ["archive", "压缩包"],
   ["audio", "音频"],
   ["video", "视频"],
+  ["installer", "安装包"],
+  ["file", "其他"],
 ] as const;
+
+export function searchKindLabel(value: string) {
+  return t(kinds.find(([kind]) => kind === value)?.[1] || value);
+}
 
 export const defaultFilters: SearchFilters = {
   query: "",
@@ -76,17 +82,17 @@ export function filterTags(
 ): [keyof SearchFilters, string][] {
   const tags: [keyof SearchFilters, string][] = [];
   if (filters.textMode) tags.push(["textMode", t("文本内容")]);
-  if (filters.kind)
-    tags.push([
-      "kind",
-      t(kinds.find(([kind]) => kind === filters.kind)?.[1] || filters.kind),
-    ]);
+  if (filters.kind) tags.push(["kind", searchKindLabel(filters.kind)]);
   if (filters.extension.trim())
     tags.push([
       "extension",
       `.${filters.extension.trim().replace(/^\.+/, "")}`,
     ]);
-  if (filters.days) tags.push(["days", t("近 {0} 天", filters.days)]);
+  if (filters.days)
+    tags.push([
+      "days",
+      filters.days === "1" ? t("近 24 小时") : t("近 {0} 天", filters.days),
+    ]);
   if (filters.min) tags.push(["min", `≥ ${filters.min} MiB`]);
   if (filters.max) tags.push(["max", `≤ ${filters.max} MiB`]);
   if (filters.showHidden) tags.push(["showHidden", t("包含隐藏项")]);
@@ -379,109 +385,5 @@ export function SearchScopePanel({
         </Button>
       </form>
     </div>
-  );
-}
-
-export function SearchArt() {
-  const id = useId();
-  return (
-    <>
-      <div className="search-sky" aria-hidden="true">
-        <svg viewBox="0 0 1200 460" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id={`${id}-wave`}>
-              <stop stopColor="var(--accent)" />
-              <stop offset=".44" stopColor="var(--accent)" stopOpacity="0" />
-              <stop offset=".56" stopColor="var(--accent)" stopOpacity="0" />
-              <stop offset="1" stopColor="var(--accent)" />
-            </linearGradient>
-          </defs>
-          {Array.from({ length: 26 }, (_, i) => (
-            <path
-              key={i}
-              d={`M-10 ${123 + i * 5} C 190 ${95 + i * 9} 194 ${430 - i * 6} 600 265 S 993 ${75 + i * 2} 1210 ${138 + i * 6}`}
-              stroke={`url(#${id}-wave)`}
-              fill="none"
-              opacity={0.27 - i * 0.009}
-              strokeWidth=".85"
-            />
-          ))}
-        </svg>
-      </div>
-      <svg className="search-art" viewBox="0 0 114 96" aria-hidden="true">
-        <defs>
-          <linearGradient id={`${id}-back`} x2=".8" y2="1">
-            <stop stopColor="#e2d9ff" />
-            <stop offset=".32" stopColor="#ac91ff" />
-            <stop offset="1" stopColor="#6340c8" />
-          </linearGradient>
-          <linearGradient id={`${id}-front`} x1=".05" x2=".85" y2=".9">
-            <stop stopColor="#ccbcff" />
-            <stop offset=".6" stopColor="#9475fb" />
-            <stop offset="1" stopColor="#6645d9" />
-          </linearGradient>
-          <linearGradient id={`${id}-glass`} x1=".18" x2=".72" y2="1">
-            <stop stopColor="#fff" stopOpacity=".72" />
-            <stop offset="1" stopColor="#c9caff" stopOpacity=".15" />
-          </linearGradient>
-        </defs>
-        <g transform="rotate(-8 54 48)">
-          <path
-            d="M15 66V27Q15 19 23 19H39Q43 19 46 23L51 29H80Q88 29 88 37V66Q88 74 80 74H23Q15 74 15 66Z"
-            fill={`url(#${id}-back)`}
-            stroke="#d5c3ff"
-          />
-          <rect x="21" y="32" rx="4" width="63" height="36" fill="#ece7ff" />
-          <path
-            d="M15 42Q15 36 22 36H85Q93 36 92 44L88 67Q87 75 79 75H23Q16 75 16 68Z"
-            fill={`url(#${id}-front)`}
-            stroke="#dfd3ff"
-          />
-        </g>
-        <path
-          d="M88 69L102 82"
-          stroke="#b6a4ff"
-          strokeWidth="9"
-          strokeLinecap="round"
-        />
-        <path
-          d="M88 68L102 81"
-          stroke="#f0ebff"
-          strokeWidth="5"
-          strokeLinecap="round"
-        />
-        <circle
-          cx="75"
-          cy="57"
-          r="19"
-          fill="#8d7be8"
-          fillOpacity=".72"
-          stroke="#6044ba"
-          strokeOpacity=".5"
-          strokeWidth="7"
-        />
-        <circle
-          cx="75"
-          cy="56"
-          r="19"
-          fill={`url(#${id}-glass)`}
-          stroke="#f3efff"
-          strokeWidth="5"
-        />
-        <path
-          d="M64 54Q66 47 73 46"
-          fill="none"
-          stroke="white"
-          opacity=".8"
-          strokeWidth="2.8"
-          strokeLinecap="round"
-        />
-        <path
-          d="M93 8q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9M10 61q1 5 5 6-4 1-5 6-1-5-5-6 4-1 5-6"
-          fill="#c2aeff"
-        />
-        <circle cx="68" cy="11" r="2" fill="#9681ee" />
-      </svg>
-    </>
   );
 }

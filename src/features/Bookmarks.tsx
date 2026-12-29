@@ -1,29 +1,27 @@
 import { useViewState } from "../hooks/useViewState";
+import { webAddress } from "../lib/web-address";
 import { viewKey } from "../lib/view-memory";
-import { t } from "../i18n";
-import { useEffect, useRef, useState } from "react";
+import { getLocale, t } from "../i18n";
+import { useEffect, useMemo, useState } from "react";
 import {
   Bookmark as BookmarkIcon,
   ExternalLink,
-  Globe2,
-  Grid2X2,
+  Image as ImageIcon,
   Layers,
   Link2,
-  List,
   MoreHorizontal,
   Pencil,
   Plus,
-  Search,
+  RotateCcw,
   Star,
   Tag,
   Trash2,
   X,
 } from "lucide-react";
 import { useApp } from "../context";
-import { desktop, request } from "../api";
-import type { Bookmark, Collection, Page } from "../types";
+import { desktop, request, errorText } from "../api";
+import type { Bookmark, Catalog, Collection, Page } from "../types";
 import {
-  Badge,
   Button,
   Empty,
   Field,
@@ -32,12 +30,39 @@ import {
   Modal,
   Select,
 } from "../components/ui";
-export function Bookmarks({
-  page,
-}: {
-  page: Extract<Page, { type: "bookmarks" }>;
-}) {
+import { DevSearch, matchTerms } from "./DevTools";
+import { BookmarkScene } from "./BookmarkScene";
+import "../styles/bookmarks.css";
+
+function checkEntry(
+  items: (Bookmark | Collection)[],
+  original?: Bookmark | Collection,
+) {
+  if (!original) return;
+  const current = items.find((item) => item.id === original.id);
+  if (
+    !current ||
+    JSON.stringify(current, Object.keys(current).sort()) !==
+      JSON.stringify(original, Object.keys(original).sort())
+  )
+    throw new Error(t("书签或集合已变化，请重新打开后再试。"));
+}
+function tagsOf(value: string) {
+  return [
+    ...new Set(
+      value
+        .split(/[,，]/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+type BookmarkPage = Extract<Page, { type: "bookmarks" }>;
+export function Bookmarks({ page }: { page: BookmarkPage }) {
   const app = useApp();
+  const { bookmarks, collections } = app.catalog;
+  const collection = collections.find((c) => c.id === page.id);
   const scope = viewKey(
     "bookmarks",
     page.id || "",
@@ -45,110 +70,265 @@ export function Bookmarks({
     page.tag || "",
   );
   const [query, setQuery] = useViewState(scope + ":query", "");
+  const [tag, setTag] = useViewState(scope + ":tag", page.tag || "");
+  const [filter, setFilter] = useViewState(scope + ":status", "");
   const [view, setView] = useViewState(
     scope + ":view",
     localStorage.getItem("filemanager-bookmark-view") || "grid",
   );
   const [sort, setSort] = useViewState(scope + ":sort", "newest");
-  const [menu, setMenu] = useState<{
-    x: number;
-    y: number;
-    bookmark: Bookmark;
-  } | null>(null);
-  const collection = app.catalog.collections.find((c) => c.id === page.id);
-  const [tag, setTag] = useViewState(scope + ":tag", page.tag || "");
-  const q = query.toLowerCase();
-  const list = app.catalog.bookmarks
-    .filter(
-      (b) =>
-        (!page.id || b.collections.includes(page.id)) &&
-        (!page.favourites || b.favourite) &&
-        (!tag || b.tags.includes(tag)) &&
-        `${b.title} ${b.description} ${b.url} ${b.tags.join(" ")}`
-          .toLowerCase()
-          .includes(q),
-    )
+  const [selected, setSelected] = useState(new Set<string>());
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(
+    null,
+  );
+  const menuItem = menu && bookmarks.find((b) => b.id === menu.id);
+  const menuImage = menuItem?.image && webAddress(menuItem.image)?.href;
+  const [covers, setCovers] = useState(new Set<string>());
+  const locale = getLocale();
+  const { entries, tags, duplicates } = useMemo(() => {
+    const seen = new Set<string>(),
+      duplicates = new Set<string>();
+    const byId = new Map(collections.map((c) => [c.id, c]));
+    const entries = bookmarks
+      .map((b) => {
+        const url = webAddress(b.url);
+        if (url) {
+          if (seen.has(url.href)) duplicates.add(url.href);
+          seen.add(url.href);
+        }
+        return {
+          b,
+          url,
+          host: url?.hostname.replace(/^www\./, "") || t("链接无效"),
+          groups: b.collections
+            .map((id) => byId.get(id))
+            .filter((c): c is Collection => !!c),
+        };
+      })
+      .filter(
+        ({ b }) =>
+          (!page.id || b.collections.includes(page.id)) &&
+          (!page.favourites || b.favourite),
+      );
+    const tags = [...new Set(entries.flatMap(({ b }) => b.tags))].sort();
+    return { entries, tags, duplicates };
+  }, [bookmarks, collections, page.id, page.favourites, locale]);
+  const list = entries
+    .filter(({ b, url, groups, host }) => {
+      if (tag && !b.tags.includes(tag)) return false;
+      if (
+        (filter === "star" && !b.favourite) ||
+        (filter === "ungrouped" && groups.length) ||
+        (filter === "untagged" && b.tags.length) ||
+        (filter === "duplicate" && (!url || !duplicates.has(url.href)))
+      )
+        return false;
+      return matchTerms(
+        query,
+        [
+          b.title,
+          b.url,
+          b.description,
+          host,
+          ...b.tags,
+          ...groups.map((c) => c.name),
+        ].join(" "),
+      );
+    })
     .sort((a, b) =>
       sort === "title"
-        ? a.title.localeCompare(b.title, "zh-CN")
+        ? a.b.title.localeCompare(b.b.title, locale)
         : sort === "site"
-          ? (a.site || "").localeCompare(b.site || "")
-          : b.created - a.created,
+          ? a.host.localeCompare(b.host)
+          : b.b.created - a.b.created,
     );
-  const tags = [...new Set(app.catalog.bookmarks.flatMap((b) => b.tags))];
-  const edit = (bookmark?: Bookmark, url?: string) =>
+  const chosen = list.filter(({ b }) => selected.has(b.id)).map(({ b }) => b);
+  const all = !!list.length && chosen.length === list.length;
+  const filtered = !!(tag || query || filter);
+  const clear = () => setSelected(new Set());
+  function reset() {
+    clear();
+    setTag("");
+    setQuery("");
+    setFilter("");
+  }
+  function edit(bookmark?: Bookmark, initialUrl?: string) {
     app.showModal(
       <BookmarkEditor
         bookmark={bookmark}
-        initialUrl={url}
-        collection={page.id}
+        initialUrl={initialUrl}
+        collection={collection?.id}
+        favourite={page.favourites}
         close={() => app.showModal(null)}
       />,
     );
-  async function favourite(b: Bookmark) {
-    await app.updateCatalog((v) => ({
-      ...v,
-      bookmarks: v.bookmarks.map((x) =>
-        x.id === b.id ? { ...x, favourite: !x.favourite } : x,
-      ),
+  }
+  function editCollection(value?: Collection) {
+    app.showModal(
+      <CollectionEditor collection={value} close={() => app.showModal(null)} />,
+    );
+  }
+  useEffect(() => {
+    if (page.id && !collection) return;
+    function paste(e: ClipboardEvent) {
+      if (
+        e.defaultPrevented ||
+        document.querySelector('[role="dialog"],[role="menu"]') ||
+        (e.target instanceof Element &&
+          e.target.closest('input,textarea,[contenteditable="true"]'))
+      )
+        return;
+      const text = e.clipboardData?.getData("text/plain").trim();
+      if (text && /^https?:\/\/\S+$/i.test(text) && webAddress(text)) {
+        e.preventDefault();
+        edit(undefined, text);
+      }
+    }
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  }, [app.showModal, collection?.id, page.favourites, page.id]);
+  function mutate(
+    items: Bookmark[],
+    change: (b: Bookmark, c: Catalog) => Bookmark,
+  ) {
+    const ids = new Set(items.map((b) => b.id));
+    void app
+      .updateCatalog((c) => {
+        const next = c.bookmarks.map((b) => (ids.has(b.id) ? change(b, c) : b));
+        return next.some((b, i) => b !== c.bookmarks[i])
+          ? { ...c, bookmarks: next }
+          : c;
+      })
+      .then(clear)
+      .catch(() => {});
+  }
+  function favourite(b: Bookmark) {
+    mutate([b], (current) => ({ ...current, favourite: !current.favourite }));
+  }
+  function removeGroup(items: Bookmark[]) {
+    mutate(items, (b) => ({
+      ...b,
+      collections: b.collections.filter((id) => id !== page.id),
     }));
   }
+  async function addTags() {
+    const value = await app.prompt(t("添加标签"), "", t("用逗号分隔"));
+    const tags = tagsOf(value || "");
+    if (tags.length)
+      mutate(chosen, (b) =>
+        tags.every((tag) => b.tags.includes(tag))
+          ? b
+          : { ...b, tags: [...new Set([...b.tags, ...tags])] },
+      );
+  }
+  async function remove(b: Bookmark) {
+    if (
+      !(await app.confirm(
+        t("删除书签"),
+        t("删除“{0}”并移除工作空间中的关联？", b.title || b.url),
+        true,
+      ))
+    )
+      return;
+    void app
+      .updateCatalog((c) => {
+        checkEntry(c.bookmarks, b);
+        return {
+          ...c,
+          bookmarks: c.bookmarks.filter((x) => x.id !== b.id),
+          workspaces: c.workspaces.map((w) => ({
+            ...w,
+            links: w.links.filter((id) => id !== b.id),
+          })),
+        };
+      })
+      .then(clear)
+      .catch(() => {});
+  }
+  if (page.id && !collection)
+    return (
+      <div className="bookmarks-page">
+        <Empty icon={<Layers />} title={t("集合不存在")}>
+          <Button onClick={() => app.switchMenu({ type: "bookmarks" }, true)}>
+            {t("所有书签")}
+          </Button>
+        </Empty>
+      </div>
+    );
+  const metrics: [string, number][] = [
+    [t("书签"), entries.length],
+    page.favourites
+      ? [t("网站"), new Set(entries.map((row) => row.host)).size]
+      : [t("收藏书签"), entries.filter(({ b }) => b.favourite).length],
+    [t("标签"), tags.length],
+  ];
   return (
     <div
-      className="feature-page"
-      onPaste={(e) => {
-        if ((e.target as HTMLElement).closest("input,textarea")) return;
-        const text = e.clipboardData.getData("text/plain").trim();
-        if (/^https?:\/\/\S+$/.test(text)) {
-          e.preventDefault();
-          edit(undefined, text);
-        }
-      }}
+      className="bookmarks-page"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
+        if (e.dataTransfer.getData("application/x-filemanager-bookmark"))
+          return;
         const text = (
           e.dataTransfer.getData("text/uri-list") ||
           e.dataTransfer.getData("text/plain")
         )
           .split("\n")
-          .find((v) => /^https?:\/\//.test(v));
-        if (text) edit(undefined, text.trim());
+          .find((v) => /^https?:\/\//i.test(v.trim()))
+          ?.trim();
+        if (text && webAddress(text)) edit(undefined, text);
       }}
     >
-      <div className="page-heading">
-        <div className="heading-copy">
-          <h2>
-            {collection?.name || (page.favourites ? t("收藏书签") : t("书签"))}
-          </h2>
-          <p>
-            {collection
-              ? t("这个集合里有 {0} 个链接。", list.length)
-              : t("收集值得留下的页面，随时回到灵感发生的地方。")}
-          </p>
-        </div>
+      <header className="bm-banner">
+        <BookmarkScene />
+        {metrics.map(([key, count]) => (
+          <div key={key}>
+            {key}
+            <strong>{count.toLocaleString()}</strong>
+          </div>
+        ))}
+      </header>
+      <div className="bm-main">
+        <Select
+          aria-label={t("书签范围")}
+          value={
+            collection ? "id:" + collection.id : page.favourites ? "star" : ""
+          }
+          onChange={(e) => {
+            const v = e.target.value;
+            app.switchMenu(
+              {
+                type: "bookmarks",
+                ...(v === "star"
+                  ? { favourites: true }
+                  : v
+                    ? { id: v.slice(3) }
+                    : {}),
+              },
+              true,
+            );
+          }}
+        >
+          <option value="">{t("所有书签")}</option>
+          <option value="star">{t("收藏书签")}</option>
+          {collections.map((c) => (
+            <option key={c.id} value={"id:" + c.id}>
+              {c.name}
+            </option>
+          ))}
+        </Select>
         {collection && (
           <IconButton
             label={t("编辑集合")}
-            onClick={() =>
-              app.showModal(
-                <CollectionEditor
-                  collection={collection}
-                  close={() => app.showModal(null)}
-                />,
-              )
-            }
+            onClick={() => editCollection(collection)}
           >
-            <Pencil size={15} />
+            <Pencil size={14} />
           </IconButton>
         )}
-        <Button
-          onClick={() =>
-            app.showModal(
-              <CollectionEditor close={() => app.showModal(null)} />,
-            )
-          }
-        >
+        <span className="muted">{t("{0} 项", list.length)}</span>
+        <div className="flex-1" />
+        <Button onClick={() => editCollection()}>
           <Layers size={14} />
           {t("新建集合")}
         </Button>
@@ -157,28 +337,45 @@ export function Bookmarks({
           {t("添加书签")}
         </Button>
       </div>
-      <div className="page-toolbar">
-        <div className="search-input">
-          <Search size={14} />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("搜索标题、链接与标签…")}
-          />
-        </div>
-        {tags.length > 0 && (
+      <div className="bm-filters">
+        <DevSearch
+          label={t("搜索标题、链接与标签…")}
+          value={query}
+          change={(v) => {
+            clear();
+            setQuery(v);
+          }}
+        />
+        <Select
+          value={filter}
+          onChange={(e) => {
+            clear();
+            setFilter(e.target.value);
+          }}
+          aria-label={t("书签状态")}
+        >
+          <option value="">{t("所有状态")}</option>
+          {!page.favourites && <option value="star">{t("已收藏")}</option>}
+          {!collection && <option value="ungrouped">{t("未归类")}</option>}
+          <option value="untagged">{t("无标签")}</option>
+          <option value="duplicate">{t("重复链接")}</option>
+        </Select>
+        {(tags.length > 0 || tag) && (
           <Select
             value={tag}
-            onChange={(e) => setTag(e.target.value)}
+            onChange={(e) => {
+              clear();
+              setTag(e.target.value);
+            }}
             aria-label={t("标签筛选")}
           >
             <option value="">{t("所有标签")}</option>
-            {tags.map((localValue) => (
-              <option key={localValue}>{localValue}</option>
+            {tag && !tags.includes(tag) && <option>{tag}</option>}
+            {tags.map((tag) => (
+              <option key={tag}>{tag}</option>
             ))}
           </Select>
         )}
-        <div className="flex-1" />
         <Select
           value={sort}
           onChange={(e) => setSort(e.target.value)}
@@ -201,152 +398,267 @@ export function Bookmarks({
           <option value="masonry">{t("瀑布流")}</option>
           <option value="list">{t("列表")}</option>
         </Select>
+        <IconButton label={t("重置筛选")} onClick={reset} disabled={!filtered}>
+          <RotateCcw size={14} />
+        </IconButton>
       </div>
-      {!list.length ? (
-        <Empty
-          icon={<BookmarkIcon size={31} strokeWidth={1.5} />}
-          title={query || tag ? t("没有找到书签") : t("留住一个好链接")}
-        >
-          <p>{t("粘贴或拖入网页链接，也可以手动添加。")}</p>
-          <Button onClick={() => edit()}>
-            <Plus size={13} />
-            {t("添加第一个书签")}
-          </Button>
-        </Empty>
-      ) : (
-        <div
-          className={`bookmark-grid ${view === "masonry" ? "bookmark-masonry" : view === "list" ? "bookmark-list" : view === "title" ? "bookmark-title" : ""}`}
-        >
-          {list.map((b) => (
-            <article
-              className="bookmark-card"
-              key={b.id}
-              draggable
-              onDragStart={(e) => {
-                e.dataTransfer.setData("text/uri-list", b.url);
-                e.dataTransfer.setData("text/plain", b.url);
-              }}
-            >
-              <div
-                className="bookmark-image"
-                onClick={() =>
-                  void desktop("open_url", { url: b.url }).catch((e) =>
-                    app.notify(String(e), true),
-                  )
-                }
-              >
-                {b.image ? (
-                  <img
-                    alt=""
-                    src={b.image}
-                    loading="lazy"
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                    }}
-                  />
-                ) : (
-                  <span className="site-letter">
-                    {(b.site || new URL(b.url).hostname)
-                      .replace(/^www\./, "")
-                      .charAt(0)
-                      .toUpperCase()}
-                  </span>
-                )}
-              </div>
-              <div
-                className="bookmark-body"
-                onClick={() =>
-                  void desktop("open_url", { url: b.url }).catch((e) =>
-                    app.notify(String(e), true),
-                  )
-                }
-              >
-                <h3>{b.title || b.url}</h3>
-                {b.description && <p>{b.description}</p>}
-                <footer>
-                  <Globe2 size={11} />
-                  <span>{b.site || new URL(b.url).hostname}</span>
-                  <div className="flex-1" />
-                  {b.favourite && <Star size={11} fill="currentColor" />}
-                </footer>
-                {b.tags.length > 0 && view !== "list" && (
-                  <div className="tag-row">
-                    {b.tags.map((localValue) => (
-                      <button
-                        key={localValue}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setTag(localValue);
-                        }}
-                      >
-                        {localValue}
-                      </button>
-                    ))}
+      <div className="bm-content table-scroll">
+        {!list.length ? (
+          <Empty
+            icon={<BookmarkIcon size={28} />}
+            title={filtered ? t("没有找到书签") : t("留住一个好链接")}
+          >
+            {filtered ? (
+              <Button onClick={reset}>{t("重置筛选")}</Button>
+            ) : (
+              <>
+                <p>{t("粘贴或拖入网页链接，也可以手动添加。")}</p>
+                <Button onClick={() => edit()}>
+                  <Plus size={14} />
+                  {t("添加第一个书签")}
+                </Button>
+              </>
+            )}
+          </Empty>
+        ) : (
+          <div className={"bm-results bm-" + view}>
+            {list.map(({ b, url, host, groups }) => {
+              const checked = selected.has(b.id);
+              const duplicate = url && duplicates.has(url.href);
+              const image = b.image && webAddress(b.image)?.href;
+              return (
+                <article
+                  key={b.id}
+                  className={"bm-card" + (checked ? " selected" : "")}
+                  draggable={!!url}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(
+                      "application/x-filemanager-bookmark",
+                      b.id,
+                    );
+                    e.dataTransfer.setData("text/uri-list", b.url);
+                    e.dataTransfer.setData("text/plain", b.url);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setMenu({ x: e.clientX, y: e.clientY, id: b.id });
+                  }}
+                >
+                  <button
+                    className="bm-go"
+                    disabled={!url}
+                    title={b.url}
+                    onClick={() =>
+                      void desktop("open_url", { url: b.url }).catch((e) =>
+                        app.notify(errorText(e), true),
+                      )
+                    }
+                  >
+                    <span
+                      className={"bm-letter tone-" + (host.charCodeAt(0) % 6)}
+                    >
+                      {host.charAt(0).toUpperCase()}
+                      {image && covers.has(image) && (
+                        <img
+                          key={image}
+                          src={image}
+                          loading="lazy"
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            e.currentTarget.hidden = true;
+                          }}
+                        />
+                      )}
+                    </span>
+                    <span className="bm-copy">
+                      <strong>{b.title || b.url}</strong>
+                      <small>{host}</small>
+                      {b.description && <span>{b.description}</span>}
+                    </span>
+                    <ExternalLink size={13} />
+                  </button>
+                  <div className="bm-tools">
+                    <input
+                      type="checkbox"
+                      aria-label={t("选择 {0}", b.title || b.url)}
+                      checked={checked}
+                      onChange={() =>
+                        setSelected((prev) => {
+                          const next = new Set(prev);
+                          if (checked) next.delete(b.id);
+                          else next.add(b.id);
+                          return next;
+                        })
+                      }
+                    />
+                    {duplicate && (
+                      <span className="bm-duplicate">{t("重复链接")}</span>
+                    )}
+                    <div className="flex-1" />
+                    <IconButton
+                      label={b.favourite ? t("取消收藏") : t("收藏")}
+                      onClick={() => favourite(b)}
+                    >
+                      <Star
+                        size={15}
+                        color={b.favourite ? "#e4a14d" : undefined}
+                        fill={b.favourite ? "currentColor" : "none"}
+                      />
+                    </IconButton>
+                    <IconButton
+                      label={t("书签选项")}
+                      onClick={(e) =>
+                        setMenu({ x: e.clientX, y: e.clientY, id: b.id })
+                      }
+                    >
+                      <MoreHorizontal size={16} />
+                    </IconButton>
                   </div>
-                )}
-              </div>
-              <div className="bookmark-actions">
-                <IconButton
-                  label={b.favourite ? t("取消收藏") : t("收藏")}
-                  onClick={() => void favourite(b)}
+                  {(groups.length > 0 || b.tags.length > 0) && (
+                    <div className="bm-tags">
+                      {groups.slice(0, 1).map((c) => (
+                        <button
+                          key={c.id}
+                          onClick={() =>
+                            app.switchMenu(
+                              { type: "bookmarks", id: c.id },
+                              true,
+                            )
+                          }
+                        >
+                          <i style={{ background: c.color }} />
+                          {c.name}
+                        </button>
+                      ))}
+                      {b.tags.map((v) => (
+                        <button
+                          key={"tag:" + v}
+                          aria-pressed={v === tag}
+                          onClick={() => {
+                            clear();
+                            setTag(v === tag ? "" : v);
+                          }}
+                        >
+                          #{v}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      {!!list.length && (
+        <footer className="bm-selection">
+          <label className="check-label">
+            <input
+              type="checkbox"
+              aria-label={t("全选结果")}
+              checked={all}
+              ref={(el) => {
+                if (el) el.indeterminate = !!chosen.length && !all;
+              }}
+              onChange={() =>
+                setSelected(new Set(all ? [] : list.map(({ b }) => b.id)))
+              }
+            />
+            {chosen.length ? t("已选 {0} 项", chosen.length) : t("全选结果")}
+          </label>
+          {chosen.length ? (
+            <>
+              <Button
+                onClick={() =>
+                  void app.saveText(chosen.map((b) => b.url).join("\n"))
+                }
+              >
+                <Link2 size={13} />
+                {t("复制链接")}
+              </Button>
+              <Button onClick={() => void addTags()}>
+                <Tag size={13} />
+                {t("添加标签")}
+              </Button>
+              {!!collections.length && (
+                <Select
+                  aria-label={t("加入集合")}
+                  value=""
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    if (id)
+                      mutate(chosen, (b, c) =>
+                        b.collections.includes(id) ||
+                        !c.collections.some((group) => group.id === id)
+                          ? b
+                          : { ...b, collections: [...b.collections, id] },
+                      );
+                  }}
                 >
-                  <Star
-                    size={13}
-                    fill={b.favourite ? "currentColor" : "none"}
-                  />
-                </IconButton>
-                <IconButton
-                  label={t("书签选项")}
-                  onClick={(e) =>
-                    setMenu({ x: e.clientX, y: e.clientY, bookmark: b })
-                  }
-                >
-                  <MoreHorizontal size={15} />
-                </IconButton>
-              </div>
-            </article>
-          ))}
-        </div>
+                  <option value="" disabled>
+                    {t("加入集合")}
+                  </option>
+                  {collections.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+              {collection && (
+                <Button onClick={() => removeGroup(chosen)}>
+                  {t("从集合移除")}
+                </Button>
+              )}
+              <IconButton label={t("取消选择")} onClick={clear}>
+                <X size={14} />
+              </IconButton>
+            </>
+          ) : (
+            <span className="muted">
+              {t("粘贴或拖入网页链接，也可以手动添加。")}
+            </span>
+          )}
+        </footer>
       )}
-      {menu && (
+      {menu && menuItem && (
         <Menu
           x={menu.x}
           y={menu.y}
+          autoFocus
           close={() => setMenu(null)}
           items={[
             {
               label: t("编辑书签…"),
               icon: <Pencil size={14} />,
-              action: () => edit(menu.bookmark),
+              action: () => edit(menuItem),
             },
             {
               label: t("复制链接"),
               icon: <Link2 size={14} />,
-              action: () => void app.saveText(menu.bookmark.url),
+              action: () => void app.saveText(menuItem.url),
             },
             {
-              label: menu.bookmark.favourite ? t("取消收藏") : t("加入收藏"),
+              label: menuItem.favourite ? t("取消收藏") : t("加入收藏"),
               icon: <Star size={14} />,
-              action: () => void favourite(menu.bookmark),
+              action: () => favourite(menuItem),
             },
-            ...(page.id
+            ...(menuImage && !covers.has(menuImage)
+              ? [
+                  {
+                    label: t("加载网络封面"),
+                    icon: <ImageIcon size={14} />,
+                    action: () =>
+                      setCovers((prev) => new Set(prev).add(menuImage)),
+                  },
+                ]
+              : []),
+            ...(collection
               ? [
                   {
                     label: t("从集合移除"),
-                    action: () =>
-                      void app.updateCatalog((v) => ({
-                        ...v,
-                        bookmarks: v.bookmarks.map((b) =>
-                          b.id === menu.bookmark.id
-                            ? {
-                                ...b,
-                                collections: b.collections.filter(
-                                  (x) => x !== page.id,
-                                ),
-                              }
-                            : b,
-                        ),
-                      })),
+                    action: () => removeGroup([menuItem]),
                   },
                 ]
               : []),
@@ -355,17 +667,7 @@ export function Bookmarks({
               label: t("删除书签"),
               danger: true,
               icon: <Trash2 size={14} />,
-              action: () =>
-                void app.updateCatalog((v) => ({
-                  ...v,
-                  bookmarks: v.bookmarks.filter(
-                    (b) => b.id !== menu.bookmark.id,
-                  ),
-                  workspaces: v.workspaces.map((w) => ({
-                    ...w,
-                    links: w.links.filter((id) => id !== menu.bookmark.id),
-                  })),
-                })),
+              action: () => void remove(menuItem),
             },
           ]}
         />
@@ -374,17 +676,20 @@ export function Bookmarks({
   );
 }
 export function BookmarkEditor({
-  bookmark,
+  bookmark: initialBookmark,
   initialUrl = "",
   collection,
+  favourite = false,
   close,
 }: {
   bookmark?: Bookmark;
   initialUrl?: string;
   collection?: string;
+  favourite?: boolean;
   close: () => void;
 }) {
   const app = useApp();
+  const [bookmark] = useState(initialBookmark);
   const [url, setUrl] = useState(bookmark?.url || initialUrl);
   const [title, setTitle] = useState(bookmark?.title || "");
   const [description, setDescription] = useState(bookmark?.description || "");
@@ -395,38 +700,37 @@ export function BookmarkEditor({
   const [tags, setTags] = useState(bookmark?.tags.join(", ") || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const current = useRef(url);
-  current.current = url;
+  const parsed = webAddress(url);
+  const duplicate =
+    parsed &&
+    app.catalog.bookmarks.find(
+      (b) => b.id !== bookmark?.id && webAddress(b.url)?.href === parsed.href,
+    );
+  const [starred, setStarred] = useState(bookmark?.favourite ?? favourite);
+  const imageUrl = webAddress(image);
+
   async function fetchMeta() {
-    if (!/^https?:\/\//.test(url)) return;
-    const target = url;
+    if (!parsed) return;
     setBusy(true);
     setError("");
     try {
       const meta = await request<Partial<Bookmark>>("bookmark_metadata", {
-        url,
+        url: parsed.href,
       });
-      if (current.current !== target) return;
-      if (!title) setTitle(meta.title || "");
-      if (!description) setDescription(meta.description || "");
-      if (!image) setImage(meta.image || "");
+      setTitle((v) => v || meta.title || "");
+      setDescription((v) => v || meta.description || "");
+      if (meta.image && webAddress(meta.image))
+        setImage((v) => v || meta.image || "");
     } catch (e) {
       setError(t("{0}。可手动填写标题后保存。", e));
     } finally {
       setBusy(false);
     }
   }
-  useEffect(() => {
-    if (initialUrl && !bookmark) void fetchMeta();
-  }, []);
-  let valid = false;
-  try {
-    const parsed = new URL(url);
-    valid =
-      /^https?:$/.test(parsed.protocol) && !parsed.username && !parsed.password;
-  } catch {}
   return (
     <Modal
+      icon={<BookmarkIcon size={16} />}
+      className="bm-editor"
       title={bookmark ? t("编辑书签") : t("添加书签")}
       onClose={close}
       footer={
@@ -434,36 +738,51 @@ export function BookmarkEditor({
           <Button onClick={close}>{t("取消")}</Button>
           <Button
             tone="primary"
-            disabled={!valid || busy}
+            disabled={!parsed || busy || !!(image.trim() && !imageUrl)}
             onClick={async () => {
-              const parsed = new URL(url);
-              const b: Bookmark = {
+              if (!parsed) return;
+              if (
+                duplicate &&
+                !(await app.confirm(
+                  t("重复链接"),
+                  t("已存在书签“{0}”，仍要保存同一链接？", duplicate.title),
+                ))
+              )
+                return;
+              setBusy(true);
+              const draft: Bookmark = {
                 ...bookmark,
                 id: bookmark?.id || crypto.randomUUID(),
                 url: parsed.href,
                 title: title.trim() || parsed.hostname,
                 description,
-                image: /^https?:\/\//.test(image) ? image : undefined,
+                image: imageUrl?.href,
                 site: parsed.hostname.replace(/^www\./, ""),
                 collections,
-                tags: [
-                  ...new Set(
-                    tags
-                      .split(/[,，]/)
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                  ),
-                ],
-                favourite: bookmark?.favourite || false,
-                created: bookmark?.created || Date.now(),
+                tags: tagsOf(tags),
+                favourite: starred,
+                created: bookmark?.created ?? Date.now(),
               };
-              await app.updateCatalog((v) => ({
-                ...v,
-                bookmarks: bookmark
-                  ? v.bookmarks.map((x) => (x.id === b.id ? b : x))
-                  : [...v.bookmarks, b],
-              }));
-              close();
+              try {
+                await app.updateCatalog((v) => {
+                  checkEntry(v.bookmarks, bookmark);
+                  const b = {
+                    ...draft,
+                    collections: collections.filter((id) =>
+                      v.collections.some((c) => c.id === id),
+                    ),
+                  };
+                  return {
+                    ...v,
+                    bookmarks: bookmark
+                      ? v.bookmarks.map((x) => (x.id === b.id ? b : x))
+                      : [...v.bookmarks, b],
+                  };
+                });
+                close();
+              } catch {
+                setBusy(false);
+              }
             }}
           >
             {t("保存书签")}
@@ -478,22 +797,39 @@ export function BookmarkEditor({
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://…"
-            onBlur={() => {
-              if (!title) void fetchMeta();
-            }}
+            disabled={busy}
           />
-          <Button disabled={!valid || busy} onClick={() => void fetchMeta()}>
+          <Button disabled={!parsed || busy} onClick={() => void fetchMeta()}>
             {busy ? t("读取中…") : t("读取页面")}
           </Button>
         </div>
       </Field>
-      <Field label={t("标题")}>
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          placeholder={t("页面标题")}
-        />
-      </Field>
+      {url.trim() && !parsed && (
+        <p className="inline-warning">
+          {t("请使用不含账号和密码的 HTTP 或 HTTPS 链接。")}
+        </p>
+      )}
+      {duplicate && (
+        <p className="inline-warning">
+          {t("相同链接已保存为“{0}”", duplicate.title)}
+        </p>
+      )}
+      <div className="bm-editor-fields">
+        <Field label={t("标题")}>
+          <input
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={t("页面标题")}
+          />
+        </Field>
+        <Field label={t("标签")}>
+          <input
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+            placeholder={t("用逗号分隔")}
+          />
+        </Field>
+      </div>
       <Field label={t("描述")}>
         <textarea
           rows={2}
@@ -508,16 +844,22 @@ export function BookmarkEditor({
           placeholder={t("可选，HTTP / HTTPS 图片地址")}
         />
       </Field>
-      <Field label={t("标签")} hint={t("用逗号分隔")}>
+      {image.trim() && !imageUrl && (
+        <p className="inline-warning">
+          {t("请使用不含账号和密码的 HTTP 或 HTTPS 链接。")}
+        </p>
+      )}
+      <label className="check-label">
         <input
-          value={tags}
-          onChange={(e) => setTags(e.target.value)}
-          placeholder={t("设计, 灵感, 开发")}
+          type="checkbox"
+          checked={starred}
+          onChange={(e) => setStarred(e.target.checked)}
         />
-      </Field>
+        {t("加入收藏")}
+      </label>
       {app.catalog.collections.length > 0 && (
         <Field label={t("集合")}>
-          <div className="tag-row">
+          <div className="bm-choices">
             {app.catalog.collections.map((c) => (
               <label className="check-label" key={c.id}>
                 <input
@@ -531,6 +873,7 @@ export function BookmarkEditor({
                     )
                   }
                 />
+                <i style={{ background: c.color }} />
                 {c.name}
               </label>
             ))}
@@ -541,18 +884,22 @@ export function BookmarkEditor({
     </Modal>
   );
 }
-function CollectionEditor({
-  collection,
+export function CollectionEditor({
+  collection: initialCollection,
   close,
 }: {
   collection?: Collection;
   close: () => void;
 }) {
   const app = useApp();
+  const [collection] = useState(initialCollection);
+  const [saving, setSaving] = useState(false);
   const [name, setName] = useState(collection?.name || "");
   const [color, setColor] = useState(collection?.color || "#9b83ed");
   return (
     <Modal
+      icon={<Layers size={16} />}
+      className="bm-collection-editor"
       title={collection ? t("编辑集合") : t("新建集合")}
       onClose={close}
       footer={
@@ -560,20 +907,42 @@ function CollectionEditor({
           {collection && (
             <Button
               tone="danger"
+              disabled={saving}
               onClick={async () => {
-                await app.updateCatalog((v) => ({
-                  ...v,
-                  collections: v.collections.filter(
-                    (c) => c.id !== collection.id,
-                  ),
-                  bookmarks: v.bookmarks.map((b) => ({
-                    ...b,
-                    collections: b.collections.filter(
-                      (x) => x !== collection.id,
-                    ),
-                  })),
-                }));
-                close();
+                if (
+                  !(await app.confirm(
+                    t("删除集合"),
+                    t("删除集合“{0}”？其中的书签会保留。", collection.name),
+                    true,
+                  ))
+                )
+                  return;
+                setSaving(true);
+                try {
+                  await app.updateCatalog((v) => {
+                    checkEntry(v.collections, collection);
+                    return {
+                      ...v,
+                      collections: v.collections.filter(
+                        (c) => c.id !== collection.id,
+                      ),
+                      bookmarks: v.bookmarks.map((b) => ({
+                        ...b,
+                        collections: b.collections.filter(
+                          (x) => x !== collection.id,
+                        ),
+                      })),
+                    };
+                  });
+                  close();
+                  if (
+                    app.page.type === "bookmarks" &&
+                    app.page.id === collection.id
+                  )
+                    app.switchMenu({ type: "bookmarks" }, true);
+                } catch {
+                  setSaving(false);
+                }
               }}
             >
               {t("删除集合")}
@@ -583,21 +952,29 @@ function CollectionEditor({
           <Button onClick={close}>{t("取消")}</Button>
           <Button
             tone="primary"
-            disabled={!name.trim()}
+            disabled={saving || !name.trim()}
             onClick={async () => {
               const c: Collection = {
                 id: collection?.id || crypto.randomUUID(),
                 name: name.trim(),
                 color,
-                icon: "layers",
+                icon: collection?.icon || "layers",
               };
-              await app.updateCatalog((v) => ({
-                ...v,
-                collections: collection
-                  ? v.collections.map((x) => (x.id === c.id ? c : x))
-                  : [...v.collections, c],
-              }));
-              close();
+              setSaving(true);
+              try {
+                await app.updateCatalog((v) => {
+                  checkEntry(v.collections, collection);
+                  return {
+                    ...v,
+                    collections: collection
+                      ? v.collections.map((x) => (x.id === c.id ? c : x))
+                      : [...v.collections, c],
+                  };
+                });
+                close();
+              } catch {
+                setSaving(false);
+              }
             }}
           >
             {t("保存")}
@@ -605,21 +982,37 @@ function CollectionEditor({
         </>
       }
     >
-      <Field label={t("名称")}>
-        <input
-          autoFocus
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder={t("集合名称")}
-        />
-      </Field>
-      <Field label={t("颜色")}>
-        <input
-          type="color"
-          value={color}
-          onChange={(e) => setColor(e.target.value)}
-        />
-      </Field>
+      <div className="bm-editor-fields">
+        <Field label={t("名称")}>
+          <input
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={t("集合名称")}
+          />
+        </Field>
+        <Field label={t("颜色")}>
+          <input
+            type="color"
+            value={color}
+            onChange={(e) => setColor(e.target.value)}
+          />
+        </Field>
+      </div>
+      <div className="bm-collection-preview">
+        <Layers size={17} color={color} />{" "}
+        <strong>{name || t("集合名称")}</strong>
+        {collection && (
+          <span>
+            {t(
+              "{0} 项",
+              app.catalog.bookmarks.filter((b) =>
+                b.collections.includes(collection.id),
+              ).length,
+            )}
+          </span>
+        )}
+      </div>
     </Modal>
   );
 }

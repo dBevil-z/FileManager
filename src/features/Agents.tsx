@@ -1,3 +1,5 @@
+import { DevHeader, DevSearch, matchTerms } from "./DevTools";
+import { displayPath } from "../lib/files";
 import { useViewState } from "../hooks/useViewState";
 import { t } from "../i18n";
 import { useEffect, useState } from "react";
@@ -6,20 +8,18 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Bot,
-  Check,
+  GitBranch,
   Code2,
   Copy,
   ExternalLink,
   FileCode2,
   Folder,
   Globe2,
-  Layers,
-  MoreHorizontal,
+  FolderOpen,
   Play,
   Plug,
   Plus,
   RefreshCw,
-  Search,
   Square,
   Terminal,
   X,
@@ -87,6 +87,7 @@ export function Agents() {
   const [tab, setTab] = useViewState("agents:tab", "projects");
   const [query, setQuery] = useViewState("agents:query", "");
   const [tool, setTool] = useViewState("agents:tool", "all");
+  const [scope, setScope] = useViewState("agents:scope", "all");
   const [projectPath, setProjectPath] = useViewState("agents:project", "");
   const setProject = (project: Project | null) =>
     setProjectPath(project?.path || "");
@@ -99,26 +100,79 @@ export function Agents() {
       }>("agent_projects"),
     [app.catalog.agentRoots.join("\0"), app.refresh],
   );
-  const project =
-    load.data?.projects.find((p) => p.path === projectPath) || null;
+  // The home directory can be both the global entry and an explicit scan root.
+  const all = (load.data?.projects || []).filter(
+    (p) => p.global || p.path !== app.boot.home,
+  );
+  const project = all.find((p) => p.path === projectPath);
   const projects =
-    load.data?.projects.filter(
-      (p) =>
-        (tool === "all" || p.tools.includes(tool)) &&
-        `${p.name} ${p.path}`.toLowerCase().includes(query.toLowerCase()),
-    ) || [];
+    tab === "projects" && !project
+      ? all.filter(
+          (p) =>
+            (tool === "all" || p.tools.includes(tool)) &&
+            (scope === "all" ||
+              (scope === "git" && p.git) ||
+              (scope === "personal" && p.configs.some((c) => c.personal)) ||
+              (scope === "local" && !p.global)) &&
+            matchTerms(
+              query,
+              [
+                p.global ? t("全局配置") : p.name,
+                p.path,
+                ...p.tools,
+                ...p.configs.map((c) => c.name),
+              ].join(" "),
+            ),
+        )
+      : [];
   const [config, setConfig] = useState<Config | null>(null);
+  const installed = Object.values(tools).filter((tool) =>
+    load.data?.apps.some((a) => a.id === tool.id),
+  );
+  const filtered = !!query || tool !== "all" || scope !== "all";
   return (
-    <div className="feature-page">
-      <div className="page-heading">
-        <div className="heading-copy">
-          <h2>AI Agents</h2>
-          <p>{t("项目配置、本地用量与开发服务，放在一起。")}</p>
-        </div>
+    <div className="dev-page agents-page">
+      <DevHeader
+        stats={
+          load.data
+            ? [
+                [t("本地项目"), all.filter((p) => !p.global).length],
+                [t("配置项"), all.reduce((n, p) => n + p.configs.length, 0)],
+                [t("可启动工具"), installed.length],
+              ]
+            : null
+        }
+      />
+      <div className="dev-bar">
+        <nav aria-label={t("Agent 视图")}>
+          {(
+            [
+              ["projects", t("项目与配置"), Code2],
+              ["usage", t("用量"), Activity],
+              ["servers", t("本地服务"), Terminal],
+              ["mcp", t("MCP 服务器"), Plug],
+            ] as const
+          ).map(([value, label, Icon]) => (
+            <button
+              aria-pressed={tab === value}
+              key={value}
+              onClick={() => {
+                setTab(value);
+                setProject(null);
+              }}
+            >
+              <Icon size={15} />
+              {label}
+            </button>
+          ))}
+        </nav>
         <IconButton label={t("刷新 AI 数据")} onClick={() => app.refreshAll()}>
           <RefreshCw size={16} />
         </IconButton>
         <Button
+          tone="primary"
+          aria-label={t("添加项目目录")}
+          title={t("添加项目目录")}
           onClick={async () => {
             const paths = await app.pickFiles({
               directories: true,
@@ -132,237 +186,294 @@ export function Agents() {
           }}
         >
           <Plus size={14} />
-          {t("添加项目目录")}
+          <span>{t("添加项目目录")}</span>
         </Button>
       </div>
-      <div className="page-tabs">
-        {[
-          ["projects", t("项目与配置")],
-          ["usage", t("用量")],
-          ["servers", t("本地服务")],
-          ["mcp", t("MCP 服务器")],
-        ].map(([value, label]) => (
-          <button
-            className={tab === value ? "active" : ""}
-            key={value}
-            onClick={() => {
-              setTab(value);
-              setProject(null);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {tab === "projects" ? (
-        project ? (
-          <>
-            <div className="page-toolbar">
-              <Button onClick={() => setProject(null)}>
-                <ArrowLeft size={13} />
-                {t("所有项目")}
-              </Button>
-              <div className="flex-1" />
-              <Button
-                onClick={async () => {
-                  const dest = await app.pickFiles({
-                    directories: true,
-                    multiple: false,
-                  });
-                  if (!dest[0]) return;
-                  if (
-                    await app.confirm(
-                      t("复制共享配置到此项目？"),
-                      t(
-                        "{0}\n将复制共享规则与设置，跳过个人设置、MCP、密钥和已有文件。",
-                        dest[0],
-                      ),
-                    )
-                  ) {
-                    try {
-                      const v = await request<{ count: number }>("agent_copy", {
-                        source: project.path,
-                        destination: dest[0],
-                      });
-                      app.notify(t("已复制 {0} 个配置文件", v.count));
-                      app.refreshAll();
-                    } catch (e) {
-                      app.notify(String(e), true);
+      <div
+        className="dev-body"
+        key={JSON.stringify([tab, project?.path])}
+        data-scroll-key={JSON.stringify([
+          tab,
+          tab === "projects" ? project?.path : null,
+        ])}
+      >
+        {tab === "projects" ? (
+          project ? (
+            <>
+              <div className="page-toolbar">
+                <Button onClick={() => setProject(null)}>
+                  <ArrowLeft size={13} />
+                  {t("所有项目")}
+                </Button>
+                <div className="flex-1" />
+                <IconButton
+                  label={t("打开项目目录")}
+                  onClick={() => app.openTab(project.path)}
+                >
+                  <FolderOpen size={15} />
+                </IconButton>
+                <Button
+                  onClick={async () => {
+                    const dest = await app.pickFiles({
+                      directories: true,
+                      multiple: false,
+                    });
+                    if (!dest[0]) return;
+                    if (
+                      await app.confirm(
+                        t("复制共享配置到此项目？"),
+                        t(
+                          "{0}\n请先检查共享配置中是否含有私密值或内嵌的 MCP 配置。遇到同名文件时会停止，已复制的文件会保留。",
+                          dest[0],
+                        ),
+                      )
+                    ) {
+                      try {
+                        const v = await request<{ count: number }>(
+                          "agent_copy",
+                          {
+                            source: project.path,
+                            destination: dest[0],
+                          },
+                        );
+                        app.notify(t("已复制 {0} 个配置文件", v.count));
+                        app.refreshAll();
+                      } catch (e) {
+                        app.notify(String(e), true);
+                      }
                     }
-                  }
-                }}
-              >
-                <Copy size={13} />
-                {t("复制配置到项目")}
-              </Button>
-              <Button
-                onClick={() =>
-                  void desktop("terminal", {
-                    path: project.path,
-                    app: app.settings.terminal,
-                  }).catch((e) => app.notify(String(e), true))
-                }
-              >
-                <Terminal size={13} />
-                {t("终端")}
-              </Button>
-            </div>
-            <div
-              className="workspace-detail-cover"
-              style={{ "--workspace-color": "#8e80c9" } as React.CSSProperties}
-            >
-              <Code2 size={40} strokeWidth={1.2} />
-              <div className="flex-1">
-                <h2>{project.name}</h2>
-                <p>{project.path}</p>
-              </div>
-            </div>
-            <h3 className="section-title">
-              {t("配置文件 ")}
-              <span>{project.configs.length}</span>
-            </h3>
-            <div className="agent-files">
-              {project.configs.map((c) => (
-                <button
-                  key={c.path}
+                  }}
+                >
+                  <Copy size={13} />
+                  {t("复制配置到项目")}
+                </Button>
+                <Button
                   onClick={() =>
-                    c.is_dir
-                      ? app.navigate({ type: "folder", path: c.path })
-                      : setConfig(c)
+                    void desktop("terminal", {
+                      path: project.path,
+                      app: app.settings.terminal,
+                    }).catch((e) => app.notify(String(e), true))
                   }
                 >
-                  <FileCode2 size={16} />
-                  <span>{c.name}</span>
-                  <Badge color={tools[c.tool]?.color}>{c.tool}</Badge>
-                  {c.personal && <Badge>{t("个人设置")}</Badge>}
-                  <ArrowUpRight size={13} />
-                </button>
-              ))}
-            </div>
-            <h3 className="section-title">{t("在项目中启动")}</h3>
-            <div className="manager-filter">
-              {Object.entries(tools)
-                .filter(
-                  ([name]) =>
-                    project.tools.includes(name) ||
-                    load.data?.apps.some((a) => a.id === tools[name].id),
-                )
-                .map(([name, agentTool]) => {
-                  const installed = load.data?.apps.some(
-                    (a) => a.id === agentTool.id,
-                  );
-                  return (
-                    <Button
-                      key={name}
-                      onClick={() =>
-                        installed
-                          ? void desktop("agent", {
-                              path: project.path,
-                              agent: agentTool.id,
-                              app: app.settings.terminal,
-                            }).catch((e) => app.notify(String(e), true))
-                          : void desktop("open_url", { url: agentTool.url })
-                      }
-                    >
-                      {installed ? (
-                        <Play size={12} />
-                      ) : (
-                        <ExternalLink size={12} />
-                      )}
-                      {name}
-                      {!installed && t(" · 安装帮助")}
-                    </Button>
-                  );
-                })}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="page-toolbar">
-              <div className="search-input">
-                <Search size={14} />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t("搜索项目与路径…")}
-                />
+                  <Terminal size={13} />
+                  {t("终端")}
+                </Button>
               </div>
-              <div className="flex-1" />
-              <Select
-                value={tool}
-                onChange={(e) => setTool(e.target.value)}
-                aria-label={t("Agent 工具")}
+              <div
+                className="workspace-detail-cover"
+                style={
+                  { "--workspace-color": "#8e80c9" } as React.CSSProperties
+                }
               >
-                <option value="all">{t("所有工具")}</option>
-                {[
-                  "Claude",
-                  "Codex",
-                  "Gemini",
-                  "Copilot",
-                  "OpenCode",
-                  "Cursor",
-                  "Antigravity",
-                  "Agent Skills",
-                ].map((localValue) => (
-                  <option key={localValue}>{localValue}</option>
-                ))}
-              </Select>
-            </div>
-            {load.loading ? (
-              <Loading label={t("识别项目配置…")} />
-            ) : load.error ? (
-              <ErrorState error={load.error} />
-            ) : !projects.length ? (
-              <Empty icon={<Bot size={28} />} title={t("没有发现 Agent 项目")}>
-                {t("添加项目目录，识别 CLAUDE.md、AGENTS.md 等配置。")}
-              </Empty>
-            ) : (
-              <div className="agent-projects">
-                {projects.map((p) => (
+                <Code2 size={40} strokeWidth={1.2} />
+                <div className="flex-1">
+                  <h2>{project.global ? t("全局配置") : project.name}</h2>
+                  <p>{project.path}</p>
+                </div>
+              </div>
+              <h3 className="section-title">
+                {t("配置项")}
+                <span>{project.configs.length}</span>
+              </h3>
+              <div className="agent-files">
+                {project.configs.map((c) => (
                   <button
-                    key={p.path}
-                    className="agent-project"
-                    onClick={() => setProject(p)}
+                    key={c.path}
+                    onClick={() =>
+                      c.is_dir
+                        ? app.navigate({ type: "folder", path: c.path })
+                        : setConfig(c)
+                    }
                   >
-                    <header>
-                      {p.global ? <Globe2 size={17} /> : <Folder size={17} />}
-                      <h3>{p.name}</h3>
-                      {p.git && <span className="muted">⑂</span>}
-                    </header>
-                    <p>{p.path}</p>
-                    <div className="agent-tools">
-                      {p.tools.map((localValue) => (
-                        <Badge
-                          key={localValue}
-                          color={tools[localValue]?.color}
-                        >
-                          {localValue}
-                        </Badge>
-                      ))}
-                      <div className="flex-1" />
-                      <span className="muted" style={{ fontSize: 9 }}>
-                        {p.configs.length}
-                        {t(" 个文件")}
-                      </span>
-                    </div>
+                    {c.is_dir ? <Folder size={16} /> : <FileCode2 size={16} />}
+                    <span>{c.name}</span>
+                    <Badge color={tools[c.tool]?.color}>{c.tool}</Badge>
+                    {c.personal && <Badge>{t("个人设置")}</Badge>}
+                    <ArrowUpRight size={13} />
                   </button>
                 ))}
               </div>
-            )}
-            {load.data?.truncated && (
-              <p className="inline-warning">
-                {t("已达到搜索上限，可添加更具体的项目目录。")}
-              </p>
-            )}
-          </>
-        )
-      ) : tab === "usage" ? (
-        <Usage />
-      ) : tab === "servers" ? (
-        <Servers />
-      ) : (
-        <Mcp projects={load.data?.projects || []} />
-      )}
+              <h3 className="section-title">{t("在项目中启动")}</h3>
+              <div className="manager-filter">
+                {Object.entries(tools)
+                  .filter(
+                    ([name]) =>
+                      project.tools.includes(name) ||
+                      load.data?.apps.some((a) => a.id === tools[name].id),
+                  )
+                  .map(([name, agentTool]) => {
+                    const available = installed.includes(agentTool);
+                    return (
+                      <Button
+                        key={name}
+                        onClick={() =>
+                          void (
+                            !available
+                              ? desktop("open_url", { url: agentTool.url })
+                              : agentTool.id === "cursor"
+                                ? desktop("editor", {
+                                    path: project.path,
+                                    app: "cursor",
+                                  })
+                                : desktop("agent", {
+                                    path: project.path,
+                                    agent: agentTool.id,
+                                    app: app.settings.terminal,
+                                  })
+                          ).catch((e) => app.notify(String(e), true))
+                        }
+                      >
+                        {available ? (
+                          <Play size={12} />
+                        ) : (
+                          <ExternalLink size={12} />
+                        )}
+                        {name}
+                        {!available && t(" · 安装帮助")}
+                      </Button>
+                    );
+                  })}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="page-toolbar">
+                <DevSearch
+                  value={query}
+                  change={setQuery}
+                  label={t("搜索项目、路径或配置文件")}
+                />
+                <Select
+                  value={scope}
+                  onChange={(e) => setScope(e.target.value)}
+                  aria-label={t("项目范围")}
+                >
+                  <option value="all">{t("所有项目")}</option>
+                  <option value="local">{t("本地项目")}</option>
+                  <option value="git">{t("Git 仓库")}</option>
+                  <option value="personal">{t("含个人设置")}</option>
+                </Select>
+                <Select
+                  value={tool}
+                  onChange={(e) => setTool(e.target.value)}
+                  aria-label={t("Agent 工具")}
+                >
+                  <option value="all">{t("所有工具")}</option>
+                  {[
+                    "Claude",
+                    "Codex",
+                    "Gemini",
+                    "Copilot",
+                    "OpenCode",
+                    "Cursor",
+                    "Antigravity",
+                    "Agent Skills",
+                  ].map((localValue) => (
+                    <option key={localValue}>{localValue}</option>
+                  ))}
+                </Select>
+                {filtered && (
+                  <IconButton
+                    label={t("重置筛选")}
+                    onClick={() => {
+                      setQuery("");
+                      setTool("all");
+                      setScope("all");
+                    }}
+                  >
+                    <X size={14} />
+                  </IconButton>
+                )}
+              </div>
+              {load.data?.truncated && (
+                <p className="inline-warning">
+                  {t("已达到搜索上限，可添加更具体的项目目录。")}
+                </p>
+              )}
+              {load.loading ? (
+                <Loading label={t("识别项目配置…")} />
+              ) : load.error ? (
+                <ErrorState error={load.error} />
+              ) : !projects.length ? (
+                <Empty
+                  icon={<Bot size={28} />}
+                  title={t("没有发现 Agent 项目")}
+                >
+                  {filtered
+                    ? t("请调整搜索条件或重置筛选。")
+                    : t("添加项目目录，识别 CLAUDE.md、AGENTS.md 等配置。")}
+                </Empty>
+              ) : (
+                <div className="agent-directory">
+                  <div className="agent-line agent-captions">
+                    <span>
+                      {t("项目与配置")} · {projects.length}
+                    </span>
+                    <span>{t("Agent 工具")}</span>
+                    <span>{t("配置项")}</span>
+                  </div>
+                  {projects.map((p) => (
+                    <div className="agent-entry" key={p.path}>
+                      <button
+                        className="agent-line"
+                        onClick={() => setProject(p)}
+                        title={p.path}
+                      >
+                        <span className="agent-identity">
+                          <span
+                            className={
+                              p.global ? "agent-global" : "agent-folder"
+                            }
+                          >
+                            {p.global ? (
+                              <Globe2 size={18} />
+                            ) : (
+                              <Folder size={18} />
+                            )}
+                          </span>
+                          <span className="flex-1">
+                            <b>{p.global ? t("全局配置") : p.name}</b>
+                            <small>{displayPath(p.path, app.boot.home)}</small>
+                          </span>
+                          {p.git && <GitBranch size={13} aria-label="Git" />}
+                        </span>
+                        <span className="agent-tags">
+                          {[...p.tools].sort().map((name) => (
+                            <span
+                              key={name}
+                              style={
+                                {
+                                  "--agent-color":
+                                    tools[name]?.color || "var(--accent)",
+                                } as React.CSSProperties
+                              }
+                            >
+                              {name}
+                            </span>
+                          ))}
+                        </span>
+                        <span>{p.configs.length}</span>
+                      </button>
+                      <IconButton
+                        label={t("打开项目目录")}
+                        onClick={() => app.openTab(p.path)}
+                      >
+                        <FolderOpen size={15} />
+                      </IconButton>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )
+        ) : tab === "usage" ? (
+          <Usage />
+        ) : tab === "servers" ? (
+          <Servers />
+        ) : (
+          <Mcp projects={all} />
+        )}
+      </div>
       {config && <ConfigEditor config={config} close={() => setConfig(null)} />}
     </div>
   );
@@ -402,6 +513,7 @@ function ConfigEditor({
   };
   return (
     <Modal
+      icon={<FileCode2 size={16} />}
       title={config.name}
       wide
       onClose={() => void leave()}
@@ -503,6 +615,12 @@ function Usage() {
           ))}
         </Select>
         <div className="flex-1" />
+        {project && (
+          <Button title={project} onClick={() => setProject("")}>
+            <X size={12} />
+            {t("取消项目筛选")}
+          </Button>
+        )}
         <Button
           onClick={() =>
             app.showModal(
@@ -613,12 +731,6 @@ function Usage() {
               ))}
             </tbody>
           </table>
-          {project && (
-            <Button onClick={() => setProject("")} style={{ marginTop: 15 }}>
-              <X size={12} />
-              {t("取消项目筛选")}
-            </Button>
-          )}
           <p className="inline-warning" style={{ marginTop: 25 }}>
             {v.note}
             {v.malformed
@@ -652,6 +764,7 @@ function Prices({
   }, [load.data]);
   return (
     <Modal
+      icon={<Activity size={16} />}
       title={t("模型价格 · USD / 百万 Token")}
       wide
       onClose={close}
@@ -730,13 +843,18 @@ function Prices({
 function Servers() {
   const app = useApp();
   const data = useAsync(() => request<any[]>("local_servers"), [app.refresh]);
+  const [query, setQuery] = useState("");
+  const entries = data.data?.filter((s) =>
+    matchTerms(query, [s.name, s.port, s.pid, s.cwd].join(" ")),
+  );
   return (
     <>
       <div className="page-toolbar">
-        <p className="muted" style={{ fontSize: 11 }}>
-          {t("当前用户的开发进程与项目监听端口")}
-        </p>
-        <div className="flex-1" />
+        <DevSearch
+          value={query}
+          change={setQuery}
+          label={t("搜索进程、端口、PID 或目录")}
+        />
         <Button onClick={() => void data.refresh()}>
           <RefreshCw size={13} />
           {t("刷新")}
@@ -746,13 +864,13 @@ function Servers() {
         <Loading />
       ) : data.error ? (
         <ErrorState error={data.error} />
-      ) : !data.data?.length ? (
+      ) : !entries?.length ? (
         <Empty
           icon={<Activity size={28} />}
-          title={t("没有发现本地开发服务")}
+          title={query ? t("没有匹配的结果") : t("没有发现本地开发服务")}
         />
       ) : (
-        data.data.map((s, i) => (
+        entries.map((s, i) => (
           <div className="server-row" key={`${s.pid}-${s.port}-${i}`}>
             <span className="status-dot" />
             <div className="flex-1">
@@ -763,7 +881,25 @@ function Servers() {
                 {s.cwd} · PID {s.pid}
               </p>
             </div>
-            <Button onClick={() => void desktop("open_url", { url: s.url })}>
+            <IconButton
+              label={t("打开项目目录")}
+              onClick={() => app.openTab(s.cwd)}
+            >
+              <FolderOpen size={15} />
+            </IconButton>
+            <IconButton
+              label={t("复制服务地址")}
+              onClick={() => void app.saveText(s.url)}
+            >
+              <Copy size={14} />
+            </IconButton>
+            <Button
+              onClick={() =>
+                void desktop("open_url", { url: s.url }).catch((e) =>
+                  app.notify(String(e), true),
+                )
+              }
+            >
               <ExternalLink size={12} />
               {t("打开")}
             </Button>
@@ -806,6 +942,10 @@ function Mcp({ projects }: { projects: Project[] }) {
   const app = useApp();
   const load = useAsync(() => request<any>("mcp_list"), [app.refresh]);
   const [editing, setEditing] = useState<any>(null);
+  const [query, setQuery] = useState("");
+  const entries = load.data?.items.filter((m: any) =>
+    matchTerms(query, [m.name, m.tool, m.project, m.path].join(" ")),
+  );
   const targets = projects.flatMap((p) =>
     p.configs
       .filter(
@@ -820,10 +960,11 @@ function Mcp({ projects }: { projects: Project[] }) {
   return (
     <>
       <div className="page-toolbar">
-        <p className="muted" style={{ fontSize: 11 }}>
-          {t("按工具查看全局和项目 MCP 配置")}
-        </p>
-        <div className="flex-1" />
+        <DevSearch
+          value={query}
+          change={setQuery}
+          label={t("搜索服务器、工具或项目")}
+        />
         <Button onClick={() => setEditing({})}>
           <Plus size={13} />
           {t("添加服务器")}
@@ -833,12 +974,14 @@ function Mcp({ projects }: { projects: Project[] }) {
         <Loading />
       ) : load.error ? (
         <ErrorState error={load.error} />
-      ) : !load.data?.items.length ? (
+      ) : query && !entries?.length ? (
+        <Empty icon={<Plug size={29} />} title={t("没有匹配的结果")} />
+      ) : !entries?.length ? (
         <Empty icon={<Plug size={29} />} title={t("没有发现 MCP 服务器")}>
           {t("选择项目配置后，添加一个服务器。")}
         </Empty>
       ) : (
-        load.data.items.map((m: any, i: number) => (
+        entries.map((m: any, i: number) => (
           <article className="mcp-card" key={`${m.path}-${m.name}-${i}`}>
             <header>
               <Plug size={18} />
@@ -852,7 +995,10 @@ function Mcp({ projects }: { projects: Project[] }) {
             <p className="muted" style={{ fontSize: 10, marginBottom: 10 }}>
               {m.project} · {m.path}
             </p>
-            <pre>{JSON.stringify(m.config, null, 2)}</pre>
+            <details>
+              <summary>{t("查看配置")}</summary>
+              <pre>{JSON.stringify(m.config, null, 2)}</pre>
+            </details>
             <footer>
               <Button onClick={() => setEditing(m)}>{t("编辑")}</Button>
               <Button
@@ -918,6 +1064,7 @@ function McpEditor({
   }, [path, create]);
   return (
     <Modal
+      icon={<Plug size={16} />}
       title={value.copy ? t("复制 MCP 服务器") : t("MCP 服务器")}
       wide
       onClose={close}

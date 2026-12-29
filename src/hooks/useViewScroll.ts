@@ -3,7 +3,7 @@ import { useViewMemory } from "./useViewState";
 import { viewKey } from "../lib/view-memory";
 
 const selector =
-  ".feature-page,.tool-main,.tool-detail,.table-scroll,.file-scroll,.column-list,.columns-view,.remote-connections,.remote-table-wrap,.sidebar-scroll";
+  ".feature-page,.dev-body,.tool-main,.tool-detail,.table-scroll,.file-scroll,.column-list,.columns-view,.remote-connections,.remote-browser,.remote-table-wrap,.sidebar-scroll";
 type Point = { top: number; left: number };
 
 /** Retry after asynchronous content/virtual rows arrive; a user scroll wins. */

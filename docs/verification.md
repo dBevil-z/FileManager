@@ -2,6 +2,14 @@
 
 [English](verification.md) · [简体中文](verification.zh-CN.md)
 
+## 0.3.0 desktop workflows · 2026-12-29
+
+Local checks passed 389 frontend tests, 196 Rust tests and nine release and cleanup script tests. The 100,000-file paging benchmark also passed separately. Signature and public upgrade checks run separately during release verification. The two integration tests requiring live SMB and Docker NAS services were not repeated for this release.
+
+In an isolated Ubuntu 24.04 X11 session, the native 0.3.0 app revealed the 1,360th file in a paginated folder. In a separate temporary folder, eight files were moved to Trash and restored with Ctrl+Z. The restored contents matched byte for byte. All 1,360 files in the original folder remained in place.
+
+The [English](../README.md) and [Chinese](../README.zh-CN.md) screenshots use isolated sample data. The remote storage screenshot shows protocol selection without a live server. Wayland and cross-application drag and drop still need verification.
+
 ## 0.2.12 NAS and remote files · 2026-12-29
 
 Local checks passed 229 frontend tests, 170 Rust tests and six release-script tests, including the 100,000-file paging benchmark and four SMB tests. A local Docker NAS exercised account changes, read-only access, file transfers and sync conflicts. Disposable containers covered interrupted permission updates and parity damage.

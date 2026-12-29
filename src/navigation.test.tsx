@@ -362,11 +362,13 @@ it("resets menu positions and honors disabled navigation memory", async () => {
   const ui = await mount(<App />);
   await deep(ui.container);
   await click(button(ui.container.querySelector(".sidebar")!, "设置"));
+  await click(button(ui.container, "浏览与恢复"));
   await click(button(ui.container, "重置位置"));
   await click(button(ui.container.querySelector(".sidebar")!, "下载"));
   expect(lastDirectory().path).toBe(download);
   await deep(ui.container);
   await click(button(ui.container.querySelector(".sidebar")!, "设置"));
+  await click(button(ui.container, "浏览与恢复"));
   await click(
     ui.container.querySelector('[role="switch"][aria-label="记住浏览位置"]'),
   );
@@ -446,6 +448,7 @@ it("persists successful recent directories and clears them when recording is dis
   await click(button(ui.container.querySelector(".sidebar")!, "文档"));
   expect(session.recentFolders).toEqual(["/home/demo/Documents"]);
   await click(button(ui.container.querySelector(".sidebar")!, "设置"));
+  await click(button(ui.container, "浏览与恢复"));
   await click(button(ui.container, "记录最近访问目录"));
   expect(session.recentFolders).toEqual([]);
   await click(button(ui.container.querySelector(".sidebar")!, "下载"));
@@ -482,6 +485,7 @@ it("records a Markdown visit after reading successfully and keeps it when file r
     time: expect.any(Number),
   });
   await click(button(ui.container.querySelector(".sidebar")!, "设置"));
+  await click(button(ui.container, "浏览与恢复"));
   await click(button(ui.container, "记录最近打开的文件"));
   expect(session.recentVisits).toContainEqual(
     expect.objectContaining({ path: notes }),
@@ -541,6 +545,7 @@ it("keeps both template choices when the second click happens before the first s
   });
   const ui = await mount(<App />);
   await click(button(ui.container.querySelector(".sidebar")!, "设置"));
+  await click(button(ui.container, "新建文件类型"));
   const options = [
     ...ui.container.querySelectorAll<HTMLInputElement>(
       ".new-file-options input",
@@ -863,6 +868,62 @@ it("keeps menu keyboard events out of file selection, navigation and tab shortcu
   expect(ui.container.querySelector(".path-bar input")).toBeNull();
 });
 
+it("lets Space preview a search result without stealing it from search controls", async () => {
+  data.session.data = { page: { type: "search" } };
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args) => {
+    if (op === "job_start") return { id: "search" };
+    if (op === "jobs" && args?.result_id === "search")
+      return [
+        {
+          id: "search",
+          status: "done",
+          result: { entries: [entry(download + "/notes.md")], visited: 1 },
+        },
+      ];
+    return original(op, args);
+  });
+  const { container } = await mount(<App />);
+  const bar = container.querySelector(".search-bar")!;
+  await input(bar.querySelector("input")!, "notes");
+  await click(button(bar, "搜索"));
+  const space = () =>
+    new KeyboardEvent("keydown", {
+      key: " ",
+      code: "Space",
+      bubbles: true,
+      cancelable: true,
+    });
+  await act(async () => {
+    container.querySelector(".search-results-list")!.dispatchEvent(space());
+  });
+  expect(container.querySelector(".peek-name")?.textContent).toBe("notes.md");
+  await act(async () => {
+    container.querySelector(".search-results-list")!.dispatchEvent(space());
+  });
+  expect(container.querySelector(".peek-window")).toBeNull();
+  expect(button(bar, "筛选条件").dispatchEvent(space())).toBe(true);
+  const field = bar.querySelector("input")!;
+  field.focus();
+  await act(async () => {
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await act(async () => {
+    field.dispatchEvent(space());
+  });
+  expect(container.querySelector(".peek-name")?.textContent).toBe("notes.md");
+  await act(async () => {
+    document.activeElement!.dispatchEvent(space());
+  });
+  expect(container.querySelector(".peek-window")).toBeNull();
+});
+
 it("does not resubmit a saved search session when the page is hidden", async () => {
   data.session.data = { page: { type: "search" } };
   const ui = await mount(<App />);
@@ -878,4 +939,534 @@ it("does not resubmit a saved search session when the page is hidden", async () 
   });
   expect(writes()).toBe(before);
   await ui.unmount();
+});
+
+async function keyFrom(node: Element, key: string, ctrlKey = false) {
+  await act(async () => {
+    node.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        ctrlKey,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await settle();
+}
+
+it("keeps sidebar menus, module links, spacing and width usable across restarts", async () => {
+  const ui = await mount(<App />);
+  const side = ui.container.querySelector(".sidebar")!;
+  for (const [name, type] of [
+    ["位置", "places"],
+    ["收藏", "favourites"],
+    ["所有工作空间", "workspace"],
+    ["所有书签", "bookmarks"],
+  ]) {
+    await click(button(side, name));
+    expect((session.page as { type: string }).type).toBe(type);
+  }
+  const options = button(side, "自定义侧栏");
+  await click(options);
+  expect(document.activeElement).toBe(button(side, "紧凑间距"));
+  await keyFrom(document.activeElement!, "ArrowDown");
+  expect(document.activeElement).toBe(button(side, "折叠所有分组"));
+  await keyFrom(document.activeElement!, "Escape");
+  expect(document.activeElement).toBe(options);
+  await click(options);
+  await click(button(side, "紧凑间距"));
+  await click(button(side, "常用位置"));
+  await keyFrom(side.querySelector(".sidebar-resizer")!, "ArrowRight");
+  expect(side.getAttribute("style")).toContain("224px");
+  window.dispatchEvent(new Event("pagehide"));
+  await settle();
+  data.session.data = session;
+  await ui.unmount();
+  const restored = await mount(<App />);
+  const panel = restored.container.querySelector(".sidebar")!;
+  expect(panel.classList.contains("compact")).toBe(true);
+  expect(button(panel, "常用位置").getAttribute("aria-expanded")).toBe("false");
+  expect(panel.getAttribute("style")).toContain("224px");
+  await click(panel.querySelector(".sidebar-resizer"), "dblclick");
+  expect(panel.getAttribute("style") || "").not.toContain("224px");
+  await restored.unmount();
+});
+
+it("resolves favourite aliases by id and confines file commands to the file pane", async () => {
+  data.catalog.data!.favourites = [
+    { id: "one", name: "One", path: "~/Downloads/" },
+    { id: "two", name: "Two", path: download },
+  ];
+  const ui = await mount(<App />);
+  const side = ui.container.querySelector(".sidebar")!;
+  expect(button(side, "One").getAttribute("aria-current")).toBe("page");
+  await click(button(side, "Two"), "contextmenu");
+  expect(button(side, "上移").disabled).toBe(false);
+  await keyFrom(document.activeElement!, "Escape");
+  const commands = vi.fn();
+  window.addEventListener("filemanager-command", commands);
+  try {
+    for (const key of ["x", "c", "v", "n"])
+      await keyFrom(button(side, "文档"), key, true);
+    expect(commands).not.toHaveBeenCalled();
+    await keyFrom(button(side, "文档"), "k", true);
+    expect(document.querySelector(".switcher-search input")).toBeTruthy();
+  } finally {
+    window.removeEventListener("filemanager-command", commands);
+  }
+  await ui.unmount();
+});
+
+it("quick-switches via a favourite alias, a module and a workspace without duplicating tabs", async () => {
+  const projects = download + "/projects";
+  data.catalog.data!.favourites = [
+    { id: "fav", name: "我的项目", path: "~/Downloads/projects/" },
+  ];
+  data.session.data = {
+    page: { type: "folder", path: download },
+    folderTabs: [
+      { id: "a", path: download },
+      { id: "b", path: projects },
+    ],
+    activeTab: "a",
+  };
+  const ui = await mount(<App />);
+  for (const [query, label] of [
+    ["我的项目", "我的项目"],
+    ["places", "位置"],
+    ["design", "Design project"],
+  ]) {
+    await click(ui.container.querySelector(".sidebar-search"));
+    const field = document.querySelector<HTMLInputElement>(
+      ".switcher-search input",
+    )!;
+    await input(field, query);
+    await keyFrom(field, "ArrowDown");
+    expect(document.activeElement).toBe(
+      button(document.querySelector(".switcher-results")!, label),
+    );
+    await keyFrom(document.activeElement!, "ArrowUp");
+    expect(document.activeElement).toBe(field);
+    await keyFrom(field, "Enter");
+    if (query === "我的项目") {
+      expect(session.activeTab).toBe("b");
+      expect(session.folderTabs).toHaveLength(2);
+    } else if (query === "places")
+      expect(session.page).toEqual({ type: "places" });
+    else expect(session.page).toEqual({ type: "workspace", id: "design" });
+  }
+  await ui.unmount();
+});
+
+it("keeps toolbar, selection and preview in sync when revisiting the current folder", async () => {
+  const { container } = await mount(<App />);
+  const row = container.querySelector(`[data-path="${download}/projects"]`)!;
+  await click(row);
+  await click(container.querySelector(".app-toolbar [aria-current=location]"));
+  expect(row.getAttribute("aria-selected")).toBe("true");
+  expect(container.querySelector(".preview-title h3")?.textContent).toBe(
+    "projects",
+  );
+  await keyFrom(container.querySelector('[role="tab"]')!, "f", true);
+  const filter = container.querySelector<HTMLInputElement>(
+    ".browser-filter input",
+  )!;
+  await input(filter, "missing");
+  await keyFrom(filter, "Escape");
+  expect(container.querySelector(".browser-filter")).toBeNull();
+  await click(button(container, "上级目录 (Alt ↑)"));
+  expect(session.page).toEqual({ type: "folder", path: "/home/demo" });
+});
+
+it("keeps address completion and preview folder opens in the active right pane", async () => {
+  const parent = "/home/demo/Documents";
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args: any = {}) => {
+    if (op === "path_complete")
+      return {
+        parent,
+        items: [
+          { path: parent + "/notes.md", name: "notes.md", is_dir: false },
+        ],
+      } as any;
+    if (op === "file_info") return entry(args.path) as any;
+    const result = (await original(op, args)) as any;
+    if (op === "list_directory" && args.path === parent)
+      result.entries.push(entry(parent + "/notes.md"));
+    return result;
+  });
+  const { container } = await mount(<App />);
+  await click(container.querySelector('[role="tab"]'), "contextmenu");
+  await click(button(container, "在右栏打开"));
+  await click(
+    container.querySelector(
+      `.right-browser [data-path="${download}/projects"]`,
+    ),
+  );
+  await click(button(container.querySelector(".preview-actions")!, "打开"));
+  expect(session.rightPath).toBe(download + "/projects");
+  expect(session.page).toEqual({ type: "folder", path: download });
+  await keyFrom(document.body, "l", true);
+  const field = container.querySelector<HTMLInputElement>(".path-bar input")!;
+  await input(field, parent + "/no");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 170));
+  });
+  await keyFrom(field, "ArrowDown");
+  await act(async () => {
+    field.form!.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  expect(session.page).toEqual({ type: "folder", path: download });
+  expect(session.rightPath).toBe(parent);
+  expect(
+    container
+      .querySelector(".right-browser [aria-selected=true]")
+      ?.getAttribute("data-path"),
+  ).toBe(parent + "/notes.md");
+});
+
+it("reorders inactive tabs, duplicates them and keeps the original active path when moving tabs", async () => {
+  data.session.data = {
+    page: { type: "folder", path: download },
+    activeTab: "left",
+    folderTabs: [
+      { id: "left", path: download },
+      { id: "other", path: "/tmp/other" },
+    ],
+  };
+  const { container } = await mount(<App />);
+  const other = container.querySelector('[role="tab"][title="/tmp/other"]')!;
+  await click(other, "contextmenu");
+  await click(button(container, "标签页左移"));
+  expect((session.folderTabs as { id: string }[]).map((tab) => tab.id)).toEqual(
+    ["other", "left"],
+  );
+  expect(session.activeTab).toBe("left");
+  await click(other, "contextmenu");
+  await click(button(container, "复制标签页"));
+  expect(session.folderTabs).toHaveLength(3);
+  expect(session.page).toEqual({ type: "folder", path: "/tmp/other" });
+});
+
+it("reveals a pasted file path even when submitted before the address suggestions load", async () => {
+  const file = entry(download + "/projects/assets/notes.md");
+  const parent = download + "/projects/assets";
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args: any = {}) => {
+    if (op === "reveal_info") return { entry: file, parent } as any;
+    if (op === "file_info") return file as any;
+    return original(op, args);
+  });
+  const { container } = await mount(<App />);
+  await keyFrom(document.body, "l", true);
+  const field = container.querySelector<HTMLInputElement>(".path-bar input")!;
+  await input(field, file.path);
+  await act(async () => {
+    field.form!.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  expect(session.page).toEqual({ type: "folder", path: parent });
+  expect(
+    container.querySelector(".file-item.selected")?.getAttribute("data-path"),
+  ).toBe(file.path);
+});
+
+it("keeps multi-file preview within the selection across a directory refresh", async () => {
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args: any = {}) => {
+    const result = (await original(op, args)) as any;
+    if (op === "list_directory") {
+      result.entries = ["a.md", "b.md", "c.md"].map((name) =>
+        entry(args.path + "/" + name),
+      );
+      result.total = 3;
+    }
+    return result;
+  });
+  const { container } = await mount(<App />);
+  await click(container.querySelector('[aria-label="选择 a.md"]'));
+  await click(container.querySelector('[aria-label="选择 c.md"]'));
+  await click(container.querySelector(".inspector-link"));
+  expect(
+    container.querySelector(".peek-backdrop")?.getAttribute("aria-label"),
+  ).toContain("a.md");
+  await act(async () => {
+    window.dispatchEvent(
+      new CustomEvent("filemanager-directory-change", { detail: download }),
+    );
+  });
+  await settle();
+  await keyFrom(document.body, "ArrowRight");
+  expect(
+    container.querySelector(".peek-backdrop")?.getAttribute("aria-label"),
+  ).toContain("c.md");
+});
+
+it("moves a dragged inactive tab without treating pointer release as an activation", async () => {
+  data.session.data = {
+    page: { type: "folder", path: download },
+    activeTab: "first",
+    folderTabs: [
+      { id: "first", path: download },
+      { id: "second", path: "/tmp/other" },
+    ],
+  };
+  const { container } = await mount(<App />);
+  const [target, source] =
+    container.querySelectorAll<HTMLElement>('[role="tab"]');
+  const previous = document.elementFromPoint;
+  document.elementFromPoint = () => target;
+  source.setPointerCapture = vi.fn();
+  source.hasPointerCapture = () => true;
+  try {
+    await click(source, "pointerdown");
+    await click(source, "pointermove");
+    expect(
+      target.closest(".folder-tab")?.classList.contains("tab-target"),
+    ).toBe(true);
+    await click(source, "pointerup");
+    await click(source, "lostpointercapture");
+    await act(async () => {
+      source.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, detail: 1 }),
+      );
+    });
+    expect(
+      (session.folderTabs as { id: string }[]).map((tab) => tab.id),
+    ).toEqual(["second", "first"]);
+    expect(session.activeTab).toBe("first");
+    expect(container.querySelector(".tab-target")).toBeNull();
+  } finally {
+    document.elementFromPoint = previous;
+  }
+});
+
+it("finds displayed paths, recent folders and advanced search in quick switcher", async () => {
+  data.session.data = { recentFolders: ["/work/recent"] };
+  data.catalog.data!.favourites = [
+    { id: "fav", name: "Source", path: "~/src" },
+  ];
+  const { container } = await mount(<App />);
+  await click(container.querySelector(".sidebar-search"));
+  const field = container.querySelector<HTMLInputElement>(
+    ".switcher-search input",
+  )!;
+  const results = () => container.querySelector(".switcher-results")!;
+  expect(results().querySelector('[title="/work/recent"]')).toBeTruthy();
+  await input(field, "~/src");
+  expect(button(results(), "Source").title).toBe("/home/demo/src");
+  await click(button(container.querySelector(".switcher-scopes")!, "功能"));
+  await input(field, "高级搜索");
+  await click(button(results(), "高级搜索"));
+  expect(container.querySelector(".advanced-search")).toBeTruthy();
+});
+
+it("cancels superseded file searches, keeps recent results focused and scopes advanced search", async () => {
+  const file = entry(download + "/notes.md");
+  data.session.data = {
+    page: { type: "folder", path: download },
+    recentVisits: [file],
+  };
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args) => {
+    if (op === "job_start")
+      return { id: (args?.args as { query: string }).query };
+    if (op === "jobs" && args?.result_id)
+      return [
+        {
+          id: args.result_id,
+          status: "running",
+          result: { entries: [file] },
+        },
+      ];
+    return original(op, args);
+  });
+  const { container } = await mount(<App />);
+  await click(container.querySelector(".sidebar-search"));
+  await click(button(container.querySelector(".switcher-scopes")!, "文件"));
+  const field = container.querySelector<HTMLInputElement>(
+    ".switcher-search input",
+  )!;
+  await input(field, "no");
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith(
+      "jobs",
+      expect.objectContaining({ result_id: "no" }),
+    ),
+  );
+  await input(field, "notes");
+  expect(rpc).toHaveBeenCalledWith("job_cancel", { id: "no" });
+  await keyFrom(field, "ArrowDown");
+  const row = document.activeElement;
+  expect(row?.textContent).toContain("notes.md");
+  await vi.waitFor(() =>
+    expect(rpc).toHaveBeenCalledWith(
+      "jobs",
+      expect.objectContaining({ result_id: "notes" }),
+    ),
+  );
+  expect(rpc).toHaveBeenCalledWith("job_start", {
+    op: "search",
+    args: { query: "notes", roots: [download], limit: 40, ephemeral: true },
+  });
+  expect(document.activeElement).toBe(row);
+  expect(container.querySelectorAll(".switcher-results button")).toHaveLength(
+    1,
+  );
+  await keyFrom(row!, "Enter", true);
+  expect(rpc).toHaveBeenCalledWith("job_cancel", { id: "notes" });
+  expect(container.querySelector(".advanced-search")).toBeTruthy();
+});
+it("finds duplicate Markdown headings outside code, retains focus and preserves CRLF when saving", async () => {
+  const text = "# Item\r\n\r\n~~~\r\n# Hidden\r\n~~~\r\n## **Item**";
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args) =>
+    op === "read_text"
+      ? { text, revision: "one", line_ending: "crlf" }
+      : op === "write_text"
+        ? { revision: "two" }
+        : original(op, args),
+  );
+  const { container } = await mount(<App />);
+  await deep(container);
+  await click(container.querySelector('[data-path$="/notes.md"]'), "dblclick");
+  await click(button(container, "文稿目录"));
+  const headings = container.querySelectorAll(".editor-toc button");
+  expect(headings).toHaveLength(2);
+  const source = container.querySelector("textarea")!;
+  await click(button(container.querySelector(".editor-toolbar")!, "编辑"));
+  await click(container.querySelectorAll(".editor-toc button")[1]);
+  expect(source.selectionStart).toEqual(source.value.lastIndexOf("##"));
+  await keyFrom(source, "f", true);
+  const field =
+    container.querySelector<HTMLInputElement>(".editor-find input")!;
+  await input(field, "Item");
+  await keyFrom(field, "Enter");
+  expect(document.activeElement).toBe(field);
+  expect(source.selectionStart).toBe(source.value.lastIndexOf("Item"));
+  await keyFrom(field, "Enter");
+  expect(source.selectionStart).toBe(2);
+  await keyFrom(field, "Escape");
+  await input(source, source.value + "\nEnd");
+  await keyFrom(source, "s", true);
+  expect(rpc).toHaveBeenCalledWith(
+    "write_text",
+    expect.objectContaining({ text: text + "\r\nEnd", revision: "one" }),
+  );
+});
+it("does not send popover shortcuts to files or undo a newly finished operation", async () => {
+  const original = rpc.getMockImplementation()!;
+  let status = "running";
+  rpc.mockImplementation(async (op, args) =>
+    op === "history"
+      ? { items: [{ id: "x", label: "Copy", created: 1000, status }] }
+      : original(op, args),
+  );
+  const { container } = await mount(<App />);
+  const row = container.querySelector('[data-path$="/projects"]')!;
+  await click(row);
+  await click(container.querySelector(".app-status button"));
+  const recover = button(container.querySelector(".jobs-popover")!, "恢复");
+  await keyFrom(recover, "i", true);
+  await keyFrom(recover, "Delete");
+  expect(row.getAttribute("aria-selected")).toBe("true");
+  expect(document.querySelector(".modal")).toBeNull();
+  await click(recover);
+  status = "ready";
+  const modal = container.querySelector(".modal")!;
+  expect(document.activeElement).toBe(button(modal, "关闭"));
+  await click(button(modal, "确认"));
+  expect(rpc).not.toHaveBeenCalledWith("undo", expect.anything());
+  expect(container.textContent).toContain("操作状态已变化");
+});
+it("expands and restores the Git dialog, filters rows and reveals files", async () => {
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args) =>
+    op === "git_status"
+      ? {
+          repository: true,
+          branch: "main",
+          count: 2,
+          changes: [
+            {
+              name: "projects/assets",
+              path: download + "/projects/assets",
+              status: " M",
+            },
+            { name: "other", path: download + "/other", status: "??" },
+          ],
+        }
+      : original(op, args),
+  );
+  const { container } = await mount(<App />);
+  await click(container.querySelector(".git-status"));
+  const git = container.querySelector(".git-changes")!;
+  await click(button(git, "展开对话框"));
+  expect(git.classList.contains("expanded")).toBe(true);
+  await click(button(git, "还原窗口大小"));
+  await input(git.querySelector("input")!, "assets");
+  expect(git.querySelectorAll(".git-rows button")).toHaveLength(1);
+  await click(git.querySelector(".git-rows button"));
+  expect(lastDirectory().path).toBe(download + "/projects");
+});
+
+it("does not reload the directory for a completed read-only task and allows the Shelf shortcut on toolbar buttons", async () => {
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args) =>
+    op === "jobs"
+      ? [{ id: "inspect", op: "archive_inspect", status: "done" }]
+      : original(op, args),
+  );
+  const ui = await mount(<App />);
+  await settle();
+  expect(rpc.mock.calls.filter(([op]) => op === "list_directory")).toHaveLength(
+    1,
+  );
+  const toolbar = ui.container.querySelector(".browser-tools button")!;
+  await act(async () => {
+    toolbar.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: " ",
+        code: "Space",
+        ctrlKey: true,
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(ui.container.querySelector(".shelf-window")).toBeTruthy();
+});
+
+it("does not re-request Markdown images when opening the outline or editing the find field", async () => {
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args) =>
+    op === "read_text"
+      ? {
+          text: "# Example\n![sample](cover.png)",
+          revision: "1",
+          line_ending: "lf",
+        }
+      : op === "markdown_image"
+        ? { media: "cover" }
+        : original(op, args),
+  );
+  const ui = await mount(<App />);
+  await deep(ui.container);
+  await click(
+    ui.container.querySelector('[data-path$="/notes.md"]'),
+    "dblclick",
+  );
+  await click(button(ui.container, "文稿目录"));
+  await keyFrom(ui.container.querySelector("textarea")!, "f", true);
+  await input(ui.container.querySelector(".editor-find input")!, "Example");
+  expect(rpc.mock.calls.filter(([op]) => op === "markdown_image")).toHaveLength(
+    1,
+  );
 });

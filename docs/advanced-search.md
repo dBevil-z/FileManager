@@ -1,14 +1,14 @@
-# Advanced Search design and validation · 0.2.11
+# Advanced Search design and validation
 
 [English](advanced-search.md) · [简体中文](advanced-search.zh-CN.md) · [User guide](file-tools.md#advanced-search)
 
 ## Start with a name or a recent visit
 
-The existing window opens a centered search field above four recent searches and five recent visits. An empty home screen reads local history without scanning the disk or fetching thumbnails. Scope and filters sit beside the field so a remembered name is enough to get started.
+The search home screen shows up to four recent searches and five recent visits without scanning the disk or fetching thumbnails. Pick a scope, then use a shortcut to find files by type, items modified in the last 24 hours or files of at least 100 MiB. Any keywords you entered still apply.
 
 ![Search home](screenshots/filemanager-search.png)
 
-Select Atlas to repeat a search with its previous scope and filters. The Design studio workspace brings together files from Documents, Pictures and Projects. Use the arrow keys to select an item, Enter to open it and Space to preview it when the list has focus. After revealing a file, Back reruns the query and tries to restore the selected path when navigation memory is enabled. A smart folder keeps frequently used criteria in the sidebar.
+Select a recent search to reuse its scope and filters. Use the arrow keys to select a result, Enter to open it and Space to preview it. The row actions let you reveal the file, copy its path or add a reference to Drop Shelf. After revealing a file, Back reruns the query and tries to restore the selected path when navigation memory is enabled. A smart folder keeps frequently used criteria in the sidebar.
 
 ![Matching names in different folders](screenshots/filemanager-results.png)
 
@@ -20,7 +20,7 @@ Select Atlas to repeat a search with its previous scope and filters. The Design 
 | Submit | With no result selected, Enter searches directories. Ordinary words match names. A slash switches to path matching. Absolute paths and paths starting with `~/` get a direct check. Indexed candidates are checked against scope, permissions and current file state. |
 | Traverse | Prioritize home, workspaces and recent locations while including accessible local system directories. Read directories in rotating batches. Automatic traversal excludes network mounts, removable media and virtual filesystems. Directory symlinks are never followed. |
 | Filter | Filter by type, extension, size, date or hidden status. Select `.git`, `.cache`, `node_modules` or `target` directly to search inside them. Scoped content search covers UTF-8 text, code, Markdown and CSV. Office and PDF files remain searchable by name. |
-| Display | Rank exact names, prefixes, substrings and path matches in that order, or sort by modification time. Lists above 50 entries render only the visible rows and a buffer. Partial searches report skips and limits. |
+| Display | Rank exact names, prefixes, substrings and path matches in that order. Filter returned items by type or sort by time, name or size without rescanning. Lists above 50 entries render only the visible rows and a buffer. Partial searches report skips and limits. |
 | Cancel | Esc closes a panel, stops the task while retaining visible items, then returns home. Changing queries or scopes and leaving the page cancel the previous request. Late results cannot overwrite the current search. |
 
 The [page](../src/features/AdvancedSearch.tsx) uses a [controller](../src/hooks/useSearch.ts) to retrieve changes by job ID and revision. The [job queue](../crates/filemanager-core/src/jobs.rs) releases final result data when consumed. The [engine](../crates/filemanager-core/src/search.rs) limits traversal to 15 seconds, 200,000 items and 30 levels. A result set holds at most 500 entries and 1 MiB of entry data. A reusable buffer reads the first 256 KiB per supported file, with 64 MiB of cumulative reads per query.
@@ -33,7 +33,7 @@ Work data exports omit history and results. Explicitly saved smart folders inclu
 
 ## Local workload
 
-On 2026-12-26 we tested the search changes in a release build before the version bump on Linux x86_64 using Xvfb, software-rendered WebKit and an isolated profile. We summed PSS from Linux `smaps_rollup` across the application process tree. Peak sampling was about every 100 ms. These numbers describe one run.
+On 2026-12-26 we tested the 0.2.11 search changes in a release build before the version bump on Linux x86_64 using Xvfb, software-rendered WebKit and an isolated profile. We summed PSS from Linux `smaps_rollup` across the application process tree. Peak sampling was about every 100 ms. These numbers describe one run.
 
 | Scenario | Process tree PSS |
 | --- | ---: |

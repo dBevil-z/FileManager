@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
   BatteryMedium,
@@ -9,6 +9,8 @@ import {
   EyeOff,
   HardDrive,
   Image as ImageIcon,
+  Search,
+  Sparkles,
   Info,
   Layers,
   Monitor,
@@ -43,26 +45,53 @@ import {
   Toggle,
 } from "../components/ui";
 
+import "../styles/device.css";
+
 const tabs = [
-  { id: "overview", label: "概览" },
-  { id: "storage", label: "存储" },
-  { id: "details", label: "详细信息" },
+  { id: "overview", label: "概览", icon: Monitor },
+  { id: "storage", label: "存储", icon: HardDrive },
+  { id: "details", label: "详细信息", icon: Layers },
 ] as const;
 function Details({
   title,
   rows,
+  query = "",
 }: {
   title: string;
-  rows: [string, ReactNode][];
+  rows: [string, string | null | undefined, boolean?][];
+  query?: string;
 }) {
+  const app = useApp();
+  const visible = rows.filter(([label, value]) =>
+    [title, label, value || t("未知")]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.trim().toLowerCase()),
+  );
+  if (!visible.length) return null;
   return (
     <section className="system-detail-section">
       <h3>{title}</h3>
       <dl>
-        {rows.map(([label, value]) => (
+        {visible.map(([label, value, enabled]) => (
           <div key={label}>
             <dt>{label}</dt>
-            <dd>{value || t("未知")}</dd>
+            <dd className={enabled ? "system-protection-enabled" : ""}>
+              {enabled === true ? (
+                <Check size={12} />
+              ) : enabled === false ? (
+                <Info size={12} />
+              ) : null}{" "}
+              {value || t("未知")}
+              {value && (
+                <IconButton
+                  label={t("复制字段 {0}", label)}
+                  onClick={() => void app.saveText(value)}
+                >
+                  <Copy size={13} />
+                </IconButton>
+              )}
+            </dd>
           </div>
         ))}
       </dl>
@@ -149,6 +178,8 @@ function DeviceImage({ hardware }: { hardware: SystemInfo["hardware"] }) {
 
 export function SystemPage() {
   const app = useApp();
+  const [query, setQuery] = useState("");
+  const [lowSpace, setLowSpace] = useState(false);
   const showImage = app.settings.showSystemImage !== false;
   const [hide, setHide] = useViewState("system:hide", true);
   const [tab, setTab] = useViewState<(typeof tabs)[number]["id"]>(
@@ -166,6 +197,9 @@ export function SystemPage() {
   const home = s?.home_disk;
   const homePercent = usagePercent(home?.used, home?.total);
   const disks = s?.disks || [];
+  const lowCount = disks.filter(
+    ({ disk }) => (usagePercent(disk?.used, disk?.total) ?? 0) >= 90,
+  ).length;
   const displays = s?.displays || [];
   const batteries = s?.batteries || [];
   const session = s?.session;
@@ -198,7 +232,48 @@ export function SystemPage() {
     <div className="feature-page system-page">
       <div className="system-page-inner">
         <header className="system-page-heading">
-          <h2>{t("关于本机")}</h2>
+          <nav
+            className="system-tabs"
+            role="tablist"
+            aria-label={t("本机信息分类")}
+          >
+            {tabs.map((item, index) => (
+              <button
+                key={item.id}
+                id={`system-tab-${item.id}`}
+                role="tab"
+                aria-selected={tab === item.id}
+                aria-controls={`system-panel-${item.id}`}
+                tabIndex={tab === item.id ? 0 : -1}
+                onClick={() => setTab(item.id)}
+                onKeyDown={(event) => {
+                  if (
+                    !["ArrowLeft", "ArrowRight", "Home", "End"].includes(
+                      event.key,
+                    )
+                  )
+                    return;
+                  event.preventDefault();
+                  const next =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? tabs.length - 1
+                        : (index +
+                            (event.key === "ArrowRight" ? 1 : -1) +
+                            tabs.length) %
+                          tabs.length;
+                  setTab(tabs[next].id);
+                  event.currentTarget.parentElement
+                    ?.querySelectorAll<HTMLButtonElement>("button")
+                    [next]?.focus();
+                }}
+              >
+                <item.icon size={14} />
+                {t(item.label)}
+              </button>
+            ))}
+          </nav>
           <div className="system-actions">
             <label>
               <ImageIcon size={13} />
@@ -229,7 +304,7 @@ export function SystemPage() {
               />
             </IconButton>
             <Button
-              disabled={!s || data.loading}
+              disabled={!s || data.loading || !!data.error}
               onClick={() =>
                 s && void app.saveText(systemSummary(s, hide, app.boot.version))
               }
@@ -239,47 +314,6 @@ export function SystemPage() {
             </Button>
           </div>
         </header>
-        <nav
-          className="system-tabs"
-          role="tablist"
-          aria-label={t("本机信息分类")}
-        >
-          {tabs.map((item, index) => (
-            <button
-              key={item.id}
-              id={`system-tab-${item.id}`}
-              role="tab"
-              aria-selected={tab === item.id}
-              aria-controls={`system-panel-${item.id}`}
-              tabIndex={tab === item.id ? 0 : -1}
-              onClick={() => setTab(item.id)}
-              onKeyDown={(event) => {
-                if (
-                  !["ArrowLeft", "ArrowRight", "Home", "End"].includes(
-                    event.key,
-                  )
-                )
-                  return;
-                event.preventDefault();
-                const next =
-                  event.key === "Home"
-                    ? 0
-                    : event.key === "End"
-                      ? tabs.length - 1
-                      : (index +
-                          (event.key === "ArrowRight" ? 1 : -1) +
-                          tabs.length) %
-                        tabs.length;
-                setTab(tabs[next].id);
-                event.currentTarget.parentElement
-                  ?.querySelectorAll<HTMLButtonElement>("button")
-                  [next]?.focus();
-              }}
-            >
-              {t(item.label)}
-            </button>
-          ))}
-        </nav>
         {data.error ? (
           <ErrorState error={data.error} retry={() => void data.refresh()} />
         ) : !s ? (
@@ -402,6 +436,12 @@ export function SystemPage() {
                         </strong>
                         <p>{t("可用 {0}", formatBytes(home?.free))}</p>
                       </div>
+                      <IconButton
+                        label={t("查看存储卷")}
+                        onClick={() => setTab("storage")}
+                      >
+                        <ArrowUpRight size={15} />
+                      </IconButton>
                     </section>
                   </div>
                   <div className="system-overview-notes">
@@ -425,7 +465,22 @@ export function SystemPage() {
                 <section className="system-storage-list">
                   <header>
                     <h3>{t("存储空间")}</h3>
-                    <span>{t("{0} 个挂载卷", disks.length)}</span>
+                    <span className="flex-1">
+                      {t("{0} 个挂载卷", disks.length)}
+                    </span>
+                    {lowCount > 0 && (
+                      <button
+                        className="system-low"
+                        aria-pressed={lowSpace}
+                        onClick={() => setLowSpace(!lowSpace)}
+                      >
+                        {t("空间紧张")} · {lowCount}
+                      </button>
+                    )}
+                    <Button onClick={() => app.navigate({ type: "clean" })}>
+                      <Sparkles size={14} />
+                      {t("智能清理")}
+                    </Button>
                   </header>
                   {disks.length ? (
                     disks.map((volume, index) => {
@@ -433,6 +488,12 @@ export function SystemPage() {
                         volume.disk?.used,
                         volume.disk?.total,
                       );
+                      if (
+                        lowSpace &&
+                        lowCount > 0 &&
+                        (percent == null || percent < 90)
+                      )
+                        return null;
                       const availablePath =
                         !hide || volume.path === "/" || volume.path === "/home"
                           ? volume.path
@@ -529,91 +590,99 @@ export function SystemPage() {
                 </section>
               )}
               {tab === "details" && (
-                <div className="system-details-grid">
-                  <Details
-                    title={t("硬件配置")}
-                    rows={[
-                      [
-                        t("设备型号"),
+                <>
+                  <div className="system-filter search-input">
+                    <Search size={14} />
+                    <input
+                      aria-label={t("查找配置项或参数值")}
+                      placeholder={t("查找配置项或参数值")}
+                      type="search"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                    />
+                  </div>
+                  <div className="system-details-grid">
+                    <Details
+                      query={query}
+                      title={t("硬件配置")}
+                      rows={[
                         [
-                          s.hardware?.vendor,
-                          s.hardware?.family,
-                          s.hardware?.model,
-                        ]
-                          .filter(Boolean)
-                          .join(" "),
-                      ],
-                      [t("处理器"), s.cpu],
-                      [
-                        t("逻辑处理器"),
-                        s.threads == null ? null : String(s.threads),
-                      ],
-                      [t("物理内存"), formatBytes(memory?.total)],
-                      [t("架构"), s.hardware?.architecture],
-                    ]}
-                  />
-                  <Details
-                    title={t("系统环境")}
-                    rows={[
-                      [t("操作系统"), s.os],
-                      [t("内核"), s.kernel],
-                      [t("桌面环境"), session?.desktop],
-                      [t("会话协议"), session?.type],
-                      [t("时区"), session?.timezone],
-                      [t("固件启动"), session?.firmware],
-                      [t("持续运行"), uptimeText(s.uptime_seconds)],
-                    ]}
-                  />
-                  <Details
-                    title={t("显示输出")}
-                    rows={
-                      displays.length
-                        ? displays.map((display, index) => {
-                            const screen = displayInfo(display);
-                            return [
-                              t("显示器 {0}", index + 1),
-                              <span>
-                                {screen.resolution || t("分辨率未提供")}
-                                <small className="system-detail-note">
-                                  {screen.name}
-                                  {screen.primary && ` · ${t("主显示输出")}`}
-                                </small>
-                              </span>,
-                            ];
-                          })
-                        : [[t("显示信息"), t("显示信息暂不可用")]]
-                    }
-                  />
-                  <Details
-                    title={t("电源与电池")}
-                    rows={
-                      batteries.length
-                        ? batteries.map((battery, index) => [
-                            t("电池 {0}", index + 1),
-                            `${battery.capacity == null ? t("未知") : `${Math.min(100, Math.max(0, battery.capacity))}%`} · ${t(powerStates[battery.status || ""] || battery.status || "未知")}`,
-                          ])
-                        : [[t("电池"), t("未检测到电池")]]
-                    }
-                  />
-                  <Details
-                    title={t("安全与启动")}
-                    rows={protections.map((item) => [
-                      item.label,
-                      <span
-                        className={
-                          item.enabled ? "system-protection-enabled" : ""
-                        }
-                      >
-                        {item.enabled ? (
-                          <Check size={12} />
-                        ) : (
-                          <Info size={12} />
-                        )}{" "}
-                        {item.detail}
-                      </span>,
-                    ])}
-                  />
-                </div>
+                          t("设备型号"),
+                          [
+                            s.hardware?.vendor,
+                            s.hardware?.family,
+                            s.hardware?.model,
+                          ]
+                            .filter(Boolean)
+                            .join(" "),
+                        ],
+                        [t("处理器"), s.cpu],
+                        [
+                          t("逻辑处理器"),
+                          s.threads == null ? null : String(s.threads),
+                        ],
+                        [t("物理内存"), formatBytes(memory?.total)],
+                        [t("架构"), s.hardware?.architecture],
+                      ]}
+                    />
+                    <Details
+                      query={query}
+                      title={t("系统环境")}
+                      rows={[
+                        [t("操作系统"), s.os],
+                        [t("内核"), s.kernel],
+                        [t("桌面环境"), session?.desktop],
+                        [t("会话协议"), session?.type],
+                        [t("时区"), session?.timezone],
+                        [t("固件启动"), session?.firmware],
+                        [t("持续运行"), uptimeText(s.uptime_seconds)],
+                      ]}
+                    />
+                    <Details
+                      query={query}
+                      title={t("显示输出")}
+                      rows={
+                        displays.length
+                          ? displays.map((display, index) => {
+                              const screen = displayInfo(display);
+                              return [
+                                t("显示器 {0}", index + 1),
+                                [
+                                  screen.resolution || t("分辨率未提供"),
+                                  screen.name,
+                                  screen.primary && t("主显示输出"),
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · "),
+                              ];
+                            })
+                          : [[t("显示信息"), t("显示信息暂不可用")]]
+                      }
+                    />
+                    <Details
+                      query={query}
+                      title={t("电源与电池")}
+                      rows={
+                        batteries.length
+                          ? batteries.map((battery, index) => [
+                              t("电池 {0}", index + 1),
+                              `${battery.capacity == null ? t("未知") : `${Math.min(100, Math.max(0, battery.capacity))}%`} · ${t(powerStates[battery.status || ""] || battery.status || "未知")}`,
+                            ])
+                          : [[t("电池"), t("未检测到电池")]]
+                      }
+                    />
+                    <Details
+                      query={query}
+                      title={t("安全与启动")}
+                      rows={protections.map((item) => [
+                        item.label,
+                        item.detail,
+                        item.enabled,
+                      ])}
+                    />
+                  </div>
+                  <p className="system-no-match muted">{t("没有匹配的结果")}</p>
+                </>
               )}
             </div>
             <footer className="system-footer">

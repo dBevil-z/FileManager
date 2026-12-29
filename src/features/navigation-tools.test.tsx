@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Clean, Packages } from "./Tools";
+import { Clean } from "./Clean";
+import { Packages } from "./Packages";
 import { request } from "../api";
 import { ViewMemory } from "../lib/view-memory";
 import {
+  appContext,
   button,
   cleanupUI,
   click,
@@ -147,6 +150,219 @@ it("keeps package pagination and selection on return, but resets pagination when
     "package-000",
   );
   expect(button(ui.container, "上一页").disabled).toBe(true);
+  await ui.unmount();
+  memory.dispose();
+});
+
+it("scans only on request and reuses chosen folders and thresholds for a targeted rescan", async () => {
+  const memory = new ViewMemory();
+  const pickFiles = vi.fn(async () => ["/projects", "/downloads"]);
+  rpc.mockImplementation(async (op) => {
+    if (op === "system_info")
+      return { home_disk: { total: 100, used: 60, free: 40 } };
+    if (op === "job_start") return { id: "large-1" };
+    if (op === "jobs")
+      return [
+        {
+          id: "large-1",
+          status: "done",
+          result: {
+            categories: [{ id: "large", name: "大文件", items: [] }],
+            visited: 25,
+            truncated: true,
+            errors: ["unreadable"],
+          },
+        },
+      ];
+  });
+  const ui = await mount(
+    providers(memory, <Clean />, appContext({ pickFiles })),
+  );
+  expect(rpc).toHaveBeenCalledTimes(1);
+  await click(button(ui.container, "选择扫描目录"));
+  await click(button(ui.container, "扫描规则"));
+  await act(async () => {
+    for (const [key, value] of [
+      ["大文件", "1024"],
+      ["旧下载", "30"],
+    ]) {
+      const select = ui.container.querySelector<HTMLSelectElement>(
+        'select[aria-label="' + key + '"]',
+      )!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  await click(button(ui.container, "大文件"));
+  expect(ui.container.textContent).toContain("达到扫描或报告上限");
+  expect(ui.container.textContent).toContain("unreadable");
+  expect(ui.container.textContent).toContain("已检查的文件中没有匹配项");
+  await click(button(ui.container, "重新扫描"));
+  const expected = {
+    op: "clean_scan",
+    args: {
+      roots: ["/projects", "/downloads"],
+      large_mb: 1024,
+      old_days: 30,
+      category: "large",
+    },
+  };
+  expect(rpc.mock.calls.filter(([op]) => op === "job_start")).toEqual([
+    ["job_start", expected],
+    ["job_start", expected],
+  ]);
+  expect(pickFiles).toHaveBeenCalledTimes(1);
+  await click(button(ui.container, "返回扫描首页"));
+  await click(button(ui.container, "恢复默认范围"));
+  expect(ui.container.textContent).toContain("下载目录和常用缓存");
+  await ui.unmount();
+  memory.dispose();
+});
+
+const copies = ["draft", "final"].map((name, index) => ({
+  hash: "same",
+  stamp: "stamp-" + index,
+  keeper: index === 0,
+  reason: "重复文件",
+  selected: index !== 0,
+  entry: { path: "/scan/" + name, name, size: 20, kind: "text" },
+}));
+const duplicateReport = {
+  visited: 10,
+  seconds: 1,
+  categories: [
+    {
+      id: "duplicates",
+      name: "重复文件",
+      items: copies,
+      groups: [{ hash: "same", size: 20, items: copies }],
+    },
+    { id: "large", name: "大文件", items: copies },
+  ],
+};
+
+it("keeps matched groups together, counts a duplicate only once, and undoes the exact confirmed operation", async () => {
+  const memory = new ViewMemory();
+  const confirm = vi
+    .fn()
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  const app = appContext({ confirm, revealFile: vi.fn(async () => {}) });
+  rpc.mockImplementation(async (op, args) => {
+    if (op === "system_info") return {};
+    if (op === "job_start") return { id: args?.op };
+    if (op === "jobs")
+      return [
+        {
+          id: args?.result_id,
+          status: "done",
+          result:
+            args?.result_id === "clean_scan"
+              ? duplicateReport
+              : { id: "journal-1", count: 1 },
+        },
+      ];
+    if (op === "undo") return { conflicts: [] };
+  });
+  const ui = await mount(providers(memory, <Clean />, app));
+  await click(button(ui.container, "开始扫描"));
+  expect(ui.container.textContent).toContain("待核对 20 B");
+  expect(ui.container.querySelector(".clean-tabs")).toBeNull();
+  expect(button(ui.container, "移到回收站").disabled).toBe(true);
+  await input(
+    ui.container.querySelector<HTMLInputElement>(".clean-filter input")!,
+    "final",
+  );
+  expect(ui.container.querySelectorAll(".clean-file")).toHaveLength(2);
+  await click(button(ui.container, "预览 draft"));
+  expect(app.peek).toHaveBeenCalledWith(
+    copies[0].entry,
+    copies.map((i) => i.entry),
+  );
+  await click(button(ui.container, "显示所在位置"));
+  expect(app.revealFile).toHaveBeenCalledWith("/scan/draft");
+  await click(ui.container.querySelector("thead input"));
+  expect(ui.container.textContent).toContain("已选 1 项 · 20 B");
+  await click(button(ui.container, "改为保留 final"));
+  expect(button(ui.container, "移到回收站").disabled).toBe(true);
+  await click(ui.container.querySelector("tbody input:not(:disabled)"));
+  await click(button(ui.container, "移到回收站"));
+  expect(rpc.mock.calls.filter(([op]) => op === "job_start")).toHaveLength(1);
+  await click(button(ui.container, "移到回收站"));
+  const swapped = copies.map((i) => ({ ...i, keeper: !i.keeper }));
+  expect(rpc).toHaveBeenCalledWith("job_start", {
+    op: "clean_apply",
+    args: {
+      category: "duplicates",
+      items: [swapped[0]],
+      groups: [{ hash: "same", size: 20, items: swapped }],
+    },
+  });
+  expect(ui.container.textContent).toContain("已将 1 个文件移到回收站");
+  await click(button(ui.container, "撤销本次清理"));
+  expect(rpc).toHaveBeenCalledWith("undo", { id: "journal-1" });
+  expect(ui.container.querySelector(".clean-receipt")).toBeNull();
+  expect(app.refreshAll).toHaveBeenCalledTimes(2);
+  expect(JSON.stringify(memory.snapshot())).not.toContain("draft");
+  await ui.unmount();
+  memory.dispose();
+});
+
+it("keeps undo on return even if the completed file list exceeds view memory", async () => {
+  const memory = new ViewMemory();
+  const app = appContext({ confirm: vi.fn(async () => true) });
+  rpc.mockImplementation(async (op, args) => {
+    if (op === "system_info") return {};
+    if (op === "job_start") return { id: args?.op };
+    if (op === "jobs")
+      return [
+        {
+          id: args?.result_id,
+          status: "done",
+          result:
+            args?.result_id === "clean_scan"
+              ? duplicateReport
+              : {
+                  id: "journal-batch",
+                  count: 1100,
+                  completed: Array(1100).fill({ from: "/scan/old" }),
+                },
+        },
+      ];
+    if (op === "undo") return { conflicts: [] };
+  });
+  const ui = await mount(providers(memory, <Clean />, app));
+  await click(button(ui.container, "开始扫描"));
+  await click(ui.container.querySelector("thead input"));
+  await click(button(ui.container, "移到回收站"));
+  await ui.render(providers(memory, <div />));
+  await ui.render(providers(memory, <Clean />, app));
+  await click(button(ui.container, "撤销本次清理"));
+  expect(rpc).toHaveBeenCalledWith("undo", { id: "journal-batch" });
+});
+
+it("invalidates stale selections after a failed cleanup and offers recovery", async () => {
+  const memory = new ViewMemory();
+  const app = appContext({ confirm: vi.fn(async () => true) });
+  rpc.mockImplementation(async (op, args) => {
+    if (op === "system_info") return {};
+    if (op === "job_start") return { id: args?.op };
+    if (op === "jobs")
+      return [
+        args?.result_id === "clean_scan"
+          ? { id: "clean_scan", status: "done", result: duplicateReport }
+          : { id: "clean_apply", status: "failed", error: "文件已改变" },
+      ];
+  });
+  const ui = await mount(providers(memory, <Clean />, app));
+  await click(button(ui.container, "重复文件"));
+  await click(ui.container.querySelector("thead input"));
+  await click(button(ui.container, "移到回收站"));
+  expect(ui.container.textContent).toContain("文件已改变");
+  expect(ui.container.textContent).toContain("请核对回收站");
+  expect(ui.container.querySelector("table")).toBeNull();
+  await click(button(ui.container, "回收站"));
+  expect(app.navigate).toHaveBeenCalledWith({ type: "trash" });
   await ui.unmount();
   memory.dispose();
 });

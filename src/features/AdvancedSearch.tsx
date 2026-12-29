@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  ArrowLeft,
   ArrowRight,
   ArrowUpDown,
   ChevronDown,
@@ -18,6 +19,7 @@ import {
   FolderSearch,
   HardDrive,
   History,
+  Image,
   House,
   Layers,
   Clock3,
@@ -30,13 +32,20 @@ import {
   X,
 } from "lucide-react";
 import { errorText, request } from "../api";
-import { Button, Empty, ErrorState, IconButton } from "../components/ui";
+import {
+  Button,
+  Empty,
+  ErrorState,
+  IconButton,
+  Select,
+} from "../components/ui";
 import { useApp } from "../context";
 import { useSearch } from "../hooks/useSearch";
 import { useViewMemory } from "../hooks/useViewState";
-import { t } from "../i18n";
-import { basename, isFolder, normalizePath } from "../lib/files";
+import { getLocale, t } from "../i18n";
+import { basename, displayPath, isFolder, normalizePath } from "../lib/files";
 import type { Entry, SearchFilters } from "../types";
+import { SearchLandscape, SearchShortcuts } from "./SearchDesktop";
 import { SearchHistory } from "./SearchHistory";
 import type { SearchHistoryItem as HistoryRow } from "../lib/search-history";
 import { pageKey } from "../lib/view-memory";
@@ -45,17 +54,21 @@ import {
   filterError,
   filterTags,
   hasCriteria,
-  SearchArt,
   SearchFilterPanel,
   SearchScopePanel,
   type ScopeChoice,
   type SearchScope,
 } from "./SearchPanels";
-import { searchPath, SearchResults } from "./SearchResults";
+import { SearchResults, ResultTypes } from "./SearchResults";
 import "../styles/search.css";
 
 const resumeKey = "transient:search:resume";
-type Resume = HistoryRow & { route: string; selected: string };
+type Resume = HistoryRow & {
+  route: string;
+  selected: string;
+  resultKind: string;
+  sort: string;
+};
 type Mount = { path: string; name: string };
 
 function sameScope(a: SearchScope, b: SearchScope) {
@@ -137,7 +150,8 @@ export function AdvancedSearch({
   const [selected, setSelected] = useState(resume?.selected);
   const autoStart = useRef(Boolean(resume || saved || initialQuery));
   const [resultsView, setResultsView] = useState(autoStart.current);
-  const [sortTime, setSortTime] = useState(false);
+  const [sort, setSort] = useState(resume?.sort ?? "rank");
+  const [resultKind, setResultKind] = useState(resume?.resultKind ?? "");
   const [indexBusy, setIndexBusy] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [panel, setPanel] = useState<"scope" | "filters" | null>(null);
@@ -182,15 +196,44 @@ export function AdvancedSearch({
     (!scope.workspace || Boolean(workspace?.paths.length)) &&
     (!scope.mount || (Boolean(mount) && !mountsUnavailable));
 
+  const counts = useMemo(() => {
+    const byKind = new Map<string, number>();
+    for (const entry of result?.entries ?? [])
+      byKind.set(entry.kind, (byKind.get(entry.kind) ?? 0) + 1);
+    return byKind;
+  }, [result?.entries]);
+  const activeKind = counts.has(resultKind) ? resultKind : "";
+  const locale = getLocale();
   const entries = useMemo(() => {
     const query = filters.textMode ? "" : filters.query.trim().toLowerCase();
-    return [...(result?.entries || [])].sort(
+    const names =
+      sort === "name"
+        ? new Intl.Collator(locale, { numeric: true, sensitivity: "base" })
+        : null;
+    const items = result?.entries ?? [];
+    const visible = activeKind
+      ? items.filter((item) => item.kind === activeKind)
+      : [...items];
+    function compare(a: Entry, b: Entry) {
+      if (names) return names.compare(a.name, b.name);
+      if (sort === "size") return (b.size ?? -1) - (a.size ?? -1);
+      if (sort === "rank") return rank(a, query) - rank(b, query);
+      return 0;
+    }
+    return visible.sort(
       (a, b) =>
-        (sortTime ? 0 : rank(a, query) - rank(b, query)) ||
+        compare(a, b) ||
         (b.modified ?? 0) - (a.modified ?? 0) ||
         (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
     );
-  }, [result?.entries, filters.query, filters.textMode, sortTime]);
+  }, [
+    result?.entries,
+    filters.query,
+    filters.textMode,
+    sort,
+    activeKind,
+    locale,
+  ]);
 
   const loadMounts = panel === "scope" || Boolean(scope.mount);
   useEffect(() => {
@@ -228,11 +271,11 @@ export function AdvancedSearch({
       ? t(place.name)
       : path === folder
         ? t("当前目录")
-        : basename(searchPath(path, ""));
+        : basename(displayPath(path, ""));
   }
   const currentScopeTitle = namedScope(scope);
   const currentScopePath = scope.folder
-    ? searchPath(scope.folder, "")
+    ? displayPath(scope.folder, "")
     : currentScopeTitle;
   const ScopeIcon = scope.machine
     ? Monitor
@@ -337,6 +380,7 @@ export function AdvancedSearch({
     explicit.current = null;
     clearTimeout(timer.current);
     reset();
+    setResultKind("");
     setSelected(undefined);
     setStopped(false);
   }
@@ -345,18 +389,15 @@ export function AdvancedSearch({
     submitted.current = false;
     setFilters(next);
     clearResults();
-    if (!query.trim() || (scope.machine && !next.textMode && !saved))
-      setResultsView(false);
-    if (!query.trim() || composing.current) return;
-    timer.current = setTimeout(() => {
-      if (scope.machine && !next.textMode) start(next, scope, "index");
-      else setResultsView(true);
-    }, 250);
+    if (!saved) setResultsView(false);
+    if (!query.trim() || composing.current || !scope.machine || next.textMode)
+      return;
+    timer.current = setTimeout(() => start(next, scope, "index"), 250);
   }
   function replaceFilters(next: SearchFilters, searchNow: boolean) {
     clearResults();
     setFilters(next);
-    setResultsView(Boolean(next.query.trim() || hasCriteria(next)));
+    setResultsView(Boolean(saved) || hasCriteria(next));
     if (searchNow || submitted.current) start(next);
     input.current?.focus();
   }
@@ -379,8 +420,14 @@ export function AdvancedSearch({
     requestAnimationFrame(() => input.current?.focus());
   }
   function home() {
+    setPanel(null);
     clearResults();
     submitted.current = false;
+    if (saved) {
+      app.switchMenu({ type: "search" }, true);
+      return;
+    }
+    setSort("rank");
     setFilters(defaultFilters);
     setResultsView(false);
     input.current?.focus();
@@ -421,6 +468,8 @@ export function AdvancedSearch({
       filters,
       scope,
       selected: entry.path,
+      resultKind: activeKind,
+      sort,
     } satisfies Resume);
   }
   function openEntry(entry: Entry) {
@@ -465,7 +514,7 @@ export function AdvancedSearch({
     if (!resultState && ["ArrowDown", "ArrowUp"].includes(event.key)) {
       const links = [
         ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-          ".search-home-section .search-chip, .search-home-section .search-file-link",
+          ".search-home-section :is(.search-chip, .search-file-link, .search-scope-row)",
         ),
       ];
       const at = links.indexOf(event.target as HTMLButtonElement);
@@ -498,6 +547,18 @@ export function AdvancedSearch({
         entries[Math.max(0, Math.min(entries.length - 1, next))].path,
       );
     }
+    if (
+      event.key === " " &&
+      index >= 0 &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault();
+      document.getElementById(resultId)?.focus({ preventScroll: true });
+      app.peek(entries[index], entries);
+    }
     if (event.key === "Enter") {
       if (index >= 0) {
         event.preventDefault();
@@ -528,7 +589,7 @@ export function AdvancedSearch({
     const next = {
       id: saved?.id || crypto.randomUUID(),
       name,
-      filters,
+      filters: activeKind ? { ...filters, kind: activeKind } : filters,
       scope: normalizedScope(scope),
     };
     await app.updateCatalog((catalog) => ({
@@ -537,7 +598,12 @@ export function AdvancedSearch({
         ? catalog.searches.map((item) => (item.id === id ? next : item))
         : [...catalog.searches, next],
     }));
-    app.switchMenu({ type: "search", id: next.id });
+    if (!saved) app.switchMenu({ type: "search", id: next.id });
+    else if (activeKind) {
+      setFilters(next.filters);
+      setResultKind("");
+      start(next.filters, next.scope, "restore");
+    }
   }
   async function removeSaved() {
     if (!saved || !(await app.confirm(t("移除智能文件夹"), saved.name, true)))
@@ -558,7 +624,12 @@ export function AdvancedSearch({
       label: t(place.name),
       detail: place.path,
       scope: { folder: place.path },
-      Icon: place.id === "downloads" ? Download : FileText,
+      Icon:
+        place.id === "downloads"
+          ? Download
+          : place.id === "pictures"
+            ? Image
+            : FileText,
     }));
   const workspaces: ScopeChoice[] = app.catalog.workspaces
     .filter((item) => !item.archived || item.id === scope.workspace)
@@ -597,6 +668,17 @@ export function AdvancedSearch({
     },
     ...common,
   ];
+  const quickScopes = [
+    ...common,
+    ...choices.filter(
+      (item) =>
+        item.key === "current" &&
+        folder !== app.boot.home &&
+        !common.some((place) => place.scope.folder === folder),
+    ),
+    ...workspaces.slice(0, 2),
+    ...choices.filter((item) => item.key === "home"),
+  ];
   const mounted: ScopeChoice[] = (mounts ?? []).map((item) => ({
     key: `mount-${item.path}`,
     label: item.path === "/" ? t("文件系统") : item.name,
@@ -630,10 +712,6 @@ export function AdvancedSearch({
   const resultState =
     resultsView || (busy && !indexBusy) || Boolean(error || entries.length);
   const waitingForScan = !resultState && !busy && result?.index_only;
-  const hasHomeRecords = Boolean(
-    app.searchHistory.length || app.recentVisits.length,
-  );
-
   return (
     <section
       className={`advanced-search ${resultState ? "search-has-results" : ""}`}
@@ -642,7 +720,7 @@ export function AdvancedSearch({
     >
       <div className="search-stage">
         <div className="search-desk">
-          {!resultState && <SearchArt />}
+          {!resultState && <SearchLandscape />}
           <div className="search-controls">
             <form
               ref={form}
@@ -656,7 +734,13 @@ export function AdvancedSearch({
                 }
               }}
             >
-              <Search className="search-main-icon" size={24} />
+              {resultState ? (
+                <IconButton label={t("返回首页")} onClick={home}>
+                  <ArrowLeft size={20} />
+                </IconButton>
+              ) : (
+                <Search className="search-main-icon" size={23} />
+              )}
               <input
                 type="search"
                 ref={input}
@@ -672,6 +756,7 @@ export function AdvancedSearch({
                     : "搜索文件、文件夹或路径…",
                 )}
                 value={filters.query}
+                onPointerDown={() => setSelected(undefined)}
                 onChange={(event) => changeQuery(event.target.value)}
                 onCompositionStart={() => {
                   composing.current = true;
@@ -813,30 +898,14 @@ export function AdvancedSearch({
               )}
             </p>
           )}
-          {!resultState && !hasHomeRecords && (
-            <div className="search-chips search-quick-scopes">
-              {common.slice(0, 2).map((item) => (
-                <button
-                  type="button"
-                  className="search-chip"
-                  key={item.key}
-                  onClick={() => changeScope(item.scope)}
-                >
-                  <item.Icon size={15} />
-                  {item.label}
-                </button>
-              ))}
-              {workspaces.length > 0 && (
-                <button
-                  type="button"
-                  className="search-chip"
-                  onClick={() => setPanel("scope")}
-                >
-                  <Layers size={15} />
-                  {t("工作空间")}
-                </button>
-              )}
-            </div>
+          {!resultState && !tags.length && (
+            <SearchShortcuts
+              filters={filters}
+              onSearch={(next) => {
+                setSort(next.min ? "size" : next.days ? "time" : "rank");
+                replaceFilters(next, true);
+              }}
+            />
           )}
           {waitingForScan && (
             <p className="search-input-notice" role="status">
@@ -853,6 +922,8 @@ export function AdvancedSearch({
             onView={setHistoryView}
             showHome={!resultState}
             scopeTitle={namedScope}
+            scopes={quickScopes}
+            onChooseScope={changeScope}
             onRestore={restoreSearch}
           />
           {resultState && (
@@ -894,20 +965,36 @@ export function AdvancedSearch({
                     </IconButton>
                   )}
                   {entries.length > 0 && (
-                    <button
-                      type="button"
-                      className="search-tertiary"
-                      aria-label={t("切换搜索排序")}
-                      onClick={() => setSortTime(!sortTime)}
-                    >
+                    <label className="search-sort">
                       <ArrowUpDown size={15} />
-                      {t(sortTime ? "修改时间" : "相关度")}
-                    </button>
+                      <Select
+                        aria-label={t("切换搜索排序")}
+                        value={sort}
+                        onChange={(event) => setSort(event.target.value)}
+                      >
+                        <option value="rank">{t("相关度")}</option>
+                        <option value="time">{t("修改时间")}</option>
+                        <option value="size">{t("大小")}</option>
+                        <option value="name">{t("文件名")}</option>
+                      </Select>
+                    </label>
                   )}
                 </div>
               </div>
+              {result && counts.size > 1 && (
+                <ResultTypes
+                  counts={counts}
+                  total={result.entries.length}
+                  active={activeKind}
+                  onChange={(value) => {
+                    setSelected(undefined);
+                    setResultKind(value);
+                  }}
+                />
+              )}
               {entries.length > 0 && (
                 <SearchResults
+                  key={activeKind}
                   entries={entries}
                   home={app.boot.home}
                   query={filters.textMode ? "" : filters.query.trim()}
@@ -983,11 +1070,11 @@ export function AdvancedSearch({
                 {busy && result?.current && (
                   <small
                     className="search-ellipsis"
-                    title={searchPath(result.current, "")}
+                    title={displayPath(result.current, "")}
                   >
                     {t(
                       "正在查找 {0}",
-                      searchPath(result.current, app.boot.home),
+                      displayPath(result.current, app.boot.home),
                     )}
                   </small>
                 )}
@@ -1050,6 +1137,12 @@ export function AdvancedSearch({
           <kbd>Esc</kbd>
           {t(resultState ? "返回首页" : "清空")}
         </span>
+        {entries.length > 0 && (
+          <span className="search-peek-hint">
+            <kbd>Space</kbd>
+            {t("预览")}
+          </span>
+        )}
         <IconButton
           label={t("搜索历史")}
           onClick={() => setHistoryView("queries")}

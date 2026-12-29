@@ -12,13 +12,26 @@
   <a href="https://github.com/dBevil-z/FileManager/releases/latest"><img src="https://img.shields.io/github/v/release/dBevil-z/FileManager?color=6b8fcc" alt="最新发行版" /></a>
 </p>
 
-从最近访问找回文档，跨目录搜索项目资料，在双栏中整理文件。FileManager 把文件浏览、工作空间、实时预览和按需运行的插件放在同一个 Linux 桌面窗口里。
+在一个窗口里找回上次打开的文档，对照两个目录整理素材，再把标签页和双栏布局存进工作空间。下次打开项目，就能从上次的位置继续。
 
-![玻璃文件夹、文件浏览与实时预览](docs/screenshots/filemanager-main.zh-CN.png)
+[**下载 0.3.0**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.0) · [本版变化](docs/releases/v0.3.0.md) · [更新日志](CHANGELOG.zh-CN.md) · [升级指南](docs/releases.zh-CN.md)
 
-<p align="center"><em>0.2.11 原生窗口实拍。目录与文件按真实使用场景构造，名称、内容和路径均使用示例数据。</em></p>
+![文件浏览器中的目录标签、地址栏、插画缩略图与右侧预览](docs/screenshots/filemanager-main.zh-CN.png)
 
-[高级搜索](#高级搜索) · [功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md)
+<p align="center"><em>截图来自 FileManager 0.3.0 原生窗口，使用示例文件与路径。</em></p>
+
+[文件浏览](#文件浏览) · [高级搜索](#高级搜索) · [功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md)
+
+## 文件浏览
+
+- **切换目录**　按 `Ctrl+L` 输入路径，用 Tab 补全目录。输入文件路径后按 Enter，直接定位到文件。标签可拖动排序，误关后按 `Ctrl+Shift+T` 恢复。
+- **挑选文件**　按 `Ctrl+F` 筛选当前目录，`Ctrl+I` 反选。多选时右侧会汇总类型和已知大小，可逐项预览。按 `Shift+F10` 打开右键菜单。
+- **跨目录整理**　双栏中用 F5 复制、F6 移动。拖到高亮的目录标签、上级路径或侧栏目录可移动文件，开始拖动时按住 Ctrl 可复制。
+- **切换项目**　按 `Ctrl+K` 查找工作空间、收藏、书签或文件。按 `Ctrl+Enter` 带着关键词进入高级搜索。
+
+工作空间把分散的目录和链接放在一起，原文件留在原处。保存当前布局后可一次恢复多个标签和右栏。项目目录搬家时，用「重新定位」更新已保存的布局。
+
+![设计工坊工作空间中的项目目录和已保存的双栏布局入口](docs/screenshots/filemanager-workspace.zh-CN.png)
 
 ## 高级搜索
 
@@ -26,9 +39,11 @@
 
 ![深色主题的高级搜索首页，显示最近搜索和最近访问](docs/screenshots/filemanager-search.zh-CN.png)
 
-**从本机缩小到一个项目。** 例如输入 `Atlas`，选择“设计工坊”工作空间，文档、图片和项目目录里的同名资料就会列在一起。用方向键选择，按 Enter 打开，也可以定位原文件夹。把常用条件保存为智能文件夹，下次从侧栏直接打开。
+**从本机缩小到一个项目。** 例如输入 `Atlas`，选择“设计工坊”工作空间，文档、图片和项目目录里的同名资料就会列在一起。用方向键选择，按 Enter 打开，也可以定位原文件夹。把常用条件保存为智能文件夹，下次从高级搜索首页直接打开。
 
 ![浅色主题的 Atlas 智能文件夹，跨目录列出文档、插画和表格](docs/screenshots/filemanager-results.zh-CN.png)
+
+用「近 24 小时」或「大文件」快速缩小范围。按类型筛选或重新排序只处理已有结果，无需重新扫描。可将选中的文件添加到 Drop Shelf 的 Holding 暂存，原文件留在原处。
 
 本机名称搜索可使用已有的 `plocate` 索引，没有索引时按 Enter 查目录。应用不另建常驻索引服务。查正文需先选范围。达到上限时会显示提示，按 Esc 可停止搜索。[使用说明](docs/file-tools.zh-CN.md#高级搜索) · [搜索设计与实测](docs/advanced-search.zh-CN.md)
 
@@ -52,19 +67,32 @@
 
 “插件中心 → 局域网传输”提供局域网扫码双向传文件，也可从选中文件的右键插件菜单打开。电脑先生成二维码，再随时添加或移除共享文件；手机浏览器自动同步清单并选择下载，也可上传到电脑。手机仅能访问当前共享文件，无需重新扫码或安装应用。详见[使用说明](docs/lan-transfer.md)。
 
-工作空间可恢复标签页和双栏布局，Drop Shelf 支持多选。任务中心可查看远程逐项报告并重试失败文件，本地和远程目录比较可复制选中的缺失文件。右键还可批量转换图片、合并或拆分 PDF，下载整理支持保存规则。
+右键还可批量转换图片、合并或拆分 PDF。下载整理支持保存规则。详见[功能对照](docs/features.zh-CN.md)和[文件工具指南](docs/file-tools.zh-CN.md)。
 
-具体实现、验证证据与平台差异见[功能对照](docs/features.zh-CN.md)。
+### 清理前先选好保留项
+
+在「智能清理」中指定目录，按内容检查重复文件。在分组中点「改为保留」选定要留下的副本。确认后，应用会重新核对文件，再把勾选项移入回收站。
+
+![智能清理按内容分组显示保留项和重复副本](docs/screenshots/filemanager-clean.zh-CN.png)
+
+移入回收站不会立即释放空间。可在任务中心查看结果和操作历史，也可以在回收站按原路径搜索，批量恢复到指定目录。永久删除前请核对清单，清空后无法撤销。
+
+### 远程文件和软件包
+
+- **远程存储**　置顶常用连接，收藏远程目录，按相对路径跳转。上传可跨目录选文件，比较目录时会提示当前页之外的勾选项。任务中心可查看逐项报告并重试失败文件。[接入指南](docs/remote-storage.zh-CN.md)
+- **软件包**　按来源、版本和大小筛选，查看本机 APT 索引中的候选版本、依赖和安装路径。可导出 CSV 或安装脚本，脚本需自行审核和执行。[导出规则](docs/file-tools.zh-CN.md#软件包)
 
 ### 边写边看 Markdown
 
-从搜索结果打开笔记，左侧编辑原文，右侧查看排版和同目录的图片。返回时可按原有条件继续查找。
+从搜索结果打开笔记，用目录跳到章节，按 `Ctrl+F` 查找原文。左侧编辑，右侧同步显示排版和本地图片。返回后可继续上次搜索。
 
 ![Markdown 分屏编辑与本地插画预览](docs/screenshots/filemanager-markdown.zh-CN.png)
 
 ### 继续上次浏览
 
-打开目录时会优先复用停留在同一路径的标签，包括侧栏位置、收藏、快速访问、最近目录、文件夹打开和外部唤起。侧栏目录入口没有匹配标签时新建标签，保留原标签的目录、筛选、选择和滚动位置；“+ / Ctrl+T”仍可主动新建同路径标签。标签右键支持关闭当前、其他、左侧、右侧和全部标签；关闭全部后留下一个新的主目录标签，Ctrl+Shift+T 可逐个恢复关闭的目录。其他菜单继续恢复上次的详情页、筛选、视图、选择和滚动位置。远程存储还会记住连接、Bucket、目录和页码。位置可在重启后继续恢复；清理扫描结果只在本次运行内、后端仍保留结果时恢复。
+打开已有目录会复用对应标签。侧栏中的新目录会在新标签打开，保留原来的筛选、选择和滚动位置。需要同时查看同一目录时，用 `Ctrl+T` 主动新建标签。
+
+启用记忆后，重启可恢复各页的位置和筛选。远程存储还会记住连接、Bucket、目录与页码。清理结果只在本次运行中、后端仍保留报告时可恢复。
 
 在 **设置 → 浏览与恢复** 中可关闭记忆或重置各菜单位置。离开页面仍释放预览；持久化状态最多 256 KiB / 256 项，远程列表元数据最多缓存四分钟、四个位置和 2 MiB。凭据与服务端游标不会写入界面状态快照。
 
@@ -98,8 +126,8 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.2.12_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.2.12_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.3.0_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.3.0_amd64.AppImage --appimage-extract-and-run`。
 - 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本；可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
@@ -130,12 +158,14 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.12_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.0_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.2.12_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.12_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.0_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.0_amd64.AppImage
 ```
+
+构建结束后，可用 `pnpm clean:build` 预览占用，再用 `pnpm clean:build --apply` 清理中间文件。发布程序和安装包会保留。[清理范围](CONTRIBUTING.zh-CN.md#清理本地编译产物)
 
 本地源码构建使用 `--no-sign`，无需维护者私钥；正式发行版由发布工作流签名。
 
@@ -148,10 +178,11 @@ chmod +x target/release/bundle/appimage/FileManager_0.2.12_amd64.AppImage
 | `Ctrl+T` / `Ctrl+W` | 新建 / 关闭目录标签 | `Ctrl+Tab`       | 下一标签   |
 | `Ctrl+Shift+T` | 恢复最近关闭的目录标签 | `Ctrl+Alt+E` | 全局打开窗口 |
 | `Ctrl+K`            | 快速切换            | `Ctrl+L`         | 输入路径   |
+| `Ctrl+F` / `Ctrl+I` | 筛选目录 / 反选 | `Shift+F10` | 右键菜单 |
 | `Space`             | 快速预览            | `F2`             | 重命名     |
 | `F5` / `F6`         | 跨栏复制 / 移动     | `Ctrl+Alt+Space` | Drop Shelf |
 
-可在设置中修改快捷键。`Ctrl+Alt+E` 需要应用在后台运行，可配合登录启动使用；`Win+E` 通常由 Dolphin 占用，不会自动接管；快捷键冲突会在设置中显示未启用，可在那里更换组合键。Wayland 请在系统快捷键中将所需组合键绑定到 `filemanager`，也可在应用未运行时启动它。全局快捷键与跨应用拖放依赖桌面会话。
+可在设置中修改部分快捷键。`Ctrl+Alt+E` 需要应用在后台运行，可配合登录启动使用；`Win+E` 通常由 Dolphin 占用，不会自动接管；快捷键冲突会在设置中显示未启用，可在那里更换组合键。Wayland 请在系统快捷键中将所需组合键绑定到 `filemanager`，也可在应用未运行时启动它。全局快捷键与跨应用拖放依赖桌面会话。
 
 ## 插件
 
@@ -199,7 +230,7 @@ scripts/                   用户安装与插件打包
 
 ## 性能与本地数据
 
-首页静置和单次搜索的占用与连续操作后的占用有差异。本次本机测试中，普通目录的进程树 PSS 为 203 MiB，单次本机查询峰值为 219 MiB。连续 60 轮后返回目录，静置一分钟仍为 249 MiB。长期内存回收仍需优化。详见[测试条件与数据](docs/advanced-search.zh-CN.md#本机负载测试)和[历史验证记录](docs/verification.zh-CN.md)。
+0.2.11 的本机测试中，普通目录的进程树 PSS 为 203 MiB，单次本机查询峰值为 219 MiB。连续 60 轮后返回目录，静置一分钟仍为 249 MiB。长期内存回收仍需优化。详见[测试条件与数据](docs/advanced-search.zh-CN.md#本机负载测试)和[历史验证记录](docs/verification.zh-CN.md)。
 
 在「设置 → 外观 → 渲染显卡」中选择自动、指定显卡或软件渲染，重启 FileManager 后生效。自动模式优先选择可用的 NVIDIA 独显，再尝试其他可用显卡。单核显设备默认使用核显。检测到 Intel `8086:A788` 搭配 i915 时，自动模式使用软件渲染。该核显禁用加速，手动选择独显仍有滚动卡死的风险。主窗口可见、连续 6 次轮询检查失败且 WebKit 报告无响应时，FileManager 会将下次启动的渲染方式改为软件渲染。如果用户已经选了其他显卡，则保留新选择。不会强制重启。显卡按 PCI 插槽保存，拔除后自动回退。独显可能增加耗电。
 
@@ -211,7 +242,7 @@ scripts/                   用户安装与插件打包
 
 ## 项目状态与参与开发
 
-当前为 **早期预览版**。媒体格式和桌面集成依赖系统能力；部分新增界面与插件元数据目前以中文为主。更广的 Linux 覆盖、跨应用拖放完整验证、签名联网市场仍在[路线图](ROADMAP.zh-CN.md)中；0.2.4 已提供应用签名更新。
+**0.3 系列仍处于早期预览阶段**。媒体格式和桌面集成依赖系统能力。更广的 Linux 覆盖、跨应用拖放完整验证、签名联网市场仍在[路线图](ROADMAP.zh-CN.md)中；0.2.4 已提供应用签名更新。
 
 欢迎阅读[贡献指南](CONTRIBUTING.zh-CN.md)、提交 [Issue](https://github.com/dBevil-z/FileManager/issues) 或开发插件。视觉参考来自 [FileOS for Mac](https://fileosmac.com/)，Linux 实现与扩展架构保存在本仓库。
 

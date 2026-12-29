@@ -213,8 +213,12 @@ pub fn read_text(core: &Core, args: &Value) -> Result<Value> {
     }
     let text =
         std::str::from_utf8(&bytes).map_err(|_| "此文件不是 UTF-8 文本，请使用其他应用打开")?;
+    let revision = format!("{:x}", Sha256::digest(&bytes));
+    if args["revision_only"] == true {
+        return Ok(json!({"revision": revision}));
+    }
     Ok(
-        json!({"text":text,"revision":format!("{:x}",Sha256::digest(&bytes)),"entry":entry(&path)?,"line_ending":if text.contains("\r\n"){"crlf"}else{"lf"}}),
+        json!({"text":text,"revision":revision,"entry":entry(&path)?,"line_ending":if text.contains("\r\n"){"crlf"}else{"lf"}}),
     )
 }
 pub(crate) fn directory_usage(core: &Core, args: &Value) -> Result<Value> {

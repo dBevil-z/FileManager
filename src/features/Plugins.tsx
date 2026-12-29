@@ -1,3 +1,4 @@
+import { DevHeader, DevSearch, matchTerms } from "./DevTools";
 import { useViewState } from "../hooks/useViewState";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -6,7 +7,8 @@ import {
   Upload,
   ShieldCheck,
   Play,
-  Search,
+  RefreshCw,
+  X,
   Trash2,
   FileText,
   Hash,
@@ -28,6 +30,7 @@ import {
   Empty,
   ErrorState,
   Field,
+  IconButton,
   Loading,
   Modal,
   Select,
@@ -109,6 +112,13 @@ const icons: Record<string, typeof Puzzle> = {
   "official.space-analyzer": FolderTree,
   "official.lan-transfer": Wifi,
 };
+function pluginLabel(
+  m: PluginManifest,
+  key: "name" | "category" | "description",
+) {
+  return m.id.startsWith("official.") ? t(m[key]) : m[key];
+}
+
 export function PluginsPage() {
   const app = useApp();
   const list = useAsync(
@@ -116,10 +126,8 @@ export function PluginsPage() {
     [app.refresh],
   );
   const [query, setQuery] = useViewState("plugins:query", "");
-  const [tab, setTab] = useViewState<"discover" | "installed">(
-    "plugins:tab",
-    "discover",
-  );
+  const [tab, setTab] = useViewState("plugins:tab", "discover");
+  const [permission, setPermission] = useViewState("plugins:permission", "all");
   const [busy, setBusy] = useState(false);
   async function review(source: Record<string, string>) {
     setBusy(true);
@@ -151,206 +159,265 @@ export function PluginsPage() {
     if (files[0]) await review({ path: files[0] });
   }
   const all = list.data?.plugins || [];
-  const visible = all.filter(
-    (p) =>
-      (tab === "discover" || p.installed) &&
-      `${p.manifest.name} ${p.manifest.description} ${p.manifest.category} ${p.manifest.id}`
-        .toLowerCase()
-        .includes(query.toLowerCase()),
+  const installed = all.filter((p) => p.installed);
+  const enabled = installed.filter((p) => p.enabled);
+  const updates = installed.filter((p) => p.update);
+  const tabs = [
+    ["discover", t("发现插件"), all],
+    ["installed", t("已安装"), installed],
+    ["enabled", t("已启用"), enabled],
+    ["disabled", t("已停用"), installed.filter((p) => !p.enabled)],
+    ["updates", t("可更新"), updates],
+  ] as const;
+  const current = tabs.find(([key]) => key === tab) ?? tabs[0];
+  const visible = current[2].filter(
+    ({ manifest: m }) =>
+      (permission === "all" || m.permissions.includes(permission)) &&
+      matchTerms(
+        query,
+        [
+          m.name,
+          m.description,
+          m.category,
+          m.id,
+          m.author,
+          pluginLabel(m, "name"),
+          pluginLabel(m, "description"),
+          pluginLabel(m, "category"),
+        ].join(" "),
+      ),
   );
   return (
-    <div className="feature-page plugins-page">
-      <div className="page-heading">
-        <div className="heading-copy">
-          <h2>{t("插件中心")}</h2>
-          <p>{t("让文件管理，适合你的工作方式。")}</p>
-        </div>
-        <Button disabled={busy} onClick={() => void importPackage()}>
-          <Upload size={14} />
-          {t("导入插件包")}
-        </Button>
-      </div>
-      <section className="plugin-hero">
-        <div className="plugin-hero-icon">
-          <Puzzle size={34} strokeWidth={1.4} />
-        </div>
-        <div>
-          <Badge>EXTENSIONS · API {list.data?.api_version || 1}</Badge>
-          <h3>{t("小工具，大一点的可能性。")}</h3>
-          <p>
-            {t(
-              "按需运行，关闭后释放。插件权限由宿主管理，结果使用统一界面呈现。",
-            )}
-          </p>
-        </div>
-        <div className="plugin-hero-stat">
-          <b>{all.filter((p) => p.enabled).length}</b>
-          <span>{t("个已启用")}</span>
-        </div>
-      </section>
-      <div className="plugin-filter">
-        <div className="feature-tabs">
-          <button
-            className={tab === "discover" ? "active" : ""}
-            onClick={() => setTab("discover")}
-          >
-            {t("发现插件")}
-          </button>
-          <button
-            className={tab === "installed" ? "active" : ""}
-            onClick={() => setTab("installed")}
-          >
-            {t("已安装")} · {all.filter((p) => p.installed).length}
-          </button>
-        </div>
-        <label className="plugin-search">
-          <Search size={14} />
-          <input
-            aria-label={t("搜索插件")}
-            placeholder={t("搜索名称、分类…")}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-      </div>
-      <p className="catalog-note">
-        <ShieldCheck size={13} />
-        {t("内置官方目录 · 本地安装与更新 · 联网市场尚未启用")}
-      </p>
-      {list.error ? (
-        <ErrorState error={list.error} retry={() => void list.refresh()} />
-      ) : list.loading && !list.data ? (
-        <Loading />
-      ) : !visible.length ? (
-        <Empty icon={<Puzzle size={28} />} title={t("没有匹配的插件")}>
-          {t("可以从发现页安装，或导入 .fmp / .zip 插件包。")}
-        </Empty>
-      ) : (
-        <div className="plugin-grid">
-          {visible.map((item) => {
-            const m = item.manifest;
-            const Icon = icons[m.id] || Puzzle;
-            return (
-              <article className="plugin-card" key={m.id}>
-                <div className="plugin-card-top">
-                  <span className="plugin-icon">
-                    <Icon size={24} strokeWidth={1.5} />
-                  </span>
-                  <div>
-                    <h3>{m.name}</h3>
-                    <p>
-                      {m.author} · v{m.version}
-                    </p>
-                  </div>
-                  <Badge>{m.category}</Badge>
-                </div>
-                <p className="plugin-description">{m.description}</p>
-                <div className="plugin-permissions">
-                  {m.permissions.map((p) => (
-                    <span key={p} title={permissions[p]?.description}>
-                      {permissions[p]?.name || p}
-                    </span>
-                  ))}
-                </div>
-                {item.error && <p className="inline-warning">{item.error}</p>}
-                <div className="plugin-card-bottom">
-                  {item.installed ? (
-                    <>
-                      <Toggle
-                        label={t("启用 {0}", m.name)}
-                        checked={item.enabled}
-                        onChange={(enabled) =>
-                          void request("plugin_manage", {
-                            id: m.id,
-                            action: "enable",
-                            enabled,
-                          })
-                            .then(() => app.refreshAll())
-                            .catch((e) => app.notify(errorText(e), true))
-                        }
-                      />
-                      <span className="muted">
-                        {item.enabled ? t("已启用") : t("已停用")}
-                      </span>
-                      <span className="flex-1" />
-                      <button
-                        className="plugin-remove"
-                        title={t("卸载插件")}
-                        aria-label={t("卸载 {0}", m.name)}
-                        onClick={async () => {
-                          if (
-                            await app.confirm(
-                              t("卸载插件"),
-                              t("卸载 {0}？原文件和导出的报告会保留。", m.name),
-                              true,
-                            )
-                          )
-                            try {
-                              await request("plugin_manage", {
-                                id: m.id,
-                                action: "remove",
-                              });
-                              app.refreshAll();
-                            } catch (e) {
-                              app.notify(errorText(e), true);
-                            }
-                        }}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                      {item.update && (
-                        <Button onClick={() => void review({ builtin: m.id })}>
-                          {t("更新")}
-                        </Button>
-                      )}
-                      <Button
-                        disabled={!item.enabled}
-                        onClick={() => app.runPlugin(m.id)}
-                      >
-                        <Play size={12} />
-                        {t("运行")}
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <Badge>
-                        {item.official ? t("随应用提供") : t("本地插件")}
-                      </Badge>
-                      <span className="flex-1" />
-                      <Button
-                        tone="primary"
-                        disabled={busy}
-                        onClick={() => void review({ builtin: m.id })}
-                      >
-                        <Download size={12} />
-                        {t("安装")}
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
-      <section className="plugin-developer">
-        <div>
-          <h3>{t("开发自己的插件")}</h3>
-          <p>
-            {t(
-              "manifest.json + main.js，无需重新编译主程序。SDK v1 提供选择上下文、流式校验、文本读取、目录统计与报告输出。",
-            )}
-          </p>
-        </div>
-        <Button
+    <div className="dev-page plugins-page">
+      <DevHeader
+        plugins
+        stats={
+          list.data
+            ? [
+                [t("可用插件"), all.length],
+                [t("已启用"), enabled.length],
+                [t("可更新"), updates.length],
+              ]
+            : null
+        }
+      />
+      <div className="dev-bar">
+        <nav aria-label={t("插件状态")}>
+          {tabs.map(([key, label]) => (
+            <button
+              key={key}
+              aria-pressed={current[0] === key}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <IconButton
+          label={t("刷新插件")}
+          disabled={list.loading}
+          onClick={() => void list.refresh()}
+        >
+          <RefreshCw size={15} />
+        </IconButton>
+        <IconButton
+          label={t("开发指南")}
           onClick={() =>
             app.showModal(<PluginHelp close={() => app.showModal(null)} />)
           }
         >
-          <FileText size={14} />
-          {t("开发指南")}
+          <FileText size={15} />
+        </IconButton>
+        <Button
+          tone="primary"
+          aria-label={t("导入插件包")}
+          title={t("导入插件包")}
+          disabled={busy}
+          onClick={() => void importPackage()}
+        >
+          <Upload size={14} />
+          <span>{t("导入插件包")}</span>
         </Button>
-      </section>
+      </div>
+      <div className="dev-body">
+        <div className="page-toolbar">
+          <DevSearch
+            value={query}
+            change={setQuery}
+            label={t("搜索插件、作者或分类")}
+          />
+          <Select
+            value={permission}
+            aria-label={t("插件权限")}
+            onChange={(e) => setPermission(e.target.value)}
+          >
+            <option value="all">{t("全部权限")}</option>
+            {Object.entries(permissions).map(([key, p]) => (
+              <option key={key} value={key}>
+                {t(p.name)}
+              </option>
+            ))}
+          </Select>
+          {(query || permission !== "all" || current[0] !== "discover") && (
+            <IconButton
+              label={t("重置筛选")}
+              onClick={() => {
+                setQuery("");
+                setPermission("all");
+                setTab("discover");
+              }}
+            >
+              <X size={14} />
+            </IconButton>
+          )}
+        </div>
+        {list.error ? (
+          <ErrorState error={list.error} retry={() => void list.refresh()} />
+        ) : list.loading && !list.data ? (
+          <Loading />
+        ) : !visible.length ? (
+          <Empty icon={<Puzzle size={28} />} title={t("没有匹配的插件")}>
+            {query || permission !== "all"
+              ? t("请调整搜索条件或重置筛选。")
+              : t("可以从发现页安装，或导入 .fmp / .zip 插件包。")}
+          </Empty>
+        ) : (
+          <div className="plugin-grid">
+            {visible.map((item) => {
+              const m = item.manifest;
+              const Icon = icons[m.id] || Puzzle;
+              return (
+                <article className="plugin-card" key={m.id} data-plugin={m.id}>
+                  <div className="plugin-card-top">
+                    <span className="plugin-icon">
+                      <Icon size={24} strokeWidth={1.5} />
+                    </span>
+                    <div>
+                      <h3 title={m.id}>{pluginLabel(m, "name")}</h3>
+                      <p>
+                        {m.author} · v{m.version}
+                        {item.update && item.available_version && (
+                          <strong> → v{item.available_version}</strong>
+                        )}
+                      </p>
+                    </div>
+                    <Badge>{pluginLabel(m, "category")}</Badge>
+                  </div>
+                  <p className="plugin-description">
+                    {pluginLabel(m, "description")}
+                  </p>
+                  <div className="plugin-permissions">
+                    {m.permissions.map((p) => (
+                      <button
+                        key={p}
+                        title={t(permissions[p]?.description || p)}
+                        aria-pressed={permission === p}
+                        onClick={() =>
+                          setPermission(permission === p ? "all" : p)
+                        }
+                      >
+                        <ShieldCheck size={12} />
+                        {t(permissions[p]?.name || p)}
+                      </button>
+                    ))}
+                  </div>
+                  {item.error && <p className="inline-warning">{item.error}</p>}
+                  <div className="plugin-card-bottom">
+                    {item.installed ? (
+                      <>
+                        <Toggle
+                          label={t("启用 {0}", pluginLabel(m, "name"))}
+                          checked={item.enabled}
+                          onChange={(enabled) =>
+                            void request("plugin_manage", {
+                              id: m.id,
+                              action: "enable",
+                              enabled,
+                            })
+                              .then(() => app.refreshAll())
+                              .catch((e) => app.notify(errorText(e), true))
+                          }
+                        />
+                        <span className="muted">
+                          {item.enabled ? t("已启用") : t("已停用")}
+                        </span>
+                        <span className="flex-1" />
+                        <button
+                          className="plugin-remove"
+                          title={t("卸载插件")}
+                          aria-label={t("卸载 {0}", pluginLabel(m, "name"))}
+                          onClick={async () => {
+                            if (
+                              await app.confirm(
+                                t("卸载插件"),
+                                t(
+                                  "卸载 {0}？原文件和导出的报告会保留。",
+                                  pluginLabel(m, "name"),
+                                ),
+                                true,
+                              )
+                            )
+                              try {
+                                await request("plugin_manage", {
+                                  id: m.id,
+                                  action: "remove",
+                                });
+                                app.refreshAll();
+                              } catch (e) {
+                                app.notify(errorText(e), true);
+                              }
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                        {item.update && (
+                          <Button
+                            disabled={busy}
+                            onClick={() => void review({ builtin: m.id })}
+                          >
+                            {t("更新")}
+                          </Button>
+                        )}
+                        <Button
+                          disabled={!item.enabled}
+                          onClick={() => app.runPlugin(m.id)}
+                        >
+                          <Play size={12} />
+                          {t("运行")}
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Badge>
+                          {item.official ? t("随应用提供") : t("本地插件")}
+                        </Badge>
+                        <span className="flex-1" />
+                        <Button
+                          tone="primary"
+                          disabled={busy}
+                          onClick={() => void review({ builtin: m.id })}
+                        >
+                          <Download size={12} />
+                          {t("安装")}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      {list.data && (
+        <footer className="dev-footer">
+          <span>{t("共 {0} 项", visible.length)}</span>
+          <span>{t("内置官方目录 · 本地安装与更新 · 联网市场尚未启用")}</span>
+          <span>
+            {list.data.runtime} · API {list.data.api_version}
+          </span>
+        </footer>
+      )}
     </div>
   );
 }
@@ -369,6 +436,7 @@ function InstallReview({
   const [error, setError] = useState("");
   return (
     <Modal
+      icon={<ShieldCheck size={16} />}
       title={t("审核并安装插件")}
       onClose={() => {
         if (!busy) close();
@@ -403,9 +471,12 @@ function InstallReview({
       }
     >
       <h3>
-        {info.manifest.name} <Badge>v{info.manifest.version}</Badge>
+        {pluginLabel(info.manifest, "name")}{" "}
+        <Badge>v{info.manifest.version}</Badge>
       </h3>
-      <p className="plugin-review-description">{info.manifest.description}</p>
+      <p className="plugin-review-description">
+        {pluginLabel(info.manifest, "description")}
+      </p>
       <p className="muted">
         {info.manifest.author} · {formatBytes(info.script_bytes)}
       </p>
@@ -414,8 +485,8 @@ function InstallReview({
           <div key={p}>
             <ShieldCheck size={18} />
             <div>
-              <strong>{permissions[p]?.name || p}</strong>
-              <p>{permissions[p]?.description}</p>
+              <strong>{t(permissions[p]?.name || p)}</strong>
+              <p>{t(permissions[p]?.description || "")}</p>
             </div>
           </div>
         ))}
@@ -521,7 +592,8 @@ export function PluginRunner({
   }
   return (
     <Modal
-      title={m.name}
+      icon={<Puzzle size={16} />}
+      title={pluginLabel(m, "name")}
       wide
       onClose={() => {
         if (job && busy)
@@ -589,10 +661,15 @@ export function PluginRunner({
         </>
       }
     >
-      <p className="plugin-review-description">{m.description}</p>
+      <p className="plugin-review-description">
+        {pluginLabel(m, "description")}
+      </p>
       <div className="plugin-inputs">
         {m.inputs.map((f) => (
-          <Field key={f.id} label={f.label}>
+          <Field
+            key={f.id}
+            label={m.id.startsWith("official.") ? t(f.label) : f.label}
+          >
             {f.type === "select" ? (
               <Select
                 value={inputs[f.id]}
@@ -742,7 +819,12 @@ export function PluginRunner({
 function PluginHelp({ close }: { close: () => void }) {
   const app = useApp();
   return (
-    <Modal title={t("插件开发指南")} wide onClose={close}>
+    <Modal
+      icon={<FileText size={16} />}
+      title={t("插件开发指南")}
+      wide
+      onClose={close}
+    >
       <p>
         {t(
           "插件包是仅包含 manifest.json 和 main.js 的 ZIP 文件，扩展名为 .fmp。模板与完整 API 说明位于项目 plugins/template 和 docs/plugins.md。",

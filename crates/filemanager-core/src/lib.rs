@@ -127,6 +127,7 @@ impl Core {
                 | "rename_apply"
                 | "write_text"
                 | "restore_trash"
+                | "trash_batch"
                 | "empty_trash"
                 | "catalog_save"
                 | "tidy_apply"
@@ -189,6 +190,7 @@ impl Core {
             "plugin_run" => plugins::run(self, &args),
             "bookmark_metadata" => catalog::metadata(&args),
             "packages" => packages::list(self, &args),
+            "package_details" => packages::details(&args),
             "agent_projects" => agents::projects(self, &args),
             "agent_copy" => agents::copy(self, &args),
             "agent_usage" => usage::scan(self, &args),
@@ -260,6 +262,7 @@ impl Core {
             "history" => self.history(),
             "list_trash" => trash::list(self),
             "restore_trash" => trash::restore_request(self, &args),
+            "trash_batch" => trash::batch(self, &args),
             "empty_trash" => trash::empty(self, &args),
             "catalog_get" => self.catalog_get(&args),
             "catalog_save" => self.catalog_save(&args),

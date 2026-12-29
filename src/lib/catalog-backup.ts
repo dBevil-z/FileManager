@@ -1,3 +1,4 @@
+import { webAddress } from "./web-address";
 import type {
   Bookmark,
   Catalog,
@@ -40,13 +41,7 @@ const optional = (value: unknown, valid: (value: unknown) => boolean) =>
 const color = (value: unknown) =>
   string(value, 7) && /^#[\da-f]{6}$/i.test(value);
 function url(value: unknown) {
-  if (!string(value)) return false;
-  try {
-    const parsed = new URL(value);
-    return ["https:", "http:"].includes(parsed.protocol);
-  } catch {
-    return false;
-  }
+  return string(value) && !!webAddress(value);
 }
 function rows(value: unknown, valid: (row: unknown) => void) {
   check(Array.isArray(value) && value.length <= 2000);

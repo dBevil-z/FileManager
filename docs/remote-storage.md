@@ -4,6 +4,8 @@ English · [简体中文](remote-storage.zh-CN.md)
 
 Open **Remote storage → Add connection** in the sidebar. Enter the server and credentials, then use **Test connection** to check that the starting folder can be listed. Save the connection to browse, filter a page, create folders, and upload or download batches of files and directories in the background. Deleting a file or an empty folder requires confirmation. Connections can also be made read only.
 
+![Choose a connection protocol in Remote storage](screenshots/filemanager-remote.png)
+
 | Storage                | Example endpoint                          | Setup                                                                                                                                                                                                                                                                                                               |
 | ---------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | MinIO                  | `https://minio.example.com:9000`          | Select MinIO, enter the API endpoint and local credentials. Bucket and region are optional; path-style addressing is used.                                                                                                                                                                  |
@@ -12,6 +14,14 @@ Open **Remote storage → Add connection** in the sidebar. Enter the server and 
 | NAS (SMB)              | `smb://nas.example.com:445`               | Enter the share name, username, and password. The starting folder is relative to the share root. |
 | SFTP                   | `sftp://files.example.com:22`             | Enter the SSH user and choose an SSH agent, private key file, or password. The host key is checked against the system and user's OpenSSH `known_hosts` before authentication. Verify new fingerprints with the server administrator.                                                                                |
 | FTP or explicit FTPS   | `ftps://files.example.com:21`             | Enter the username and password, or use `anonymous`. Connections use passive mode. Explicit FTPS requires `AUTH TLS` and a system-trusted certificate. `ftp://` is unencrypted.                                                                                                                                     |
+
+## Connections and pinned folders
+
+Search by name, address or protocol, pin connections or filter by read-only access and missing credentials. Choose a protocol to open its form. Use **All connections** to return from the browser or enter `filemanager remote` in KDE KRunner to open the list.
+
+- Go to a folder relative to the starting folder, such as `projects/docs/`. Enter `/` to return to the start. Star a subfolder to add it to **Pinned folders**.
+- Each connection supports up to 12 pins per bucket. Pins stay separate when changing servers, accounts, shares or roots. Connection and folder pins use browsing memory and may be lost when it is disabled, reset or pruned.
+- Name and type filters and sorting apply to the loaded page and expanded child pages. Copying relative paths and downloading selected items includes checks from other pages and hidden results. Clear the selection before picking only visible items.
 
 ## Connect a NAS over SMB
 
@@ -82,19 +92,21 @@ MinIO, SFTP, FTP, and explicit FTPS were exercised locally with empty and 9 MiB 
 
 **Upload file** accepts multiple files. **Upload folders** recursively transfers selected folders, retaining their names, descendants, and empty folders. Check remote items across pages and use **Download selected**. Descendants already covered by a selected parent are deduplicated.
 
-Each selection is limited to 1,000 items; expansion is limited to 100,000 items and 64 levels. The complete scope is scanned before writing. Unreadable remote listings fail planning rather than silently omitting entries. Uploads reject symbolic links and special files. Existing directories can be merged, while existing files are kept. Individual failures do not stop unrelated items; descendants of failed directories are skipped. **View results** shows individual outcomes and a failures-only filter. Cancellation retains completed items and cleans the active temporary file; created empty folders can remain.
+Each selection is limited to 1,000 items; expansion is limited to 100,000 items and 64 levels. The complete scope is scanned before writing. Unreadable remote listings fail planning rather than silently omitting entries. Uploads reject symbolic links and special files. Existing directories can be merged, while existing files are kept. Individual failures do not stop unrelated items; descendants of failed directories are skipped. In **View results**, filter for failures and use **Copy paths on this page** to copy the displayed paths. Retry uses up to 1,000 eligible failed files across all pages of the report. Cancellation retains completed items and cleans the active temporary file; created empty folders can remain.
 
 Downloads descend through directory file descriptors and reject symlink parents. Uploads verify source identity, size, and modification time against the scan before opening, and check for changes after transfer. Reports expire after 15 minutes and retain at most 8 reports and 200,000 records in total. Status polling returns summaries. Exiting the app interrupts active transfers; remote cleanup depends on connectivity and the server.
 
 ## Remote directory pagination (0.2.1)
 
-Directories load 100 entries at a time in server order. **Next** continues the remote cursor beyond the former 5,000-entry limit. S3/OSS use server continuation tokens; SMB, SFTP and FTP retain their directory stream position. **Filter this page** searches only the current page.
+Directories load 100 entries at a time in server order. **Next page** continues the remote cursor beyond the former 5,000-entry limit. S3/OSS use server continuation tokens; SMB, SFTP and FTP retain their directory stream position. **Filter this page** applies to the loaded page at each expanded level. It does not search the entire directory.
 
 The last 20 pages are cached for backward navigation. Selection is retained across pages. The app keeps up to four directory listings for up to four minutes after navigation. Background uploads, sync uploads and upload retries invalidate older listings for the same connection and bucket, even on partial success. Refresh manually after changes by other clients. Server cursors expire after five idle minutes, with at most 16 active cursors.
 
 ## Directory sync preview (0.2.1)
 
 Open the target remote directory, choose **Sync preview**, select a local directory and direction, then start scanning. The preview compares relative paths, sizes, and modification times with a 2-second tolerance. It distinguishes local-only, remote-only, size/time differences, type conflicts, parent conflicts, and unsupported items. Results support status/path filters and pagination. Scanning is cancellable and performs no transfer, overwrite, or deletion.
+
+Select up to 1,000 regular files present only on the source side. Selections survive filtering and paging. Check the count of hidden selections before confirming. Changing direction clears the preview and selections. The app rescans and checks the selected files before transferring them. Existing files are kept. Read-only connections allow downloads.
 
 When size is unknown, the scan still compares available timestamps. Files with no detected metadata difference are labeled **File contents unverified**. Sync uploads to a NAS stop before writing if selected paths or their parent folders collide with another target differing only in case. This is a scan snapshot, not a transaction across servers. Exceeding 100,000 items or 64 levels, or encountering an unreadable remote entry, fails the entire comparison rather than inferring missing files from a partial listing. Previews expire after 15 minutes, retaining at most 4 previews and 200,000 entries in total; closing the dialog releases the preview.
 

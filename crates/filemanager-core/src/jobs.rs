@@ -87,7 +87,7 @@ pub fn progress(current: &str, bytes: u64, completed: u64, total: u64) {
                 if let Ok(mut s) = j.state.lock() {
                     s["current"] = json!(current);
                     s["bytes"] = json!(bytes);
-                    if total > 0 {
+                    if total > 0 || s["op"] == "clean_scan" {
                         s["completed"] = json!(completed);
                         s["total"] = json!(total);
                     }
@@ -165,7 +165,8 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         }
         details.insert("selection_count".into(), json!(paths.len()));
     }
-    let ephemeral = op == "search" && parameters["index_only"] == true;
+    let ephemeral = (op == "search" && parameters["index_only"] == true)
+        || (matches!(op, "search" | "folder_size") && parameters["ephemeral"] == true);
     let id = uuid::Uuid::new_v4().to_string();
     let job = Arc::new(Job {
         cancelled: AtomicBool::new(false),
@@ -234,6 +235,9 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
             }
             Ok(Ok(v)) => {
                 s["status"] = json!("done");
+                if op == "clean_scan" {
+                    s["total"] = v["visited"].clone();
+                }
                 s["completed"] = s["total"].clone();
                 s["result_bytes"] = json!(serde_json::to_vec(&v).map(|v| v.len()).unwrap_or(0));
                 s["result"] = v;
@@ -333,7 +337,11 @@ fn prune_results(core: &Core) -> Result<()> {
             continue;
         }
         let search = state["op"] == "search";
-        let group = usize::from(search) + usize::from(state["ephemeral"] == true);
+        let group = if state["ephemeral"] == true {
+            2
+        } else {
+            usize::from(search)
+        };
         let ttl = if search { 15_000 } else { 15 * 60 * 1000 };
         let size = state["result_bytes"].as_u64().unwrap_or(0);
         if now - finished > ttl
@@ -343,6 +351,10 @@ fn prune_results(core: &Core) -> Result<()> {
             if search {
                 clear_search_result(&mut state);
             } else {
+                // An unexecuted operation still needs confirmation after its conflict list expires.
+                if state["result"]["requires_confirmation"] == true {
+                    state["requires_confirmation"] = json!(true);
+                }
                 state.as_object_mut().unwrap().remove("result");
             }
             state["result_expired"] = json!(true);
@@ -381,7 +393,8 @@ pub fn list(core: &Core, args: &Value) -> Result<Value> {
                     return None;
                 }
                 let finished = s["finished_at"].is_i64();
-                let consume = search && requested && finished && args["consume"] == true;
+                let consume =
+                    (search || ephemeral) && requested && finished && args["consume"] == true;
                 let include_result = requested
                     && (!search || consume || s["result_revision"] != args["result_revision"]);
                 let mut summary: serde_json::Map<String, Value> = s
@@ -391,7 +404,10 @@ pub fn list(core: &Core, args: &Value) -> Result<Value> {
                     .filter(|(key, _)| key.as_str() != "result" || (include_result && !consume))
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
-                if !requested && s["result"]["requires_confirmation"] == true {
+                if !requested
+                    && (s["result"]["requires_confirmation"] == true
+                        || s["requires_confirmation"] == true)
+                {
                     summary.insert("result".into(), json!({"requires_confirmation":true}));
                 }
                 if consume {
@@ -488,6 +504,42 @@ mod tests {
             list(&core, &json!({"result_id":"report"})).unwrap()[0]["result"]["total"],
             1
         );
+    }
+
+    #[test]
+    fn transient_preview_and_quick_search_are_private_and_consumed_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let core = Core::with_paths(
+            temp.path().join("state"),
+            temp.path().to_owned(),
+            temp.path().join("Trash"),
+        )
+        .unwrap();
+        for (op, args) in [
+            ("folder_size", json!({"ephemeral":true,"path":temp.path()})),
+            (
+                "search",
+                json!({"ephemeral":true,"query":"absent","roots":[temp.path()]}),
+            ),
+        ] {
+            let job = start(&core, &json!({"op":op,"args":args})).unwrap();
+            let poll = json!({"result_id":job["id"], "only_requested":true,"consume":true});
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                assert_eq!(list(&core, &json!({})).unwrap(), json!([]));
+                let state = list(&core, &poll).unwrap();
+                if state[0]["status"] == "done" {
+                    assert!(state[0]["result"].is_object());
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline && state[0]["status"] != "failed",
+                    "{state}"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(list(&core, &poll).unwrap(), json!([]));
+        }
     }
 
     #[test]
@@ -591,6 +643,31 @@ mod tests {
                 .count(),
             4
         );
+    }
+    #[test]
+    fn expired_conflicts_are_not_reported_as_completed_operations() {
+        let t = tempfile::tempdir().unwrap();
+        let core = Core::with_paths(
+            t.path().join("state"),
+            t.path().to_owned(),
+            t.path().join("Trash"),
+        )
+        .unwrap();
+        core.jobs.lock().unwrap().insert(
+            "copy".into(),
+            Arc::new(Job {
+                cancelled: AtomicBool::new(false),
+                state: Mutex::new(
+                    json!({"id":"copy", "op":"operate","status":"done","finished_at":1,
+                "result":{"requires_confirmation":true,"conflicts":["large report"]}}),
+                ),
+            }),
+        );
+        let expired = list(&core, &json!({"result_id":"copy"})).unwrap();
+        assert!(expired[0].get("result").is_none());
+        let polled = list(&core, &json!({})).unwrap();
+        assert_eq!(polled[0]["result_expired"], true);
+        assert_eq!(polled[0]["result"], json!({"requires_confirmation":true}));
     }
     #[test]
     fn cancelling_a_queued_operation_never_mutates_files() {

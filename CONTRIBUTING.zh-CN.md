@@ -13,6 +13,19 @@ pnpm install --frozen-lockfile
 pnpm desktop
 ```
 
+## 清理本地编译产物
+
+构建和测试完成后，先确认运行的是安装副本，退出从 `target/debug` 启动的程序。项目内运行以下命令，第一条只列出范围和占用量，第二条才执行清理。
+
+```bash
+pnpm clean:build
+pnpm clean:build --apply
+```
+
+也可以直接运行 `python3 scripts/clean_build.py`，执行时追加 `--apply`。只清理当前仓库的 Cargo 调试程序、调试和发布中间文件，以及 Vite 生成的 `dist/index.html` 和 `dist/assets`。保留 `target/release/filemanager`、安装包、用户安装目录、数据库、备份、依赖下载缓存和其他项目。遇到构建锁、输出目录重定向或嵌套挂载会停止。请勿与构建、打包或测试并行执行。
+
+清理后，下次构建会重新编译依赖。若只做临时排查，可以用 `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=1 pnpm desktop` 减少增量缓存和调试符号占用。
+
 ## 检查
 
 ```bash

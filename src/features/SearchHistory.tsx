@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, Eye, File, FolderOpen, History, X } from "lucide-react";
+import {
+  ChevronRight,
+  Clock3,
+  Eye,
+  File,
+  FolderOpen,
+  FolderSearch,
+  History,
+  X,
+} from "lucide-react";
 import { errorText, request } from "../api";
 import { FileIcon } from "../components/FileIcon";
 import { Button, IconButton, Modal } from "../components/ui";
@@ -10,8 +19,9 @@ import type {
   RecentVisit as Visit,
   SearchHistoryItem as HistoryRow,
 } from "../lib/search-history";
-import { filterTags, type SearchScope } from "./SearchPanels";
-import { searchPath, visitTime } from "./SearchResults";
+import { filterTags, type ScopeChoice, type SearchScope } from "./SearchPanels";
+import { displayPath } from "../lib/files";
+import { visitTime } from "./SearchResults";
 
 type HistoryView = "queries" | "visits";
 
@@ -66,6 +76,8 @@ export function SearchHistory({
   showHome,
   query,
   scopeTitle,
+  scopes,
+  onChooseScope,
   onRestore,
 }: {
   view: HistoryView | null;
@@ -73,6 +85,8 @@ export function SearchHistory({
   showHome: boolean;
   query: string;
   scopeTitle: (scope: SearchScope) => string;
+  scopes: ScopeChoice[];
+  onChooseScope: (scope: SearchScope) => void;
   onRestore: (record: HistoryRow) => void;
 }) {
   const app = useApp();
@@ -137,7 +151,7 @@ export function SearchHistory({
   function visitRow(entry: Visit, manage = false) {
     const state = unavailable[entry.path];
     const hint = state === "offline" ? t("磁盘未连接") : t("位置不可用");
-    const path = searchPath(entry.path, app.boot.home, true);
+    const path = displayPath(entry.path, app.boot.home, true);
     return (
       <div
         className={`search-recent-row ${manage ? "search-manage-row" : ""}`}
@@ -146,18 +160,23 @@ export function SearchHistory({
         <button
           type="button"
           className="search-file-link"
-          title={searchPath(entry.path, "")}
+          title={displayPath(entry.path, "")}
           onClick={() => void visit(entry, "open")}
         >
           {recentIcon(entry)}
           <span>
             <span className="search-ellipsis">{entry.name}</span>
-            {state && <small>{hint}</small>}
+            {!manage && (
+              <small className="search-ellipsis">{state ? hint : path}</small>
+            )}
+            {manage && state && <small>{hint}</small>}
           </span>
         </button>
-        <small className="search-visit-path search-ellipsis" title={path}>
-          {path}
-        </small>
+        {manage && (
+          <small className="search-visit-path search-ellipsis" title={path}>
+            {path}
+          </small>
+        )}
         <div className="search-row-tail">
           <time
             className="search-time"
@@ -212,6 +231,39 @@ export function SearchHistory({
         .filter((item) => item.name.toLowerCase().includes(word))
         .slice(0, 5)
     : [];
+  const saved = showHome
+    ? app.catalog.searches
+        .filter((item) => item.name.toLowerCase().includes(word))
+        .slice(0, 3)
+    : [];
+  const locations = showHome && !word && (!recent.length || !saved.length) && (
+    <section className="search-home-section search-quick-scopes">
+      <div className="search-section-heading">
+        <h2>{t("选择搜索范围")}</h2>
+      </div>
+      <div>
+        {scopes
+          .slice(0, recent.length && suggestions.length ? 3 : 6)
+          .map(({ key, label, detail, scope, Icon }) => (
+            <button
+              key={key}
+              type="button"
+              className="search-scope-row"
+              title={detail}
+              onClick={() => onChooseScope(scope)}
+            >
+              <Icon size={17} />
+              <span className="search-ellipsis">{label}</span>
+              <small className="search-ellipsis">
+                {scope.folder
+                  ? displayPath(scope.folder, app.boot.home)
+                  : detail}
+              </small>
+            </button>
+          ))}
+      </div>
+    </section>
+  );
   const matched =
     view === "queries"
       ? history
@@ -230,48 +282,81 @@ export function SearchHistory({
   return (
     <>
       {showHome && (
-        <>
-          {suggestions.length > 0 && (
-            <section className="search-home-section">
-              <div className="search-section-heading">
-                <h2>{t("最近搜索")}</h2>
-                <button
-                  type="button"
-                  className="search-tertiary"
-                  onClick={() => openView("queries")}
-                >
-                  {t("全部历史")}
-                  <ChevronRight size={14} />
-                </button>
-              </div>
-              <div className="search-chips">
-                {suggestions.map((record, index) => {
-                  const title = queryTitle(record);
-                  const detail = queryDetail(record, scopeTitle);
-                  const repeated = history.some(
-                    (other) => other !== record && queryTitle(other) === title,
-                  );
-                  return (
+        <div className="search-activity">
+          {(suggestions.length > 0 ||
+            saved.length > 0 ||
+            (recent.length > 0 && locations)) && (
+            <div>
+              {suggestions.length > 0 && (
+                <section className="search-home-section">
+                  <div className="search-section-heading">
+                    <h2>{t("最近搜索")}</h2>
                     <button
                       type="button"
-                      className="search-chip"
-                      key={index}
-                      title={`${title} · ${detail}`}
-                      aria-label={`${title} · ${detail}`}
-                      onClick={() => restore(record)}
+                      className="search-tertiary"
+                      onClick={() => openView("queries")}
                     >
-                      <History size={14} />
-                      <span className="search-ellipsis">
-                        {repeated
-                          ? `${title} · ${scopeTitle(record.scope)}`
-                          : title}
-                      </span>
+                      {t("全部历史")}
+                      <ChevronRight size={14} />
                     </button>
-                  );
-                })}
-              </div>
-            </section>
+                  </div>
+                  <div className="search-chips">
+                    {suggestions.map((record, index) => {
+                      const title = queryTitle(record);
+                      const detail = queryDetail(record, scopeTitle);
+                      const repeated = history.some(
+                        (other) =>
+                          other !== record && queryTitle(other) === title,
+                      );
+                      return (
+                        <button
+                          type="button"
+                          className="search-chip"
+                          key={index}
+                          title={`${title} · ${detail}`}
+                          aria-label={`${title} · ${detail}`}
+                          onClick={() => restore(record)}
+                        >
+                          <History size={14} />
+                          <span className="search-ellipsis">
+                            {repeated
+                              ? `${title} · ${scopeTitle(record.scope)}`
+                              : title}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+              {saved.length > 0 && (
+                <section className="search-home-section">
+                  <div className="search-section-heading">
+                    <h2>{t("智能文件夹")}</h2>
+                  </div>
+                  {saved.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="search-scope-row"
+                      onClick={() =>
+                        app.switchMenu({ type: "search", id: item.id }, true)
+                      }
+                      title={item.name}
+                    >
+                      <FolderSearch size={17} />
+                      <span className="search-ellipsis">{item.name}</span>
+                      <small className="search-ellipsis">
+                        {scopeTitle(item.scope)}
+                      </small>
+                    </button>
+                  ))}
+                </section>
+              )}
+              {recent.length > 0 && locations}
+            </div>
           )}
+          {!recent.length && locations}
           {recent.length > 0 && (
             <section className="search-home-section">
               <div className="search-section-heading">
@@ -288,10 +373,11 @@ export function SearchHistory({
               {recent.map((entry) => visitRow(entry))}
             </section>
           )}
-        </>
+        </div>
       )}
       {view === "queries" && (
         <Modal
+          icon={<History size={16} />}
           className="search-history-modal"
           title={t("搜索历史")}
           onClose={() => onView(null)}
@@ -375,6 +461,7 @@ export function SearchHistory({
       )}
       {view === "visits" && (
         <Modal
+          icon={<Clock3 size={16} />}
           className="search-history-modal"
           title={t("最近访问")}
           onClose={() => onView(null)}

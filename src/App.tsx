@@ -28,10 +28,14 @@ import {
   Terminal,
   X,
   AlertTriangle,
+  CircleHelp,
+  TextCursorInput,
   Download,
   LoaderCircle,
   Command,
   FileText,
+  GitBranch,
+  Activity,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
@@ -51,7 +55,9 @@ import {
   type Revision,
   type Settings,
 } from "./types";
-import { basename, formatBytes, isFolder, normalizePath } from "./lib/files";
+import { basename, isFolder, normalizePath, displayPath } from "./lib/files";
+import { PlacesPage } from "./features/Places";
+import { QuickSwitcher } from "./components/QuickSwitcher";
 import { Sidebar } from "./components/Sidebar";
 import { FileBrowser, command } from "./components/FileBrowser";
 import { PreviewPane, Peek } from "./components/PreviewPane";
@@ -64,13 +70,14 @@ import {
   Modal,
   Menu,
 } from "./components/ui";
-import { FileIcon } from "./components/FileIcon";
-import { Breadcrumbs } from "./components/Breadcrumbs";
+import { PathBar } from "./components/PathBar";
 import { ArchiveDialog, canExtract } from "./components/ArchiveDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { Workspaces, WorkspaceEditor } from "./features/Workspaces";
 import { Bookmarks, BookmarkEditor } from "./features/Bookmarks";
-import { Clean, Packages, TrashPage } from "./features/Tools";
+import { Clean } from "./features/Clean";
+import { Packages } from "./features/Packages";
+import { TrashPage } from "./features/Trash";
 import { SystemPage } from "./features/System";
 import { Agents } from "./features/Agents";
 import { SettingsPage } from "./features/Settings";
@@ -82,7 +89,8 @@ import {
   PluginRunner,
   type PluginCatalog,
 } from "./features/Plugins";
-import { TaskCenter } from "./features/TaskCenter";
+import { GitChanges, type Repository } from "./components/GitChanges";
+import { TaskCenter, TaskRow, undoOperation } from "./features/TaskCenter";
 import { DirectoryCompare } from "./features/DirectoryCompare";
 import { AdvancedSearch } from "./features/AdvancedSearch";
 import { Checksums } from "./features/Checksums";
@@ -109,7 +117,11 @@ import {
   rememberMenu,
   resumeMenu,
 } from "./lib/view-memory";
-import { ViewMemoryContext, useViewMemory } from "./hooks/useViewState";
+import {
+  ViewMemoryContext,
+  useViewMemory,
+  useViewState,
+} from "./hooks/useViewState";
 import { useViewScroll } from "./hooks/useViewScroll";
 import { migrateRepositoryUrl } from "./lib/project";
 import {
@@ -182,7 +194,10 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     const saved = memory.get<unknown>("menu:active");
     return menuForPage(
       initialPage,
-      boot.places.map((p) => ({ type: "folder", path: p.path })),
+      [...boot.places, ...(boot.catalog.data?.favourites || [])].map((p) => ({
+        type: "folder",
+        path: p.path,
+      })),
       isPage(saved) ? saved : undefined,
     );
   });
@@ -221,6 +236,21 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const tabMenuIndex = folderTabs.items.findIndex(
     (tab) => tab.id === tabMenu?.id,
   );
+  const draggedTab = useRef(false);
+  // Reorder with pointer capture so GTK file drops stay separate.
+  function tabAtPointer(e: React.PointerEvent) {
+    return document
+      .elementFromPoint(e.clientX, e.clientY)
+      ?.closest<HTMLElement>(".folder-tab");
+  }
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const closeTabMenu = useCallback(() => setTabMenu(null), []);
+  useLayoutEffect(() => {
+    const selected = tabsRef.current?.querySelector<HTMLElement>(
+      '[aria-selected="true"]',
+    );
+    selected?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [folderTabs, page.type]);
   const activateTab = (id: string) => {
     const tab = folderTabs.items.find((t) => t.id === id);
     if (tab)
@@ -374,26 +404,43 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     error?: boolean;
   } | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [remoteHome, showRemoteHome] = useReducer((n: number) => n + 1, 0);
   const [selection, setSelection] = useState<Entry[]>([]);
-  const [preview, setPreview] = useState(true);
+  const [preview, setPreview] = useViewState("browser:preview", true);
   const [sidebar, setSidebar] = useState(true);
   const [dual, setDual] = useState(Boolean(boot.session.data?.dual));
   const [rightPath, setRightPath] = useState(
-    String(boot.session.data?.rightPath || boot.home),
+    normalizePath(String(boot.session.data?.rightPath || boot.home), boot.home),
   );
   const [activePane, setActivePane] = useState(0);
+  const activeFolder =
+    dual && activePane === 1
+      ? rightPath
+      : page.type === "folder"
+        ? page.path
+        : lastFolder.current;
   const [split, setSplit] = useState(Number(boot.session.data?.split || 50));
-  const [peek, setPeek] = useState<{ entry: Entry; entries: Entry[] } | null>(
-    null,
-  );
+  const [peek, setPeek] = useState<{
+    entry: Entry;
+    entries: Entry[];
+    scope?: "selection";
+  } | null>(null);
   const refreshPeek = useCallback((entries: Entry[]) => {
     setPeek((current) => {
       if (!current) return null;
       const entry = entries.find((e) => e.path === current.entry.path);
       if (!entry || entry === current.entry) return current;
+      if (!current.scope)
+        return {
+          entry,
+          entries: current.entries.length === 1 ? [entry] : entries,
+        };
+      // Keep a multi-selection preview scoped to the original files across refreshes.
+      const fresh = new Map(entries.map((item) => [item.path, item]));
       return {
+        scope: current.scope,
         entry,
-        entries: current.entries.length === 1 ? [entry] : entries,
+        entries: current.entries.map((item) => fresh.get(item.path) ?? item),
       };
     });
   }, []);
@@ -422,12 +469,30 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     [showJobs, refresh],
   );
   const jobsSeen = useRef(new Set<string>());
-  const [git, setGit] = useState<{
-    branch: string;
-    count: number;
-    changes: { name: string; status: string; path: string }[];
-  } | null>(null);
+  const [git, setGit] = useState<Repository | null>(null);
   const [showGit, setShowGit] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  const [expandedJob, setExpandedJob] = useState<string>();
+  useEffect(() => {
+    if (!showJobs) return;
+    const dismiss = (event: Event) => {
+      if (document.querySelector(".modal,.peek-backdrop")) return;
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== "Escape") return;
+      } else if (
+        event.target instanceof Element &&
+        event.target.closest(".jobs-popover,.app-status button")
+      )
+        return;
+      setShowJobs(false);
+    };
+    window.addEventListener("pointerdown", dismiss, true);
+    window.addEventListener("keydown", dismiss, true);
+    return () => {
+      window.removeEventListener("pointerdown", dismiss, true);
+      window.removeEventListener("keydown", dismiss, true);
+    };
+  }, [showJobs]);
   const notify = useCallback(
     (message: string, error = false) => setToast({ message, error }),
     [],
@@ -438,6 +503,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     void pluginCatalog.refresh();
   }, [pluginCatalog.refresh]);
   const [reveal, setReveal] = useState<{
+    right?: boolean;
     path: string;
     parent: string;
     at: number;
@@ -525,6 +591,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         .catch(() => {})
         .then(async () => {
           const next = change(catalogRef.current);
+          if (next === catalogRef.current) return;
           const result = await request<Revision<Catalog>>("catalog_save", {
             namespace: "catalog",
             data: next,
@@ -607,6 +674,10 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       new Promise<boolean>((resolve) =>
         setAuxModal(
           <Modal
+            icon={
+              danger ? <AlertTriangle size={17} /> : <CircleHelp size={17} />
+            }
+            className={danger ? "dialog-danger" : undefined}
             title={title}
             onClose={() => {
               setAuxModal(null);
@@ -640,15 +711,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       ),
     [],
   );
-  const pickFiles = useCallback(
-    (
-      options: {
-        directories?: boolean;
-        filesOnly?: boolean;
-        multiple?: boolean;
-        initial?: string;
-      } = {},
-    ) =>
+  const pickFiles = useCallback<AppContextValue["pickFiles"]>(
+    (options = {}) =>
       new Promise<string[]>((resolve) =>
         setAuxModal(
           <FilePicker
@@ -716,9 +780,19 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     },
     [notify, refreshAll],
   );
+  function goToLocation(path: string, file?: string) {
+    if (page.type === "folder" && dual && activePane === 1) {
+      const parent = normalizePath(path, boot.home);
+      setRightPath(parent);
+      setReveal(
+        file ? { right: true, path: file, parent, at: Date.now() } : null,
+      );
+    } else navigate({ type: "folder", path }, file);
+  }
   function open(entry: Entry) {
-    if (isFolder(entry)) navigate({ type: "folder", path: entry.path });
-    else if (entry.kind === "markdown")
+    if (isFolder(entry)) {
+      goToLocation(entry.path);
+    } else if (entry.kind === "markdown")
       navigate({ type: "markdown", path: entry.path, from: page });
     else if (canExtract(entry))
       void request<{ parent: string }>("reveal_info", { path: entry.path })
@@ -846,8 +920,10 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     searchHistory,
   ]);
   useEffect(() => {
+    let polling = false;
     const poll = async () => {
-      if (document.hidden) return;
+      if (document.hidden || polling) return;
+      polling = true;
       try {
         const next = await request<Job[]>("jobs");
         setJobs((current) =>
@@ -865,34 +941,52 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             if (
               [
                 "search",
+                "folder_size",
                 "directory_usage",
                 "remote_usage",
                 "remote_bucket_usage",
               ].includes(job.op)
             )
               continue;
-            refreshAll();
+            if (
+              ![
+                "clean_scan",
+                "checksum_verify",
+                "compare_preview",
+                "archive_inspect",
+                "remote_sync_preview",
+                "packages",
+                "agent_usage",
+                "agent_projects",
+                "tidy_plan",
+              ].includes(job.op)
+            )
+              refreshAll();
             if (job.error) notify(t(job.error), job.status === "failed");
             else if (
               (job.result as OperationResult | undefined)?.requires_confirmation
             )
               notify(t("目标出现了新的同名项目，请重试并确认"), true);
           }
-      } catch {}
+      } catch {
+      } finally {
+        polling = false;
+      }
     };
     void poll();
     const localValue = setInterval(() => void poll(), 2000);
     return () => clearInterval(localValue);
   }, [refreshAll, notify]);
   useEffect(() => {
-    if (page.type !== "folder") {
-      setGit(null);
-      return;
-    }
+    setGit(null);
+    setShowGit(false);
+  }, [page, activeFolder]);
+  useEffect(() => {
+    if (page.type !== "folder") return;
     let alive = true;
     const path = activePane === 1 && dual ? rightPath : page.path;
     const refreshGit = () =>
-      request<any>("git_status", { path })
+      request<Repository & { repository: boolean }>("git_status", { path })
         .then((v) => {
           if (alive) setGit(v.repository ? v : null);
         })
@@ -915,9 +1009,10 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   }, [page, refresh, activePane, rightPath, dual]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented) return;
       if (
         (e.target as HTMLElement).closest(
-          'input,textarea,[contenteditable="true"],[role="menu"]',
+          'input,textarea,select,[contenteditable="true"],[role="menu"],.jobs-popover,.app-status,.markdown-editor button,.shelf-window',
         )
       )
         return;
@@ -952,8 +1047,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
 
       if (
         e.code === "Space" &&
+        !ctrl &&
+        !e.altKey &&
+        !e.shiftKey &&
         (e.target as HTMLElement).closest(
-          ".tree-toggle,.tree-status button,.directory-usage button,.remote-browser button",
+          ".tree-toggle,.tree-status button,.directory-usage button,.remote-browser button,.list-heading button,.browser-tools button,.app-toolbar button,.folder-tabs button,.pane-location",
         )
       )
         return;
@@ -962,6 +1060,38 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       const action = Object.keys(shortcuts).find(
         (key) => shortcuts[key] === pressed,
       );
+      if (
+        page.type === "bookmarks" &&
+        action === "paste" &&
+        pressed === "Control+V"
+      )
+        return;
+      if (
+        action === "peek" &&
+        pressed === "Space" &&
+        (e.target as HTMLElement).closest(
+          ".advanced-search,.clean-page,.packages-page,.remote-page,.dev-page,.checksums-page,.about-page,.system-page,.settings-page,.trash-page,.tasks-page,.places-page,.workspaces-page,.bookmarks-page,.sidebar",
+        )
+      )
+        return;
+      if (
+        (e.target as HTMLElement).closest(".sidebar,.preview-pane") &&
+        !["search", "dual", "path", "undo"].includes(action || "") &&
+        !(localShelfShortcut && pressed === settings.shelfShortcut)
+      )
+        return;
+      if (
+        !action &&
+        page.type === "folder" &&
+        !dual &&
+        e.key === "F5" &&
+        !ctrl &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        refreshAll();
+        return;
+      }
       if (action) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1067,6 +1197,17 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           await desktop("open", { path: entry.path });
           rememberOpenedFile(entry);
         }
+      } else if (value.page?.type === "remote") {
+        // An explicit launcher request opens the connection list without contacting a saved host.
+        if (
+          pageRef.current.type === "remote" &&
+          document.querySelector(".modal")
+        )
+          return;
+        navigate({ type: "remote" }, undefined, undefined, () => {
+          memory.set("remote:selected", "");
+          showRemoteHome();
+        });
       } else if (value.page) navigate(value.page);
       else if (value.action === "new-workspace")
         setModal(<WorkspaceEditor close={() => setModal(null)} />);
@@ -1110,7 +1251,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       alive = false;
       unlisten.forEach((f) => f());
     };
-  }, [navigate, refreshAll, notify, standalone, rememberOpenedFile]);
+  }, [navigate, refreshAll, notify, standalone, rememberOpenedFile, memory]);
   useEffect(() => {
     if (!native || standalone) return;
     let off: (() => void) | undefined;
@@ -1119,7 +1260,10 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       .scaleFactor()
       .then((scale) =>
         getCurrentWindow().onDragDropEvent((event) => {
-          if (event.payload.type === "leave" || modal || auxModal) {
+          if (
+            event.payload.type === "leave" ||
+            document.querySelector(".modal,.peek-backdrop")
+          ) {
             if (event.payload.type === "drop") endNativeDrag(true);
             else highlightNativeDropTarget(null);
             return;
@@ -1127,14 +1271,18 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           const target = nativeDropTarget(event.payload.position, scale);
           if (event.payload.type !== "drop") {
             highlightNativeDropTarget(
-              target?.closest<HTMLElement>("[data-path][data-drop-path]") ??
-                null,
+              target?.closest<HTMLElement>(
+                "[data-path][data-drop-path],.sidebar-item[data-drop-path],.folder-tab [data-drop-path],.breadcrumbs [data-drop-path]",
+              ) ?? null,
             );
             return;
           }
           highlightNativeDropTarget(null);
           const kind = takeDropKind(event.payload.paths);
-          if (page.type === "folder") {
+          if (
+            page.type === "folder" ||
+            target?.closest(".sidebar,.places-page")
+          ) {
             const destination = dropPath(target);
             if (!destination) return;
             void operate(kind, event.payload.paths, destination);
@@ -1163,7 +1311,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       off?.();
       highlightNativeDropTarget(null);
     };
-  }, [page, operate, standalone, modal, auxModal]);
+  }, [page, operate, standalone]);
   useEffect(() => {
     if (!native || standalone) return;
     void desktop("watch_directories", {
@@ -1360,7 +1508,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     refresh,
     refreshAll,
     open,
-    peek: (entry, entries = [entry]) => setPeek({ entry, entries }),
+    peek: (entry, entries = [entry], scope) =>
+      setPeek({ entry, entries, scope }),
     operate,
     saveText,
   };
@@ -1376,6 +1525,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           : {
               search: t("高级搜索"),
               tasks: t("任务中心"),
+              places: t("位置"),
+              favourites: t("收藏目录"),
               checksums: t("校验清单核对"),
               clean: t("智能清理"),
               packages: t("软件包"),
@@ -1416,7 +1567,14 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           />
         )}
         <main className="main-shell">
-          <header className="app-toolbar" data-tauri-drag-region>
+          <header
+            className={
+              page.type === "folder"
+                ? "app-toolbar folder-toolbar"
+                : "app-toolbar"
+            }
+            data-tauri-drag-region
+          >
             <IconButton
               label={sidebar ? t("收起侧栏") : t("显示侧栏")}
               onClick={() => setSidebar((v) => !v)}
@@ -1442,6 +1600,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                           type: "navigate",
                           path: previous.page.path,
                         });
+                      setActivePane(0);
                       setPage(previous.page);
                       setActiveMenu(previous.menu);
                       pageRef.current = previous.page;
@@ -1472,6 +1631,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                       setPast((v) => [...v, { page, menu: activeMenu }]);
                       if (next.page.type === "folder")
                         tabAction({ type: "navigate", path: next.page.path });
+                      setActivePane(0);
                       setPage(next.page);
                       setActiveMenu(next.menu);
                       pageRef.current = next.page;
@@ -1495,12 +1655,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               </IconButton>
             </div>
             {page.type === "folder" ? (
-              <Breadcrumbs
-                path={dual && activePane === 1 ? rightPath : page.path}
-                onNavigate={(path) => {
-                  if (dual && activePane === 1) setRightPath(path);
-                  else navigate({ type: "folder", path });
-                }}
+              <PathBar
+                key={JSON.stringify([
+                  folderTabs.active,
+                  dual && activePane,
+                  activeFolder,
+                ])}
+                path={activeFolder}
+                up={() => command("up")}
+                onNavigate={goToLocation}
               />
             ) : (
               <h1>{title}</h1>
@@ -1511,19 +1674,19 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 title={t("Git 状态，只读")}
                 onClick={() => setShowGit((v) => !v)}
               >
-                <span>⑂</span>
-                {git.branch}
+                <GitBranch size={14} />
+                <span className="branch-name">{git.branch}</span>
                 <b>{git.count}</b>
               </button>
             )}
-            <div className="flex-1" />
+            {page.type !== "folder" && <div className="flex-1" />}
             {page.type === "folder" && (
               <>
                 <IconButton
                   label={t("打开终端")}
                   onClick={() =>
                     void desktop("terminal", {
-                      path: activePane === 1 && dual ? rightPath : page.path,
+                      path: activeFolder,
                       app: settings.terminal,
                     }).catch((e) => notify(String(e), true))
                   }
@@ -1640,6 +1803,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           {page.type === "folder" && (
             <div
               className="folder-tabs"
+              ref={tabsRef}
               role="tablist"
               aria-label={t("目录标签页")}
             >
@@ -1654,6 +1818,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 <div
                   key={tab.id}
                   className={`folder-tab ${folderTabs.active === tab.id ? "active" : ""}`}
+                  data-tab-id={tab.id}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setTabMenu({ id: tab.id, x: e.clientX, y: e.clientY });
@@ -1662,8 +1827,48 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                   <button
                     role="tab"
                     aria-selected={folderTabs.active === tab.id}
-                    title={tab.path}
-                    onClick={() => activateTab(tab.id)}
+                    title={displayPath(tab.path, "")}
+                    data-drop-path={tab.path}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) {
+                        e.preventDefault();
+                        closeTab(tab.id);
+                      }
+                    }}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      draggedTab.current = false;
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!e.currentTarget.hasPointerCapture(e.pointerId))
+                        return;
+                      const over = tabAtPointer(e);
+                      const old = tabsRef.current?.querySelector(".tab-target");
+                      if (old === over) return;
+                      old?.classList.remove("tab-target");
+                      if (over?.dataset.tabId !== tab.id) {
+                        draggedTab.current = true;
+                        over?.classList.add("tab-target");
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      if (!e.currentTarget.hasPointerCapture(e.pointerId))
+                        return;
+                      const to = tabAtPointer(e)?.dataset.tabId;
+                      if (to && to !== tab.id) {
+                        draggedTab.current = true;
+                        tabAction({ type: "move", id: tab.id, to });
+                      }
+                    }}
+                    onLostPointerCapture={() =>
+                      tabsRef.current
+                        ?.querySelector(".tab-target")
+                        ?.classList.remove("tab-target")
+                    }
+                    onClick={(e) => {
+                      if (!draggedTab.current || !e.detail) activateTab(tab.id);
+                    }}
                     onKeyDown={(e) => {
                       if (
                         e.key === "ContextMenu" ||
@@ -1676,25 +1881,30 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                       }
                       if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
                         e.preventDefault();
+                        e.stopPropagation();
                         const index = folderTabs.items.findIndex(
                           (t) => t.id === tab.id,
                         );
-                        activateTab(
-                          folderTabs.items[
-                            (index +
-                              (e.key === "ArrowRight" ? 1 : -1) +
-                              folderTabs.items.length) %
-                              folderTabs.items.length
-                          ].id,
-                        );
+                        const next =
+                          (index +
+                            (e.key === "ArrowRight" ? 1 : -1) +
+                            folderTabs.items.length) %
+                          folderTabs.items.length;
+                        activateTab(folderTabs.items[next].id);
+                        tabsRef.current
+                          ?.querySelectorAll<HTMLElement>('[role="tab"]')
+                          [next]?.focus();
                       }
                     }}
                   >
                     <Folder size={13} />
-                    <span>{basename(tab.path) || "/"}</span>
+                    <span>{basename(displayPath(tab.path, "")) || "/"}</span>
                   </button>
                   <IconButton
-                    label={t("关闭标签页 {0}", basename(tab.path))}
+                    label={t(
+                      "关闭标签页 {0}",
+                      basename(displayPath(tab.path, "")),
+                    )}
                     disabled={folderTabs.items.length === 1}
                     onClick={() => closeTab(tab.id)}
                   >
@@ -1715,8 +1925,40 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               x={tabMenu.x}
               y={tabMenu.y}
               autoFocus
-              close={() => setTabMenu(null)}
+              close={closeTabMenu}
               items={[
+                {
+                  label: t("复制标签页"),
+                  icon: <Copy size={15} />,
+                  disabled: folderTabs.items.length >= 12,
+                  action: () =>
+                    openTab(folderTabs.items[tabMenuIndex].path, true),
+                },
+                {
+                  label: t("复制目录路径"),
+                  action: () =>
+                    void saveText(folderTabs.items[tabMenuIndex].path),
+                },
+                {
+                  label: t("在右栏打开"),
+                  icon: <PanelTop className="rotate-90" size={15} />,
+                  action: () => {
+                    setRightPath(folderTabs.items[tabMenuIndex].path);
+                    setDual(true);
+                    setActivePane(1);
+                  },
+                },
+                ...[-1, 1].map((delta) => ({
+                  label: delta < 0 ? t("标签页左移") : t("标签页右移"),
+                  disabled: !folderTabs.items[tabMenuIndex + delta],
+                  action: () =>
+                    tabAction({
+                      type: "move",
+                      id: tabMenu.id,
+                      to: folderTabs.items[tabMenuIndex + delta].id,
+                    }),
+                })),
+                { separator: true, label: "" },
                 {
                   label: t("关闭标签页"),
                   disabled: folderTabs.items.length === 1,
@@ -1768,7 +2010,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               <>
                 <div className="browsers">
                   <div
-                    style={{ width: dual ? `${split}%` : "100%" }}
+                    style={{
+                      width: dual
+                        ? `clamp(208px, ${split}%, 100% - 213px)`
+                        : "100%",
+                    }}
                     className="left-browser"
                   >
                     <FileBrowser
@@ -1779,7 +2025,12 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                       onActivate={() => setActivePane(0)}
                       onSelect={setSelection}
                       onListing={peek ? refreshPeek : undefined}
-                      reveal={reveal?.parent === page.path ? reveal : null}
+                      reveal={
+                        !reveal?.right && reveal?.parent === page.path
+                          ? reveal
+                          : null
+                      }
+                      dual={dual}
                       showPreview={preview}
                       togglePreview={() => setPreview((v) => !v)}
                     />
@@ -1790,6 +2041,32 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                         className="pane-divider"
                         role="separator"
                         aria-label={t("调整双栏宽度")}
+                        aria-orientation="vertical"
+                        aria-valuemin={25}
+                        aria-valuemax={75}
+                        aria-valuenow={Math.round(split)}
+                        tabIndex={0}
+                        title={t("双击平分双栏")}
+                        onDoubleClick={() => setSplit(50)}
+                        onKeyDown={(e) => {
+                          if (
+                            !["ArrowLeft", "ArrowRight", "Home"].includes(e.key)
+                          )
+                            return;
+                          e.stopPropagation();
+                          e.preventDefault();
+                          setSplit((v) =>
+                            e.key === "Home"
+                              ? 50
+                              : Math.max(
+                                  25,
+                                  Math.min(
+                                    75,
+                                    v + (e.key === "ArrowRight" ? 5 : -5),
+                                  ),
+                                ),
+                          );
+                        }}
                         onPointerDown={(e) => {
                           e.preventDefault();
                           const parent =
@@ -1817,11 +2094,20 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                         <FileBrowser
                           path={rightPath}
                           memoryKey="right"
-                          onNavigate={setRightPath}
+                          onNavigate={(next) => {
+                            setRightPath(next);
+                            setReveal(null);
+                          }}
+                          reveal={
+                            reveal?.right && reveal.parent === rightPath
+                              ? reveal
+                              : null
+                          }
                           active={activePane === 1}
                           onActivate={() => setActivePane(1)}
                           onSelect={setSelection}
                           onListing={peek ? refreshPeek : undefined}
+                          dual={dual}
                           showPreview={preview}
                           togglePreview={() => setPreview((v) => !v)}
                         />
@@ -1832,6 +2118,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 {preview && (
                   <PreviewPane
                     entry={selection[0]}
+                    selection={selection}
+                    folder={activeFolder}
                     close={() => setPreview(false)}
                   />
                 )}
@@ -1844,6 +2132,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 initialWorkspace={page.workspace}
                 initialFolder={page.folder}
                 folder={lastFolder.current}
+              />
+            ) : page.type === "places" || page.type === "favourites" ? (
+              <PlacesPage
+                key={page.type}
+                favourites={page.type === "favourites"}
               />
             ) : page.type === "tasks" ? (
               <TaskCenter />
@@ -1864,7 +2157,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             ) : page.type === "plugins" ? (
               <PluginsPage />
             ) : page.type === "remote" ? (
-              <RemoteStoragePage />
+              <RemoteStoragePage key={remoteHome} />
             ) : page.type === "about" ? (
               <AboutPage />
             ) : page.type === "agents" ? (
@@ -1894,7 +2187,10 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             <span className="status-divider" />
             <span>FileManager {boot.version}</span>
             <div className="flex-1" />
-            <button onClick={() => setShowJobs((v) => !v)}>
+            <button
+              aria-expanded={showJobs}
+              onClick={() => setShowJobs((v) => !v)}
+            >
               {running.length ? (
                 <LoaderCircle size={12} className="spin" />
               ) : (
@@ -1910,8 +2206,13 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           </footer>
         </main>
         {showJobs && (
-          <div className="jobs-popover">
+          <div
+            className="jobs-popover"
+            role="region"
+            aria-label={t("文件操作")}
+          >
             <header>
+              <Activity size={16} />
               <strong>{t("文件操作")}</strong>
               <Button
                 onClick={() => {
@@ -1929,73 +2230,32 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               </IconButton>
             </header>
             {jobs.length ? (
-              jobs
-                .slice(-8)
-                .reverse()
+              [
+                ...running.slice().reverse(),
+                ...jobs
+                  .filter(
+                    (job) =>
+                      job.status !== "running" && job.status !== "queued",
+                  )
+                  .reverse(),
+              ]
+                .slice(0, Math.max(8, running.length))
                 .map((job) => (
-                  <div className="job-item" key={job.id}>
-                    <div>
-                      <strong>
-                        {(
-                          {
-                            operate: t("文件操作"),
-                            archive_compress: t("压缩文件"),
-                            archive_extract: t("解压文件"),
-                            clean_scan: t("扫描存储"),
-                            tidy_apply: t("整理文件"),
-                            packages: t("读取软件包"),
-                            remote_upload: t("远程上传"),
-                            remote_download: t("远程下载"),
-                            remote_transfer: t("批量远程传输"),
-                            remote_sync_preview: t("目录同步预览"),
-                          } as Record<string, string>
-                        )[job.op] || t("后台任务")}
-                      </strong>
-                      <span>
-                        {
-                          {
-                            queued: t("等待中"),
-                            running: t("进行中"),
-                            done: t("已完成"),
-                            failed: t("失败"),
-                            cancelled: t("已取消"),
-                          }[job.status]
-                        }
-                      </span>
-                      {["running", "queued"].includes(job.status) && (
-                        <IconButton
-                          label={t("取消任务")}
-                          onClick={() =>
-                            void request("job_cancel", { id: job.id })
-                          }
-                        >
-                          <X size={13} />
-                        </IconButton>
-                      )}
-                    </div>
-                    <p>
-                      {(job.error ? t(job.error) : job.current) ||
-                        t("等待操作…")}
-                      {job.status === "running" && job.bytes > 0
-                        ? ` · ${formatBytes(job.bytes)}`
-                        : ""}
-                    </p>
-                    {job.status === "running" && (
-                      <div className="job-progress">
-                        <i
-                          style={{
-                            width: job.total
-                              ? `${(job.completed / job.total) * 100}%`
-                              : "40%",
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
+                  <TaskRow
+                    key={job.id}
+                    job={job}
+                    open={expandedJob === job.id}
+                    toggle={() =>
+                      setExpandedJob((current) =>
+                        current === job.id ? undefined : job.id,
+                      )
+                    }
+                  />
                 ))
             ) : (
               <p className="muted">{t("暂无后台任务")}</p>
             )}
+            {history.error && <p className="danger-text">{history.error}</p>}
             {history.data?.items.some((item) =>
               ["running", "partial", "deferred"].includes(item.status),
             ) && (
@@ -2008,31 +2268,28 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                   .map((item) => (
                     <div className="job-item" key={item.id}>
                       <p>
+                        {item.status === "running" &&
+                          t("操作中断或仍在进行") + " · "}
                         {t(item.label)} ·{" "}
                         {new Date(item.created).toLocaleString()}
                       </p>
                       <div>
                         <Button
-                          disabled={running.length > 0}
-                          onClick={async () => {
-                            try {
-                              const result = await request<{
-                                conflicts: string[];
-                              }>("undo", { id: item.id });
-                              notify(
-                                result.conflicts.join("；") || t("已撤销"),
-                                result.conflicts.length > 0,
-                              );
-                              refreshAll();
-                            } catch (e) {
-                              notify(errorText(e), true);
-                            }
+                          disabled={
+                            running.length > 0 || undoing || history.loading
+                          }
+                          onClick={() => {
+                            setUndoing(true);
+                            void undoOperation(context, item).finally(() =>
+                              setUndoing(false),
+                            );
                           }}
                         >
                           {t("恢复")}
                         </Button>
                         {item.status === "partial" && (
                           <Button
+                            disabled={undoing || history.loading}
                             onClick={async () => {
                               try {
                                 await request("defer_undo", { id: item.id });
@@ -2053,39 +2310,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           </div>
         )}
         {showGit && git && (
-          <div className="git-popover">
-            <header>
-              <strong>{git.branch}</strong>
-              <IconButton
-                label={t("关闭 Git 状态")}
-                onClick={() => setShowGit(false)}
-              >
-                <X size={14} />
-              </IconButton>
-            </header>
-            {git.changes.length ? (
-              git.changes.map((c) => (
-                <button
-                  key={c.path}
-                  onClick={() => {
-                    setShowGit(false);
-                    navigate(
-                      {
-                        type: "folder",
-                        path: c.path.slice(0, c.path.lastIndexOf("/")),
-                      },
-                      c.path,
-                    );
-                  }}
-                >
-                  <code>{c.status}</code>
-                  <span>{c.name}</span>
-                </button>
-              ))
-            ) : (
-              <p className="muted">{t("工作目录干净")}</p>
-            )}
-          </div>
+          <GitChanges
+            git={git}
+            close={() => setShowGit(false)}
+            reveal={goToLocation}
+          />
         )}
         {shelf && <Shelf close={() => setShelf(false)} />}
         {switcher && (
@@ -2101,7 +2330,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           />
         )}
         <StartupUpdatePrompt
-          paused={!!(modal || auxModal || peek || switcher || shelf)}
+          paused={!!(modal || auxModal || peek || switcher || shelf || showGit)}
         />
         {modal}
         {auxModal}
@@ -2146,6 +2375,7 @@ function Prompt({
   }, [selectionEnd]);
   return (
     <Modal
+      icon={<TextCursorInput size={16} />}
       title={title}
       onClose={() => done(null)}
       footer={
@@ -2170,6 +2400,7 @@ function Prompt({
         <input
           ref={field}
           className="prompt-input"
+          aria-label={title}
           autoFocus
           value={value}
           onFocus={
@@ -2182,158 +2413,3 @@ function Prompt({
     </Modal>
   );
 }
-function QuickSwitcher({
-  close,
-  folder,
-}: {
-  close: () => void;
-  folder?: string;
-}) {
-  const { navigate, catalog, boot, page, open, recentFolders } =
-    useContextApp();
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState<Entry[]>([]);
-  useEffect(() => {
-    let alive = true;
-    if (query.length < 2) {
-      setSearch([]);
-      return;
-    }
-    const localValue = setTimeout(
-      () =>
-        void request<{ entries: Entry[] }>("search", {
-          query,
-          roots:
-            page.type === "workspace"
-              ? catalog.workspaces.find((w) => w.id === page.id)?.paths || []
-              : [folder || boot.home],
-          limit: 40,
-        })
-          .then((v) => {
-            if (alive) setSearch(v.entries);
-          })
-          .catch(() => {}),
-      300,
-    );
-    return () => {
-      alive = false;
-      clearTimeout(localValue);
-    };
-  }, [query, folder, boot.home, page, catalog.workspaces]);
-  const q = query.toLowerCase();
-  return (
-    <Modal title={t("快速切换")} onClose={close}>
-      <div className="switcher-search">
-        <Search size={18} />
-        <input
-          autoFocus
-          placeholder={t("搜索位置、工作空间、书签或文件…")}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <kbd>Esc</kbd>
-      </div>
-      <div className="switcher-results">
-        {recentFolders
-          .filter(
-            (path) =>
-              path.toLowerCase().includes(q) &&
-              !boot.places.some((place) => place.path === path),
-          )
-          .slice(0, 8)
-          .map((path) => (
-            <button
-              key={path}
-              onClick={() => {
-                close();
-                navigate({ type: "folder", path });
-              }}
-            >
-              <Folder size={17} />
-              <span>{basename(path) || "/"}</span>
-              <small>
-                {t("最近访问目录")} · {path}
-              </small>
-            </button>
-          ))}
-        <button
-          onClick={() => {
-            close();
-            navigate({
-              type: "search",
-              query: query.trim() || undefined,
-              folder,
-              workspace:
-                page.type === "workspace" && page.id !== "all"
-                  ? page.id
-                  : undefined,
-            });
-          }}
-        >
-          <Search size={17} />
-          <span>{t("高级搜索")}</span>
-        </button>
-        {boot.places
-          .filter((p) => p.name.toLowerCase().includes(q))
-          .map((p) => (
-            <button
-              key={p.id}
-              onClick={() => {
-                close();
-                navigate({ type: "folder", path: p.path });
-              }}
-            >
-              <Folder size={17} />
-              <span>{t(p.name)}</span>
-              <small>{p.path}</small>
-            </button>
-          ))}
-        {catalog.workspaces
-          .filter((w) => w.name.toLowerCase().includes(q))
-          .map((w) => (
-            <button
-              key={w.id}
-              onClick={() => {
-                close();
-                navigate({ type: "workspace", id: w.id });
-              }}
-            >
-              <Layers size={17} />
-              <span>{w.name}</span>
-              <small>{t("工作空间")}</small>
-            </button>
-          ))}
-        {catalog.bookmarks
-          .filter((b) => `${b.title} ${b.url}`.toLowerCase().includes(q))
-          .slice(0, 15)
-          .map((b) => (
-            <button
-              key={b.id}
-              onClick={() => {
-                close();
-                void desktop("open_url", { url: b.url });
-              }}
-            >
-              <ArrowLeftRight size={17} />
-              <span>{b.title}</span>
-              <small>{b.site}</small>
-            </button>
-          ))}
-        {search.map((e) => (
-          <button
-            key={e.path}
-            onClick={() => {
-              close();
-              open(e);
-            }}
-          >
-            <FileIcon entry={e} />
-            <span>{e.name}</span>
-            <small>{e.path}</small>
-          </button>
-        ))}
-      </div>
-    </Modal>
-  );
-}
-import { useApp as useContextApp } from "./context";

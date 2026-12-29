@@ -1,11 +1,19 @@
 import { useState } from "react";
-import { Download, Music2 } from "lucide-react";
+import { Copy, Download, Eye, Music2 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { mediaUrl, native, request } from "../api";
 import { RemoteDocument } from "./RemoteDocument";
-import { Button, ErrorState, Loading, Modal } from "../components/ui";
+import {
+  Button,
+  ErrorState,
+  IconButton,
+  Loading,
+  Modal,
+} from "../components/ui";
 import { useAsync } from "../hooks/useAsync";
+import { useApp } from "../context";
+import "../styles/transfer-dialogs.css";
 import { t } from "../i18n";
 import { formatBytes } from "../lib/files";
 import type { PreviewData } from "../lib/previews";
@@ -56,6 +64,7 @@ export function RemotePreview({
   close: () => void;
   download?: () => void;
 }) {
+  const app = useApp();
   const { data, error, loading, refresh } = useAsync(
     async (signal) => {
       const token = crypto.randomUUID();
@@ -83,8 +92,11 @@ export function RemotePreview({
     },
     [conn.id, conn.revision, conn.bucket, entry.path],
   );
+  const previewText = data?.text?.text;
   return (
     <Modal
+      wide
+      icon={<Eye size={16} />}
       title={t("预览 {0}", entry.name)}
       onClose={close}
       className="remote-preview"
@@ -94,6 +106,11 @@ export function RemotePreview({
             <Download size={15} aria-hidden="true" />
             {t("下载文件")}
           </Button>
+          {previewText && (
+            <Button onClick={() => void app.saveText(previewText)}>
+              {t("复制预览文本")}
+            </Button>
+          )}
           <span className="muted">{formatBytes(entry.size)}</span>
           {data?.warning && <span role="status">{t(data.warning)}</span>}
           <Button tone="primary" onClick={close}>
@@ -102,6 +119,15 @@ export function RemotePreview({
         </>
       }
     >
+      <div className="remote-preview-path">
+        <span title={entry.path}>{entry.path}</span>
+        <IconButton
+          label={t("复制相对路径")}
+          onClick={() => void app.saveText(entry.path)}
+        >
+          <Copy size={14} />
+        </IconButton>
+      </div>
       <div className="peek-content">
         {loading ? (
           <Loading label={t("生成预览…")} />

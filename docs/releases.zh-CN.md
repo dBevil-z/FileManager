@@ -33,9 +33,9 @@ RPM 尚未发布；对应更新适配为将来打包预留，当前不宣称 RPM
 
 ## 维护者发布步骤
 
-1. 更新 `package.json`、`src-tauri/tauri.conf.json`、两个 crate 的版本、锁文件和桌面元数据，并添加 `docs/releases/v版本.md` 中英文版本说明。
+1. 更新 `package.json`、`src-tauri/tauri.conf.json`、两个 crate 的版本、锁文件和桌面元数据，同步更新应用内日志、两种语言的 README、原生截图和更新日志，并添加 `docs/releases/v版本.md` 中英文版本说明。
 2. 运行前端、Rust/native、发布脚本测试和格式检查；执行 `python3 scripts/release.py check-version --tag v版本` 确认版本一致。
-3. 推送源码，创建并推送稳定版本标签，例如 `git tag -a v0.2.5 -m 'FileManager 0.2.5'`、`git push origin v0.2.5`。
+3. 推送源码，创建并推送稳定版本标签，例如 `git tag -a v0.3.0 -m 'FileManager 0.3.0'`、`git push origin v0.3.0`。
 4. [发布工作流](../.github/workflows/release.yml) 先执行检查，再构建 deb/AppImage/用户安装包，生成版本绑定签名、`latest.json` 与 `SHA256SUMS`。安装包齐备后才公开 Release。
 5. 下载 Release 产物，核对签名、校验和与原生启动。运行 [Linux 工作流](../.github/workflows/linux.yml) 并启用 `verify_public_update`，或将 `FILEMANAGER_UPDATE_BASELINE` 指向旧版可执行文件后运行 `cargo test -p filemanager published_release_can_upgrade_an_isolated_user_install --locked -- --ignored --nocapture`。测试覆盖公开更新源、签名下载、隔离安装和同版本检查。
 

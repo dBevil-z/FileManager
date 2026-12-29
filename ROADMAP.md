@@ -26,8 +26,11 @@ FileManager focuses on Linux desktop workflows. Items below distinguish implemen
 - [ ] Investigate WebKit memory retention. Compare folder switching on the same build and retest the ≤10 MiB PSS increase goal after 30 cycles and 60 seconds idle.
 - [ ] Test large indexes, device disconnection and search across more desktop environments.
 
-## 0.3 — Linux compatibility and distribution
+## 0.3 — Desktop workflows, Linux compatibility and distribution
 
+- [x] [File browsing](docs/file-tools.md#file-browser) with tab reordering, multi-file preview and an expanded Ctrl+K quick switcher (0.3.0).
+- [x] [Advanced Search](docs/file-tools.md#advanced-search) shortcuts and result filters, workspace layouts that follow relocated folders and [pinned remote folders](docs/remote-storage.md#connections-and-pinned-folders) (0.3.0).
+- [x] [APT dependency details and selective package export](docs/file-tools.md#packages), grouped duplicate review in Smart Clean, task details and a list of files and folders to review before emptying Trash (0.3.0).
 - [ ] Establish and document the minimum glibc/WebKitGTK build baseline.
 - [ ] Expand Ubuntu/Debian package and AppImage installation checks.
 - [ ] Build and verify RPM packages on Fedora/openSUSE, including dependencies, SELinux, and portals.

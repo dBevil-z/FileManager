@@ -1,3 +1,6 @@
+import { shortcutDefaults } from "../lib/shortcuts";
+import "../styles/file-actions-menu.css";
+import { addFavourites, removeFavourites } from "../lib/favourites";
 import { useViewState } from "../hooks/useViewState";
 import { useViewScroll } from "../hooks/useViewScroll";
 import { smoothWheel } from "../lib/smooth-wheel";
@@ -12,6 +15,19 @@ import {
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  Mail,
+  Smartphone,
+  ClipboardCopy,
+  CopyPlus,
+  FolderInput,
+  FolderSymlink,
+  FilePen,
+  Send,
+  Share2,
+  RefreshCw,
+  Puzzle,
+  AppWindow,
+  FolderSearch,
   Grid2X2,
   List,
   Columns3,
@@ -51,26 +67,28 @@ import {
 import { request, desktop, native, errorText } from "../api";
 import { useApp } from "../context";
 import { useFolderRows } from "../hooks/useFolderRows";
+import "../styles/file-list.css";
+import "../styles/file-dialogs.css";
+import { useDirectoryListing } from "../hooks/useDirectoryListing";
 import { useAsync } from "../hooks/useAsync";
 import type { Directory, Entry } from "../types";
-import {
-  appendDirectoryPage,
-  directoryOffset,
-  DIRECTORY_PAGE_SIZE,
-} from "../lib/directory-pages";
+import { directoryOffset } from "../lib/directory-pages";
 import {
   basename,
+  displayPath as readablePath,
   formatBytes,
   isFolder,
+  kindColors,
   kindLabel,
+  normalizePath,
   shortDate,
 } from "../lib/files";
-import { FileIcon, SymbolGrid } from "./FileIcon";
+import { FileIcon, GlassFolder, SymbolGrid } from "./FileIcon";
 import { BatchToolsDialog } from "./BatchToolsDialog";
 import { TidyRules } from "./TidyRules";
 import { NewFileDialog, templates } from "./NewFileDialog";
 import { DirectoryUsage } from "./DirectoryUsage";
-import { Breadcrumbs } from "./Breadcrumbs";
+
 import { ArchiveDialog, canExtract } from "./ArchiveDialog";
 import {
   Badge,
@@ -105,12 +123,26 @@ const FileItemContent = memo(function FileItemContent({
       </div>
       {icons ? (
         <div className="file-subtitle">
-          {isFolder(entry) ? kindLabel(entry) : formatBytes(entry.size)}
+          {isFolder(entry)
+            ? shortDate(entry.modified)
+            : formatBytes(entry.size)}
         </div>
       ) : (
         <>
-          <span className="file-date">{shortDate(entry.modified)}</span>
-          <span className="file-kind">{kindLabel(entry)}</span>
+          <span
+            className="file-date"
+            title={
+              entry.modified
+                ? new Date(entry.modified * 1000).toLocaleString(getLocale())
+                : undefined
+            }
+          >
+            {shortDate(entry.modified)}
+          </span>
+          <span className="file-kind">
+            <i style={{ background: kindColors[entry.kind] }} />
+            {kindLabel(entry)}
+          </span>
           <span className="file-size">{formatBytes(entry.size)}</span>
         </>
       )}
@@ -126,6 +158,7 @@ type BrowserProps = {
   onSelect: (entries: Entry[]) => void;
   onListing?: (entries: Entry[]) => void;
   reveal?: { path: string; at: number } | null;
+  dual?: boolean;
   showPreview: boolean;
   togglePreview: () => void;
 };
@@ -143,6 +176,7 @@ export function FileBrowser({
   onSelect,
   onListing,
   reveal,
+  dual,
   showPreview,
   togglePreview,
 }: BrowserProps) {
@@ -168,18 +202,40 @@ export function FileBrowser({
     scope + ":sort",
     () => localStorage.getItem("filemanager-browser-sort") || "name",
   );
+  const [descending, setDescending] = useViewState(
+    scope + ":descending",
+    () => {
+      const stored = localStorage.getItem("filemanager-browser-descending");
+      return stored === null ||
+        sort !== localStorage.getItem("filemanager-browser-sort")
+        ? sort === "size" || sort === "modified"
+        : stored === "true";
+    },
+  );
+  function changeSort(key: string) {
+    setDescending(
+      key === sort ? !descending : key === "modified" || key === "size",
+    );
+    setSort(key);
+  }
   const [group, setGroup] = useViewState(
     scope + ":group",
     () => localStorage.getItem("filemanager-browser-group") || "none",
   );
+  const groups = [
+    ["none", t("不分组")],
+    ["type", t("按种类分组")],
+    ["date", t("按日期分组")],
+  ];
   const locale = getLocale();
   useEffect(() => {
     if (!active) return;
     localStorage.setItem("filemanager-browser-hidden", String(hidden));
     localStorage.setItem("filemanager-browser-size", size);
     localStorage.setItem("filemanager-browser-sort", sort);
+    localStorage.setItem("filemanager-browser-descending", String(descending));
     localStorage.setItem("filemanager-browser-group", group);
-  }, [active, hidden, size, sort, group]);
+  }, [active, hidden, size, sort, descending, group]);
   const [selected, storeSelected] = useViewState<string[]>(
     scope + ":selected",
     [],
@@ -200,10 +256,9 @@ export function FileBrowser({
       return next;
     });
   }, []);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [pageError, setPageError] = useState("");
   const [revealReady, setRevealReady] = useState<number | null>(null);
   const [menu, setMenu] = useState<{
+    heading?: string;
     x: number;
     y: number;
     items: MenuItem[];
@@ -223,16 +278,8 @@ export function FileBrowser({
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
   const stamp = useRef("");
-  const load = useAsync<Directory>(
-    () =>
-      request<Directory>("list_directory", {
-        path,
-        show_hidden: hidden,
-        limit: DIRECTORY_PAGE_SIZE,
-        paged: true,
-      }).then((value) => ({ ...value, show_hidden: hidden })),
-    [path, hidden, app.refresh],
-  );
+  const load = useDirectoryListing(path, hidden, app.refresh);
+  const { pageError, loadingMore } = load;
   useEffect(() => {
     if (active && load.data?.path === path)
       app.rememberFolder(path, load.data.display_path);
@@ -275,32 +322,18 @@ export function FileBrowser({
       directoryOffset(current) >= current.total
     )
       return;
-    let alive = true;
-    void request<Directory>("list_directory", {
-      path,
-      show_hidden: hidden,
-      snapshot: current.snapshot,
-      offset: directoryOffset(current),
-      limit: DIRECTORY_PAGE_SIZE,
-      paged: true,
-    })
-      .then((next) => {
-        if (alive)
-          load.setData((value) => appendDirectoryPage(value, current, next));
-      })
-      .catch((e) => {
-        if (alive) {
-          setPageError(t(errorText(e)));
-          app.notify(t(errorText(e)), true);
-        }
-      });
-    return () => {
-      alive = false;
-    };
+    void load.loadMore();
   }, [reveal, revealReady, active, load.loading, load.data, path, hidden]);
   useViewScroll(
     scroll,
-    viewKey(scope, view, size, sort, group, String(hidden)),
+    viewKey(
+      scope,
+      view,
+      size,
+      descending ? sort + "-desc" : sort,
+      group,
+      String(hidden),
+    ),
     load.data?.path === path,
     undefined,
     Boolean(reveal),
@@ -379,7 +412,17 @@ export function FileBrowser({
     branches,
     read,
     collapse,
-  } = useFolderRows(load.data, view, columns, hidden, filter, sort, group);
+    compare,
+  } = useFolderRows(
+    load.data,
+    view,
+    columns,
+    hidden,
+    filter,
+    sort,
+    group,
+    descending,
+  );
   const { parents, entryIndexes } = useMemo(() => {
     const entryIndexes = new Map(entries.map((e, i) => [e.path, i]));
     if (view !== "columns") return { parents: treeParents, entryIndexes };
@@ -410,6 +453,22 @@ export function FileBrowser({
     );
   }
   const selectedPaths = useMemo(() => new Set(selected), [selected]);
+  const allSelected =
+    view === "list" &&
+    entries.length > 0 &&
+    entries.every((e) => parents.has(e.path) || selectedPaths.has(e.path));
+  function invertSelection() {
+    const cursor = selected.at(-1) ?? anchor;
+    const parent = parents.get(cursor);
+    setSelected(
+      entriesFor(cursor)
+        .filter(
+          (e) => parents.get(e.path) === parent && !selectedPaths.has(e.path),
+        )
+        .map((e) => e.path),
+    );
+    setAnchor(cursor);
+  }
   function setSelected(update: React.SetStateAction<string[]>) {
     rangeEnd.current = "";
     storeSelected((old) => {
@@ -426,6 +485,11 @@ export function FileBrowser({
     });
   }
   const selection = useMemo(() => {
+    if (!selected.length) return [];
+    if (selected.length === 1) {
+      const index = entryIndexes.get(selected[0]);
+      return index === undefined ? [] : [entriesFor(selected[0])[index]];
+    }
     const matched = new Map<string, Entry>();
     for (const list of view === "columns"
       ? [entries, ...columnEntries.values()]
@@ -433,10 +497,10 @@ export function FileBrowser({
       for (const e of list)
         if (selectedPaths.has(e.path)) matched.set(e.path, e);
     return [...matched.values()];
-  }, [entries, selectedPaths, columnEntries, view]);
+  }, [entries, selected, selectedPaths, columnEntries, view, entryIndexes]);
   useEffect(() => {
     if (active) onSelect(selection);
-  }, [selection, active]);
+  }, [selection, active, scope, app.page, onSelect]);
   useEffect(() => {
     if (active && load.data?.path === path) onListing?.(activeEntries);
   }, [active, load.data, path, activeEntries, onListing]);
@@ -504,12 +568,12 @@ export function FileBrowser({
     }
   };
   const open = (e: Entry) => (isFolder(e) ? onNavigate(e.path) : app.open(e));
-  async function newFolder() {
+  async function newFolder(parent = path) {
     const name = await app.prompt(t("新建文件夹"), t("未命名文件夹"));
     if (name) {
       try {
         const result = await request<{ entry: Entry }>("create_folder", {
-          parent: path,
+          parent,
           name,
         });
         app.refreshAll();
@@ -519,11 +583,11 @@ export function FileBrowser({
       }
     }
   }
-  function newFile(template = newTemplates[0]?.id) {
+  function newFile(template = newTemplates[0]?.id, directory = path) {
     if (!template) return;
     app.showModal(
       <NewFileDialog
-        directory={path}
+        directory={directory}
         initialTemplate={template}
         close={() => app.showModal(null)}
         created={(entry) => setSelected([entry.path])}
@@ -616,11 +680,11 @@ export function FileBrowser({
   }
   async function trash() {
     if (!selection.length) return;
-    await app.operate(
+    const queued = await app.operate(
       "trash",
       selection.map((entry) => entry.path),
     );
-    setSelected([]);
+    if (queued) setSelected((current) => (current === selected ? [] : current));
   }
   async function undo() {
     try {
@@ -642,6 +706,12 @@ export function FileBrowser({
   }
   const commands = {
     newFolder,
+    up: () => {
+      if (load.data?.path === path && load.data.parent)
+        onNavigate(load.data.parent);
+      else if (!path.startsWith("fileos:bytes:"))
+        onNavigate(path.slice(0, path.lastIndexOf("/")) || "/");
+    },
     copy,
     paste,
     rename,
@@ -656,6 +726,7 @@ export function FileBrowser({
     if (!active) return;
     const action = (e: Event) => {
       const name = (e as CustomEvent<string>).detail;
+      if (name === "up") actions.current.up();
       if (name === "new") void actions.current.newFolder();
       if (name === "copy") void actions.current.copy("copy");
       if (name === "cut") void actions.current.copy("move");
@@ -673,10 +744,17 @@ export function FileBrowser({
   useEffect(() => {
     if (!active) return;
     const key = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
       if (
         (event.target as HTMLElement).closest(
-          'input,textarea,[contenteditable="true"],.modal,.peek-backdrop,[role="menu"]',
+          'input,textarea,[contenteditable="true"],.modal,.peek-backdrop,[role="menu"],.sidebar,.preview-pane,.jobs-popover,.app-status,.shelf-window',
         )
+      )
+        return;
+      if (
+        event.defaultPrevented ||
+        document.querySelector(".modal,.peek-backdrop,[role=menu]") ||
+        (event.target as HTMLElement).closest("select")
       )
         return;
       if (
@@ -685,14 +763,39 @@ export function FileBrowser({
       )
         return;
       const ctrl = event.ctrlKey || event.metaKey;
-      if (ctrl && ["a", "f", "h"].includes(event.key.toLowerCase())) {
+      if (
+        !ctrl &&
+        (event.target as HTMLElement).closest(".folder-tabs,.path-bar")
+      )
+        return;
+      if (
+        !event.defaultPrevented &&
+        (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+      ) {
+        context(
+          event,
+          selection.find((e) => e.path === selected.at(-1)) ?? selection[0],
+        );
+        return;
+      }
+      if (
+        ctrl &&
+        !event.altKey &&
+        ["a", "f", "h", "i"].includes(event.key.toLowerCase())
+      ) {
         event.preventDefault();
         switch (event.key.toLowerCase()) {
           case "a":
             setSelected(activeEntries.map((e) => e.path));
             break;
+          case "i":
+            invertSelection();
+            break;
           case "f":
             setFocusSearch(true);
+            container.current
+              ?.querySelector<HTMLInputElement>(".browser-filter input")
+              ?.select();
             break;
           case "h":
             setHidden((v) => !v);
@@ -796,18 +899,31 @@ export function FileBrowser({
     virtualized,
     scrollToEntry,
   ]);
-  function favourite(folder: string, name: string) {
-    void app
-      .updateCatalog((v) => ({
-        ...v,
-        favourites: [
-          ...v.favourites.filter((f) => f.path !== folder),
-          { id: crypto.randomUUID(), name, path: folder },
-        ],
-      }))
-      .catch((e) => app.notify(String(e), true));
+  function favouriteItem(folder: string): MenuItem {
+    const target = normalizePath(folder, app.boot.home);
+    const pinned = app.catalog.favourites.find(
+      (p) => normalizePath(p.path, app.boot.home) === target,
+    );
+    return {
+      label: pinned ? t("移除收藏") : t("加入收藏"),
+      icon: <Star size={15} />,
+      action: () =>
+        void (pinned
+          ? removeFavourites(app, [pinned.id])
+          : addFavourites(app, [folder])),
+    };
   }
-  function context(event: React.MouseEvent, entry?: Entry) {
+  const menuTrigger = useRef<HTMLElement | null>(null);
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    menuTrigger.current?.focus({ preventScroll: true });
+    menuTrigger.current = null;
+  }, []);
+  useEffect(() => {
+    setMenu(null);
+    menuTrigger.current = null;
+  }, [path, view, app.refresh, load.data]);
+  function context(event: React.MouseEvent | KeyboardEvent, entry?: Entry) {
     event.preventDefault();
     event.stopPropagation();
     onActivate();
@@ -816,42 +932,162 @@ export function FileBrowser({
         ? selection
         : [entry]
       : [];
-    if (!entry) setSelected([]);
-    if (entry && !selectedPaths.has(entry.path)) setSelected([entry.path]);
+    if (!entry) {
+      setSelected([]);
+      setAnchor("");
+    }
+    if (entry && !selectedPaths.has(entry.path)) {
+      setSelected([entry.path]);
+      setAnchor(entry.path);
+    }
     const paths = items.map((e) => e.path);
-    const target = entry || items[0];
-    const directory = (target && parents.get(target.path)) || path;
+    const target = entry;
+    const origin = event.target as HTMLElement;
+    const directory =
+      (target
+        ? parents.get(target.path)
+        : origin.closest<HTMLElement>(
+            ".column-list,.tree-status,.file-row[data-drop-path]",
+          )?.dataset.dropPath) || path;
+    const shortcut = (key: string) =>
+      (app.settings.shortcuts[key] || shortcutDefaults[key])
+        .replace("Control", "Ctrl")
+        .replaceAll("+", " ");
+    async function sendTo(kind: "copy" | "move" | "symlink") {
+      const [dest] = await app.pickFiles({
+        directories: true,
+        initial: directory,
+      });
+      if (dest) await app.operate(kind, paths, dest);
+    }
+    const terminal: MenuItem = {
+      label: t("在终端打开"),
+      icon: <Terminal size={15} />,
+      action: () =>
+        void desktop("terminal", {
+          path: target?.path ?? directory,
+          app: app.settings.terminal,
+        }).catch((e) => app.notify(errorText(e), true)),
+    };
+    const copyPath: MenuItem = {
+      label: t("复制路径"),
+      icon: <Link2 size={15} />,
+      action: () => void app.saveText(target ? paths.join("\n") : directory),
+    };
+    const pasteItem: MenuItem = {
+      label: t("粘贴"),
+      icon: <ClipboardPaste size={15} />,
+      key: shortcut("paste"),
+      quick: !!target,
+      action: () => void paste(directory),
+    };
     const menuItems: MenuItem[] = target
       ? [
+          {
+            label: t("复制"),
+            icon: <Copy size={15} />,
+            quick: true,
+            key: shortcut("copy"),
+            action: () => void copy("copy", paths),
+          },
+          {
+            label: t("剪切"),
+            icon: <Scissors size={15} />,
+            quick: true,
+            key: shortcut("cut"),
+            action: () => void copy("move", paths),
+          },
+          pasteItem,
+          {
+            label: t("重新命名…"),
+            icon: <Pencil size={15} />,
+            quick: true,
+            key: shortcut("rename"),
+            action: () => void rename(items),
+          },
           {
             label: t("打开"),
             icon: <ExternalLink size={15} />,
             action: () => open(target),
           },
-          {
-            label: t("在新标签页打开"),
-            disabled: !isFolder(target),
-            action: () => app.openTab(target.path),
-          },
+          ...(isFolder(target)
+            ? [
+                {
+                  label: t("在新标签页打开"),
+                  icon: <FolderOpen size={15} />,
+                  action: () => app.openTab(target.path),
+                },
+              ]
+            : []),
           {
             label: t("快速预览"),
             icon: <Eye size={15} />,
-            key: "Space",
+            key: shortcut("peek"),
             action: () => app.peek(target, entriesFor(target.path)),
           },
           {
-            label: t("选择应用打开…"),
+            label: t("更多打开方式"),
+            icon: <AppWindow size={15} />,
+            children: [
+              {
+                label: t("选择应用打开…"),
+                icon: <ExternalLink size={15} />,
+                action: () =>
+                  void desktop("open_with", { path: target.path }).catch((e) =>
+                    app.notify(errorText(e), true),
+                  ),
+              },
+              {
+                label: t("在 Dolphin 中显示"),
+                icon: <FolderOpen size={15} />,
+                action: () =>
+                  void desktop("reveal", { path: target.path }).catch((e) =>
+                    app.notify(errorText(e), true),
+                  ),
+              },
+              terminal,
+              {
+                label: t("在编辑器打开"),
+                icon: <Code2 size={15} />,
+                action: () =>
+                  void desktop("editor", {
+                    path: target.path,
+                    app: app.settings.editor,
+                  }).catch((e) => app.notify(errorText(e), true)),
+              },
+            ],
+          },
+          { separator: true, label: "" },
+          copyPath,
+          {
+            label: t("复制文件名"),
+            icon: <ClipboardCopy size={15} />,
             action: () =>
-              void desktop("open_with", { path: target.path }).catch((e) =>
-                app.notify(String(e), true),
-              ),
+              void app.saveText(items.map((e) => e.name).join("\n")),
           },
           {
-            label: t("在 Dolphin 中显示"),
-            action: () =>
-              void desktop("reveal", { path: target.path }).catch((e) =>
-                app.notify(String(e), true),
-              ),
+            label: t("复制到…"),
+            icon: <CopyPlus size={15} />,
+            action: () => void sendTo("copy"),
+          },
+          {
+            label: t("移动到…"),
+            icon: <FolderInput size={15} />,
+            action: () => void sendTo("move"),
+          },
+          ...(isFolder(target) && items.length === 1
+            ? [
+                {
+                  label: t("粘贴到此文件夹"),
+                  icon: <ClipboardPaste size={15} />,
+                  action: () => void paste(target.path),
+                },
+              ]
+            : []),
+          {
+            label: t("制作副本"),
+            icon: <FilePen size={15} />,
+            action: () => void app.operate("duplicate", paths),
           },
           { separator: true, label: "" },
           {
@@ -884,40 +1120,6 @@ export function FileBrowser({
                 },
               ]
             : []),
-          { separator: true, label: "" },
-          {
-            label: t("复制"),
-            icon: <Copy size={15} />,
-            key: "Ctrl C",
-            action: () => void copy("copy", paths),
-          },
-          {
-            label: t("剪切"),
-            icon: <Scissors size={15} />,
-            key: "Ctrl X",
-            action: () => void copy("move", paths),
-          },
-          {
-            label: t("粘贴"),
-            icon: <ClipboardPaste size={15} />,
-            key: "Ctrl V",
-            action: () => void paste(directory),
-          },
-          {
-            label: t("创建符号链接…"),
-            action: async () => {
-              const directories = await app.pickFiles({ directories: true });
-              if (directories[0])
-                await app.operate("symlink", paths, directories[0]);
-            },
-          },
-          {
-            label: t("分享…"),
-            action: () =>
-              app.showModal(
-                <Share entry={target} close={() => app.showModal(null)} />,
-              ),
-          },
           ...(items.length &&
           items.every(
             (entry) =>
@@ -946,28 +1148,9 @@ export function FileBrowser({
                 },
               ]
             : []),
-          {
-            label: t("制作副本"),
-            action: () => void app.operate("duplicate", paths),
-          },
-          {
-            label: t("复制路径"),
-            icon: <Link2 size={15} />,
-            action: () => void app.saveText(paths.join("\n")),
-          },
-          {
-            label: t("重新命名…"),
-            icon: <Pencil size={15} />,
-            key: "F2",
-            action: () => void rename(items),
-          },
           ...(isFolder(target)
             ? [
-                {
-                  label: t("加入收藏"),
-                  icon: <Star size={15} />,
-                  action: () => favourite(target.path, target.name),
-                },
+                favouriteItem(target.path),
                 {
                   label: t("颜色与符号…"),
                   icon: <Palette size={15} />,
@@ -982,39 +1165,34 @@ export function FileBrowser({
               ]
             : []),
           {
-            label: t("添加到 Holding"),
-            icon: <Layers size={15} />,
-            action: () =>
-              void app.updateCatalog((v) => ({
-                ...v,
-                holding: [...new Set([...v.holding, ...paths])],
-              })),
-          },
-          {
-            label: t("在终端打开"),
-            icon: <Terminal size={15} />,
-            action: () =>
-              void desktop("terminal", {
-                path: target.path,
-                app: app.settings.terminal,
-              }).catch((e) => app.notify(String(e), true)),
-          },
-          {
-            label: t("在编辑器打开"),
-            icon: <Code2 size={15} />,
-            action: () =>
-              void desktop("editor", {
-                path: target.path,
-                app: app.settings.editor,
-              }).catch((e) => app.notify(String(e), true)),
-          },
-          { separator: true, label: "" },
-          {
-            label: t("移到回收站"),
-            icon: <Trash2 size={15} />,
-            key: "Delete",
-            danger: true,
-            action: () => void app.operate("trash", paths),
+            label: t("发送与链接"),
+            icon: <Send size={15} />,
+            children: [
+              {
+                label: t("分享…"),
+                icon: <Share2 size={15} />,
+                action: () =>
+                  app.showModal(
+                    <Share entry={target} close={() => app.showModal(null)} />,
+                  ),
+              },
+              {
+                label: t("创建符号链接…"),
+                icon: <FolderSymlink size={15} />,
+                action: () => void sendTo("symlink"),
+              },
+              {
+                label: t("添加到 Holding"),
+                icon: <Layers size={15} />,
+                action: () =>
+                  void app
+                    .updateCatalog((v) => ({
+                      ...v,
+                      holding: [...new Set([...v.holding, ...paths])],
+                    }))
+                    .catch(() => {}),
+              },
+            ],
           },
         ]
       : [
@@ -1025,48 +1203,44 @@ export function FileBrowser({
               {
                 label: t("文件夹"),
                 icon: <FolderPlus size={15} />,
-                key: "Ctrl N",
-                action: () => void newFolder(),
+                key: shortcut("new"),
+                action: () => void newFolder(directory),
               },
               { separator: true, label: "" },
               ...newTemplates.map((template) => ({
                 label: t(template.label),
                 icon: template.icon,
-                action: () => newFile(template.id),
+                action: () => newFile(template.id, directory),
               })),
             ],
           },
-          {
-            label: t("加入收藏"),
-            icon: <Star size={15} />,
-            action: () =>
-              favourite(path, basename(load.data?.display_path || path) || "/"),
-          },
-          {
-            label: t("复制路径"),
-            icon: <Link2 size={15} />,
-            action: () => void app.saveText(path),
-          },
-          {
-            label: t("粘贴"),
-            icon: <ClipboardPaste size={15} />,
-            action: () => void paste(path),
-          },
+          pasteItem,
           {
             label: t("撤销上次操作"),
             icon: <RotateCcw size={15} />,
+            key: shortcut("undo"),
             action: () => void undo(),
+          },
+          { separator: true, label: "" },
+          favouriteItem(directory),
+          copyPath,
+          {
+            label: t("在此目录搜索"),
+            icon: <FolderSearch size={15} />,
+            action: () => app.navigate({ type: "search", folder: directory }),
+          },
+          terminal,
+          { separator: true, label: "" },
+          {
+            label: t("刷新列表"),
+            icon: <RefreshCw size={15} />,
+            action: () => app.refreshAll(),
           },
           {
             label: hidden ? t("隐藏点文件") : t("显示隐藏文件"),
             icon: hidden ? <EyeOff size={15} /> : <Eye size={15} />,
+            key: "Ctrl H",
             action: () => setHidden((v) => !v),
-          },
-          {
-            label: t("在终端打开"),
-            icon: <Terminal size={15} />,
-            action: () =>
-              void desktop("terminal", { path, app: app.settings.terminal }),
           },
         ];
     const extensions = app.plugins.filter(
@@ -1077,14 +1251,47 @@ export function FileBrowser({
         { label: "", separator: true },
         ...extensions.map((p) => ({
           label: t("插件 · {0}", p.manifest.name),
+          icon: <Puzzle size={15} />,
           action: () => app.runPlugin(p.manifest.id, paths, directory),
         })),
       );
     menuItems.push({
       label: t("管理插件…"),
+      icon: <Puzzle size={15} />,
       action: () => app.navigate({ type: "plugins" }),
     });
-    setMenu({ x: event.clientX, y: event.clientY, items: menuItems });
+    if (target)
+      menuItems.push(
+        { label: "", separator: true },
+        {
+          label: t("移到回收站"),
+          icon: <Trash2 size={15} />,
+          key: shortcut("trash"),
+          danger: true,
+          action: () => void app.operate("trash", paths),
+        },
+      );
+    const trigger =
+      event instanceof KeyboardEvent
+        ? [
+            ...(container.current?.querySelectorAll<HTMLElement>(
+              "[data-path]",
+            ) ?? []),
+          ].find((row) => row.dataset.path === target?.path)
+        : origin.closest<HTMLElement>("[data-path]");
+    menuTrigger.current = trigger ?? container.current;
+    const position = menuTrigger.current?.getBoundingClientRect();
+    const keyboard =
+      event instanceof KeyboardEvent || (!event.clientX && !event.clientY);
+    setMenu({
+      x: keyboard ? (position?.left ?? 0) + 16 : event.clientX,
+      y: keyboard ? (position?.top ?? 0) + 24 : event.clientY,
+      heading:
+        items.length > 1
+          ? t("已选择 {0} 项", items.length)
+          : (target?.name ?? readablePath(directory, app.boot.home)),
+      items: menuItems,
+    });
   }
   const revealed = useRef(0);
   useEffect(() => {
@@ -1133,8 +1340,10 @@ export function FileBrowser({
     index: number,
     style?: React.CSSProperties,
   ) => {
-    const indent =
-      Math.min(row.depth ?? 0, Math.max(1, Math.floor(width / 48))) * 18;
+    const indent = Math.min(
+      (row.depth ?? 0) * 18,
+      Math.max(0, width * 0.24 - 25),
+    );
     if (row.status) {
       const key = row.status;
       const branch = branches.get(key)!;
@@ -1167,9 +1376,11 @@ export function FileBrowser({
     const layout = row.depth ? "list" : view;
     const rowParent =
       row.depth && row.entries ? parents.get(row.entries[0].path) : undefined;
+    let selectedAncestor = rowParent;
+    while (selectedAncestor && !selectedPaths.has(selectedAncestor))
+      selectedAncestor = parents.get(selectedAncestor);
     return row.heading ? (
       <div key={`h-${index}`} className="file-group-title" style={style}>
-        <ChevronDown size={12} />
         <span>{row.heading}</span>
         <span>{row.count}</span>
       </div>
@@ -1195,7 +1406,7 @@ export function FileBrowser({
             data-path={entry.path}
             data-drop-path={isFolder(entry) ? entry.path : undefined}
             data-index={entryIndexes.get(entry.path)}
-            style={layout === "list" ? { paddingLeft: indent + 30 } : undefined}
+            style={layout === "list" ? { paddingLeft: indent + 50 } : undefined}
             className={`file-item ${layout} ${selectedPaths.has(entry.path) ? "selected" : ""} size-${size}`}
             onClick={(e) => select(entry, e)}
             onDoubleClick={() => open(entry)}
@@ -1224,7 +1435,7 @@ export function FileBrowser({
                   entry.name,
                 )}
                 className="tree-toggle"
-                style={layout === "list" ? { left: indent + 4 } : undefined}
+                style={layout === "list" ? { left: indent + 26 } : undefined}
                 aria-expanded={branches.has(entry.path)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={(event) => {
@@ -1245,6 +1456,26 @@ export function FileBrowser({
               entry={entry}
               icons={layout === "icons"}
             />
+            <input
+              className="file-check"
+              type="checkbox"
+              disabled={!!selectedAncestor}
+              title={
+                selectedAncestor ? t("已选中上级目录，请先取消选择") : undefined
+              }
+              checked={selectedPaths.has(entry.path)}
+              aria-label={t("选择 {0}", entry.name)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onChange={(e) =>
+                select(entry, {
+                  ctrlKey: true,
+                  metaKey: false,
+                  shiftKey: (e.nativeEvent as MouseEvent).shiftKey,
+                })
+              }
+            />
           </div>
         ))}
       </div>
@@ -1253,9 +1484,24 @@ export function FileBrowser({
   return (
     <section
       className={`browser-pane ${active ? "active-pane" : ""}`}
+      data-columns={
+        width < 330
+          ? "name"
+          : width < 510
+            ? "size"
+            : width < 660
+              ? "date"
+              : "all"
+      }
       data-drop-path={path}
       ref={container}
+      tabIndex={-1}
+      onContextMenu={(event) => {
+        if ((event.target as HTMLElement).closest(".column-list"))
+          context(event);
+      }}
       onPointerDown={onActivate}
+      onFocus={onActivate}
       onDragOver={(e) => {
         e.preventDefault();
         if (native) return;
@@ -1263,7 +1509,20 @@ export function FileBrowser({
       }}
       onDrop={(e) => void drop(e)}
     >
-      <div className="browser-tools">
+      {dual && (
+        <button
+          className="pane-location"
+          title={path}
+          onClick={() => {
+            onActivate();
+          }}
+        >
+          <FolderOpen size={14} />
+          <span>{readablePath(path, app.boot.home)}</span>
+          {active && <Check size={14} />}
+        </button>
+      )}
+      <div className="browser-tools" role="group" aria-label={t("文件工具栏")}>
         <div className="segmented">
           {(
             [
@@ -1276,6 +1535,7 @@ export function FileBrowser({
               key={value}
               label={label}
               active={view === value}
+              aria-pressed={view === value}
               onClick={() => {
                 setView(value);
                 localStorage.setItem("filemanager-view", value);
@@ -1285,99 +1545,219 @@ export function FileBrowser({
             </IconButton>
           ))}
         </div>
-        <span className="toolbar-separator" />
-        <IconButton
-          label={t("新建文件…")}
-          disabled={!newTemplates.length}
-          onClick={() => newFile()}
-        >
-          <FilePlus2 size={16} />
-        </IconButton>
-        <IconButton
-          label={t("新建文件夹 (Ctrl N)")}
-          onClick={() => void newFolder()}
-        >
-          <FolderPlus size={16} />
-        </IconButton>
+        {width >= 420 && (
+          <>
+            <span className="toolbar-separator" />
+            <IconButton
+              className="create-folder"
+              label={
+                app.settings.shortcuts.new
+                  ? t("新建文件夹") +
+                    " (" +
+                    app.settings.shortcuts.new.replace("Control", "Ctrl") +
+                    ")"
+                  : t("新建文件夹 (Ctrl N)")
+              }
+              onClick={() => void newFolder()}
+            >
+              <FolderPlus size={16} />
+              {width >= 790 && <span>{t("新建文件夹")}</span>}
+            </IconButton>
+            <IconButton
+              label={t("新建文件…")}
+              disabled={!newTemplates.length}
+              onClick={() => newFile()}
+            >
+              <FilePlus2 size={16} />
+            </IconButton>
+            <IconButton
+              label={t("粘贴到当前目录")}
+              onClick={() => void paste(path)}
+            >
+              <ClipboardPaste size={16} />
+            </IconButton>
+          </>
+        )}
+        {width >= 610 && selection.length > 0 && (
+          <>
+            <span className="toolbar-separator" />
+            <IconButton
+              label={t("复制所选项")}
+              onClick={() => void copy("copy")}
+            >
+              <Copy size={15} />
+            </IconButton>
+            <IconButton
+              label={t("剪切所选项")}
+              onClick={() => void copy("move")}
+            >
+              <Scissors size={15} />
+            </IconButton>
+            <IconButton label={t("重命名所选项")} onClick={() => void rename()}>
+              <Pencil size={15} />
+            </IconButton>
+            <IconButton
+              label={t("移除所选项到回收站")}
+              onClick={() => void trash()}
+            >
+              <Trash2 size={15} />
+            </IconButton>
+          </>
+        )}
         <div className="flex-1" />
-        <IconButton
-          label={t("目录容量与整理")}
-          active={insights}
-          onClick={() => setInsights((v) => !v)}
-        >
-          <SlidersHorizontal size={16} />
-        </IconButton>
-        <Select
-          value={group}
-          onChange={(e) => setGroup(e.target.value)}
-          aria-label={t("分组")}
-        >
-          <option value="none">{t("不分组")}</option>
-          <option value="type">{t("按种类分组")}</option>
-          <option value="date">{t("按日期分组")}</option>
-        </Select>
+        {width >= 420 && (
+          <IconButton
+            label={t("目录容量与整理")}
+            active={insights}
+            onClick={() => setInsights((v) => !v)}
+          >
+            <SlidersHorizontal size={16} />
+          </IconButton>
+        )}
+        {width >= 540 && view !== "columns" && (
+          <Select
+            value={group}
+            onChange={(e) => setGroup(e.target.value)}
+            aria-label={t("分组")}
+          >
+            {groups.map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </Select>
+        )}
         <IconButton
           label={t("排序与显示")}
-          onClick={(e) =>
+          onClick={(event) => {
+            menuTrigger.current = event.currentTarget;
+            const rect = event.currentTarget.getBoundingClientRect();
             setMenu({
-              x: e.clientX - 170,
-              y: e.clientY + 20,
+              x: rect.right - 180,
+              y: rect.bottom + 4,
               items: [
-                { label: t("按名称排序"), action: () => setSort("name") },
-                {
-                  label: t("按修改日期排序"),
-                  action: () => setSort("modified"),
-                },
-                { label: t("按大小排序"), action: () => setSort("size") },
-                { separator: true, label: "" },
-                ...["small", "medium", "large"].map((v, i) => ({
-                  label: t(
-                    "{0}{1}",
-                    size === v ? "✓ " : "",
-                    [t("小图标"), t("中图标"), t("大图标")][i],
-                  ),
-                  action: () => setSize(v),
+                ...(width < 420
+                  ? [
+                      {
+                        label: t("新建文件夹"),
+                        icon: <FolderPlus size={15} />,
+                        action: () => void newFolder(),
+                      },
+                      {
+                        label: t("新建文件…"),
+                        icon: <FilePlus2 size={15} />,
+                        disabled: !newTemplates.length,
+                        action: () => newFile(),
+                      },
+                      {
+                        label: t("粘贴到当前目录"),
+                        icon: <ClipboardPaste size={15} />,
+                        action: () => void paste(path),
+                      },
+                      {
+                        label: t("目录容量与整理"),
+                        icon: <SlidersHorizontal size={15} />,
+                        action: () => setInsights((v) => !v),
+                      },
+                      { label: "", separator: true },
+                    ]
+                  : []),
+                ...[
+                  ["name", t("按名称排序")],
+                  ["modified", t("按修改日期排序")],
+                  ["kind", t("按种类排序")],
+                  ["size", t("按大小排序")],
+                ].map(([key, label]) => ({
+                  label,
+                  icon:
+                    sort === key ? (
+                      <ArrowUp
+                        size={15}
+                        style={{
+                          transform: descending ? "rotate(180deg)" : undefined,
+                        }}
+                      />
+                    ) : undefined,
+                  action: () => changeSort(key),
                 })),
+                ...(width < 540 && view !== "columns"
+                  ? [
+                      {
+                        label: t("分组"),
+                        children: groups.map(([key, label]) => ({
+                          label,
+                          icon: group === key ? <Check size={14} /> : undefined,
+                          action: () => setGroup(key),
+                        })),
+                      },
+                    ]
+                  : []),
+                { label: "", separator: true },
+                ...(view === "icons"
+                  ? ["small", "medium", "large"].map((v, i) => ({
+                      label: [t("小图标"), t("中图标"), t("大图标")][i],
+                      icon: size === v ? <Check size={14} /> : undefined,
+                      action: () => setSize(v),
+                    }))
+                  : []),
                 {
-                  label: t("{0}显示隐藏文件", hidden ? "✓ " : ""),
+                  label: t("显示隐藏文件"),
+                  key: "Ctrl H",
+                  icon: hidden ? <Check size={14} /> : undefined,
                   action: () => setHidden((v) => !v),
                 },
+                {
+                  label: t("反向选择"),
+                  key: "Ctrl I",
+                  action: invertSelection,
+                },
+                ...(selection.length
+                  ? [{ label: t("取消选择"), action: () => setSelected([]) }]
+                  : []),
               ],
-            })
-          }
+            });
+          }}
         >
           <ArrowDownAZ size={16} />
         </IconButton>
         <IconButton
           label={t("筛选文件 (Ctrl F)")}
-          active={focusSearch}
-          onClick={() => setFocusSearch((v) => !v)}
+          active={focusSearch || !!filter}
+          onClick={() => {
+            if (focusSearch) setFilter("");
+            setFocusSearch(!focusSearch);
+          }}
         >
           <Search size={16} />
+          {width >= 900 && <span>{t("筛选")}</span>}
         </IconButton>
         <IconButton
           label={t("侧边预览")}
           active={showPreview}
+          aria-pressed={showPreview}
           onClick={togglePreview}
         >
           <PanelRight size={16} />
         </IconButton>
       </div>
-      <PathBar
-        path={path}
-        displayPath={load.data?.display_path}
-        onNavigate={onNavigate}
-        active={active}
-      />
-      {focusSearch && (
+      {(focusSearch || !!filter) && (
         <div className="browser-filter">
           <Search size={15} />
           <input
-            autoFocus
+            autoFocus={active}
+            aria-label={t("在此文件夹中筛选…")}
             placeholder={t("在此文件夹中筛选…")}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                setFilter("");
+                setFocusSearch(false);
+                container.current?.focus();
+              }
+            }}
           />
+          {filter && <span>{t("{0} 项", entries.length)}</span>}
           <IconButton
             label={t("结束筛选")}
             onClick={() => {
@@ -1391,11 +1771,52 @@ export function FileBrowser({
       )}
       {insights && <Insights path={path} listing={load.data} />}
       {view === "list" && (
-        <div className="list-heading">
-          <span>{t("名称")}</span>
-          <span>{t("修改日期")}</span>
-          <span>{t("种类")}</span>
-          <span>{t("大小")}</span>
+        <div className="list-heading" role="row">
+          <input
+            type="checkbox"
+            aria-label={allSelected ? t("取消全选") : t("全选")}
+            checked={allSelected}
+            ref={(el) => {
+              if (el) el.indeterminate = !!selection.length && !allSelected;
+            }}
+            disabled={!entries.length}
+            onMouseDown={(e) => e.preventDefault()}
+            onChange={() => {
+              setSelected(allSelected ? [] : entries.map((e) => e.path));
+              setAnchor("");
+            }}
+          />
+          {[
+            ["name", t("名称")],
+            ["modified", t("修改日期")],
+            ["kind", t("种类")],
+            ["size", t("大小")],
+          ].map(([key, label]) => (
+            <div
+              role="columnheader"
+              key={key}
+              className={"sort-" + key}
+              aria-sort={
+                sort === key
+                  ? descending
+                    ? "descending"
+                    : "ascending"
+                  : undefined
+              }
+            >
+              <button onClick={() => changeSort(key)}>
+                {label}
+                {sort === key && (
+                  <ArrowUp
+                    size={13}
+                    style={{
+                      transform: descending ? "rotate(180deg)" : undefined,
+                    }}
+                  />
+                )}
+              </button>
+            </div>
+          ))}
         </div>
       )}
       {load.loading && !load.data ? (
@@ -1430,6 +1851,7 @@ export function FileBrowser({
           revealPath={selected.at(-1) ?? reveal?.path}
           memoryKey={scope}
           report={reportColumn}
+          compare={compare}
           hidden={hidden}
           entries={entries}
           selected={selected}
@@ -1455,7 +1877,10 @@ export function FileBrowser({
               (e.target as HTMLElement).closest(".file-item,button")
             )
               return;
-            if (!e.ctrlKey && !e.metaKey) setSelected([]);
+            if (!e.ctrlKey && !e.metaKey) {
+              setSelected([]);
+              setAnchor("");
+            }
             const x = e.clientX,
               y = e.clientY;
             setBox({ x, y, endX: x, endY: y });
@@ -1527,7 +1952,6 @@ export function FileBrowser({
           <Button
             title={staleListing ? t(load.error) : pageError}
             onClick={() => {
-              setPageError("");
               void load.refresh();
             }}
           >
@@ -1544,40 +1968,15 @@ export function FileBrowser({
             : t("{0} 个项目", load.data?.total || 0)}
         </span>
         <span className="flex-1" />
-        {load.data && directoryOffset(load.data) < load.data.total && (
+        {load.more && load.data && (
           <small className="muted">
             {t("筛选、排序与全选仅作用于已载入项目。")}
           </small>
         )}
-        {load.data && directoryOffset(load.data) < load.data.total && (
+        {load.more && load.data && (
           <Button
-            disabled={loadingMore}
-            onClick={async () => {
-              setLoadingMore(true);
-              const current = load.data;
-              if (!current) {
-                setLoadingMore(false);
-                return;
-              }
-              try {
-                const next = await request<Directory>("list_directory", {
-                  path,
-                  show_hidden: hidden,
-                  offset: directoryOffset(current),
-                  snapshot: current.snapshot,
-                  limit: DIRECTORY_PAGE_SIZE,
-                  paged: true,
-                });
-                load.setData((value) =>
-                  appendDirectoryPage(value, current, next),
-                );
-              } catch (e) {
-                setPageError(t(errorText(e)));
-                app.notify(t(errorText(e)), true);
-              } finally {
-                setLoadingMore(false);
-              }
-            }}
+            disabled={loadingMore || load.loading}
+            onClick={() => void load.loadMore()}
           >
             {t("载入更多 (")}
             {load.data.entries.length}/{load.data.total})
@@ -1601,7 +2000,7 @@ export function FileBrowser({
         </span>
         {load.data && !load.data.writable && <Badge>{t("只读")}</Badge>}
       </footer>
-      {menu && <Menu {...menu} close={() => setMenu(null)} />}
+      {menu && <Menu {...menu} autoFocus close={closeMenu} />}
       {box && (
         <div
           className="selection-box"
@@ -1616,147 +2015,10 @@ export function FileBrowser({
     </section>
   );
 }
-function PathBar({
-  path,
-  displayPath,
-  onNavigate,
-  active,
-}: {
-  path: string;
-  displayPath?: string;
-  onNavigate: (path: string) => void;
-  active: boolean;
-}) {
-  const app = useApp();
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState(path);
-  const [options, setOptions] = useState<{ path: string; name: string }[]>([]);
-  useEffect(() => setValue(path), [path]);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('[role="menu"]')) return;
-      if (active && (e.ctrlKey || e.metaKey) && e.key === "l") {
-        e.preventDefault();
-        setEditing(true);
-      }
-    };
-    const edit = () => active && setEditing(true);
-    window.addEventListener("keydown", key);
-    window.addEventListener("filemanager-edit-path", edit);
-    return () => {
-      window.removeEventListener("keydown", key);
-      window.removeEventListener("filemanager-edit-path", edit);
-    };
-  }, [active]);
-  useEffect(() => {
-    if (!editing) return;
-    const localValue = setTimeout(
-      () =>
-        void request<{ items: { path: string; name: string }[] }>(
-          "path_complete",
-          { text: value },
-        )
-          .then((v) => setOptions(v.items || []))
-          .catch(() => setOptions([])),
-      120,
-    );
-    return () => clearTimeout(localValue);
-  }, [editing, value]);
-  return (
-    <div className="path-bar" onDoubleClick={() => setEditing(true)}>
-      {editing ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const aliases: Record<string, string> = {
-              term: "terminal",
-              terminal: "terminal",
-              code: "editor",
-              editor: "editor",
-              cursor: "editor",
-              zed: "editor",
-              idea: "editor",
-            };
-            const match = value
-              .trim()
-              .match(
-                /^(term|terminal|code|editor|cursor|zed|idea)(?::\s*(.*))?$/i,
-              );
-            const alias =
-              match?.[1].toLowerCase() || value.trim().toLowerCase();
-            const aliasPath = match?.[2] || path;
-            if (aliases[alias])
-              void desktop(aliases[alias], {
-                path: aliasPath,
-                app:
-                  aliases[alias] === "terminal"
-                    ? app.settings.terminal
-                    : ["code", "cursor", "zed", "idea"].includes(alias)
-                      ? alias
-                      : app.settings.editor,
-              }).catch((e) => app.notify(String(e), true));
-            else onNavigate(value);
-            setEditing(false);
-          }}
-        >
-          <FolderOpen size={14} />
-          <input
-            autoFocus
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setEditing(false);
-                setValue(path);
-              }
-              if (e.key === "Tab" && options.length) {
-                e.preventDefault();
-                setValue(options[0].path + "/");
-              }
-            }}
-            onBlur={() => setTimeout(() => setEditing(false), 150)}
-          />
-          {options.length > 0 && (
-            <div className="path-options">
-              {options.slice(0, 8).map((v) => (
-                <button
-                  type="button"
-                  key={v.path}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    onNavigate(v.path);
-                    setEditing(false);
-                  }}
-                >
-                  <FolderOpen size={14} />
-                  {v.path}
-                </button>
-              ))}
-            </div>
-          )}
-        </form>
-      ) : (
-        <>
-          <Breadcrumbs
-            path={path}
-            displayPath={displayPath}
-            onNavigate={onNavigate}
-          />
-          <button
-            className="path-edit"
-            title={t("输入路径 (Ctrl L)")}
-            onClick={() => setEditing(true)}
-          >
-            ⌘
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
 function Columns({
   path,
   memoryKey,
+  compare,
   revealPath,
   entries,
   selected,
@@ -1769,6 +2031,7 @@ function Columns({
 }: {
   path: string;
   memoryKey: string;
+  compare: (a: Entry, b: Entry) => number;
   revealPath?: string;
   entries: Entry[];
   selected: string[];
@@ -1817,10 +2080,13 @@ function Columns({
       key={entry.path}
       data-path={entry.path}
       data-drop-path={isFolder(entry) ? entry.path : undefined}
+      title={entry.name}
       className={
-        selectedPaths.has(entry.path) || trail[level]?.path === entry.path
+        selectedPaths.has(entry.path)
           ? "selected"
-          : ""
+          : trail[level]?.path === entry.path
+            ? "trail"
+            : ""
       }
       draggable
       onDragStart={(event) => drag(event, entry)}
@@ -1845,6 +2111,7 @@ function Columns({
           revealPath={revealPath}
           hidden={hidden}
           report={report}
+          compare={compare}
         >
           {(entry) => render(entry, index + 1)}
         </DirectoryColumn>
@@ -1870,6 +2137,8 @@ function ColumnRows({
     count: entries.length,
     getScrollElement: () => scroll.current,
     estimateSize: () => 31,
+    scrollMargin: 32,
+    scrollPaddingStart: 32,
     overscan: 8,
     enabled: entries.length > 150,
   });
@@ -1884,6 +2153,10 @@ function ColumnRows({
   }, [revealPath, entries, virtual]);
   return (
     <div className="column-list" data-drop-path={path} ref={scroll}>
+      <div className="column-label" title={readablePath(path, "")}>
+        <strong>{basename(readablePath(path, ""))}</strong>
+        <span>{entries.length}</span>
+      </div>
       {entries.length > 150 ? (
         <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
           {virtual.getVirtualItems().map((row) => (
@@ -1892,7 +2165,7 @@ function ColumnRows({
               style={{
                 position: "absolute",
                 width: "100%",
-                transform: `translateY(${row.start}px)`,
+                transform: `translateY(${row.start - virtual.options.scrollMargin}px)`,
               }}
             >
               {children(entries[row.index])}
@@ -1911,30 +2184,26 @@ function DirectoryColumn({
   revealPath,
   hidden,
   report,
+  compare,
   children,
 }: {
   folder: Entry;
   revealPath?: string;
   hidden: boolean;
   report: (path: string, rows: Entry[]) => void;
+  compare: (a: Entry, b: Entry) => number;
   children: (entry: Entry) => React.ReactNode;
 }) {
   const app = useApp();
-  const [pageError, setPageError] = useState("");
-  const data = useAsync(
-    () =>
-      request<Directory>("list_directory", {
-        path: folder.path,
-        show_hidden: hidden,
-        limit: DIRECTORY_PAGE_SIZE,
-        paged: true,
-      }),
-    [folder.path, hidden, app.refresh],
+  const data = useDirectoryListing(folder.path, hidden, app.refresh);
+  const entries = useMemo(
+    () => [...(data.data?.entries || [])].sort(compare),
+    [data.data, compare],
   );
   useEffect(() => {
-    report(folder.path, data.data?.entries || []);
+    report(folder.path, entries);
     return () => report(folder.path, []);
-  }, [folder.path, data.data, report]);
+  }, [folder.path, entries, report]);
   if (data.loading || data.error) {
     return (
       <div className="column-list" data-drop-path={folder.path}>
@@ -1942,38 +2211,12 @@ function DirectoryColumn({
       </div>
     );
   }
-  const footer = data.data && directoryOffset(data.data) < data.data.total && (
+  const footer = data.more && (
     <>
-      {pageError && (
-        <Button
-          onClick={() => {
-            setPageError("");
-            void data.refresh();
-          }}
-        >
-          {t("刷新列表")}
-        </Button>
+      {data.pageError && (
+        <Button onClick={() => void data.refresh()}>{t("刷新列表")}</Button>
       )}
-      <Button
-        onClick={async () => {
-          try {
-            const current = data.data;
-            if (!current) return;
-            const more = await request<Directory>("list_directory", {
-              path: folder.path,
-              show_hidden: hidden,
-              limit: DIRECTORY_PAGE_SIZE,
-              paged: true,
-              offset: directoryOffset(current),
-              snapshot: current.snapshot,
-            });
-            data.setData((old) => appendDirectoryPage(old, current, more));
-          } catch (e) {
-            setPageError(t(errorText(e)));
-            app.notify(t(errorText(e)), true);
-          }
-        }}
-      >
+      <Button disabled={data.loadingMore} onClick={() => void data.loadMore()}>
         {t("载入更多")}
       </Button>
     </>
@@ -1982,7 +2225,7 @@ function DirectoryColumn({
     <ColumnRows
       path={folder.path}
       revealPath={revealPath}
-      entries={data.data?.entries || []}
+      entries={entries}
       footer={footer}
     >
       {children}
@@ -2025,14 +2268,22 @@ function BatchRename({
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [text, setText] = useState(t("文件"));
-  const [start, setStart] = useState(1);
+  const [start, setStart] = useState("1");
+  const [padding, setPadding] = useState(2);
+  const [changesOnly, setChangesOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [keep, setKeep] = useState(true);
+  const validStart =
+    mode !== "number" ||
+    (/^\d+$/.test(start) &&
+      Number.isSafeInteger(Number(start) + entries.length));
   const args = {
     paths: entries.map((e) => e.path),
     mode,
     find: from,
     text: ["replace", "regex"].includes(mode) ? to : text,
-    start,
+    start: mode === "number" && validStart ? Number(start) : 1,
+    padding,
     keep_extension: keep,
   };
   const plan = useAsync(
@@ -2046,26 +2297,48 @@ function BatchRename({
         }[];
         valid: boolean;
       }>("rename_plan", args),
-    [mode, from, to, text, start, keep],
+    [mode, from, to, text, start, padding, keep],
   );
+  const rows =
+    plan.loading || plan.error || !validStart ? [] : (plan.data?.items ?? []);
+  const changed = rows.filter((item) => item.old_name !== item.name);
+  const issues = rows.filter((item) => item.error).length;
   return (
     <Modal
       title={t("重新命名 {0} 个项目", entries.length)}
+      className="rename-dialog"
+      icon={<FilePen size={16} />}
       wide
-      onClose={close}
+      onClose={() => {
+        if (!busy) close();
+      }}
       footer={
         <>
-          <Button onClick={close}>{t("取消")}</Button>
+          <span className="muted flex-1" role="status">
+            {rows.length > 0 && t("将修改 {0} 项", changed.length)}
+            {issues > 0 && (
+              <strong className="danger-text">
+                {" "}
+                · {t("{0} 项异常", issues)}
+              </strong>
+            )}
+          </span>
+          <Button disabled={busy} onClick={close}>
+            {t("取消")}
+          </Button>
           <Button
             tone="primary"
-            disabled={plan.loading || !!plan.error || !plan.data?.valid}
+            disabled={busy || !changed.length || !plan.data?.valid || !!issues}
             onClick={async () => {
+              setBusy(true);
               try {
-                await request("rename_apply", { items: plan.data?.items });
+                await request("rename_apply", { items: rows });
                 app.refreshAll();
                 close();
               } catch (e) {
-                app.notify(String(e), true);
+                app.notify(errorText(e), true);
+              } finally {
+                setBusy(false);
               }
             }}
           >
@@ -2074,142 +2347,214 @@ function BatchRename({
         </>
       }
     >
-      <div className="form-row">
-        <Select value={mode} onChange={(e) => setMode(e.target.value)}>
-          <option value="replace">{t("替换文字")}</option>
-          <option value="regex">{t("正则替换")}</option>
-          <option value="prefix">{t("添加前缀")}</option>
-          <option value="suffix">{t("添加后缀")}</option>
-          <option value="number">{t("编号")}</option>
-        </Select>
-        {["replace", "regex"].includes(mode) ? (
-          <>
-            <input
-              placeholder={t("查找")}
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-            />
-            <input
-              placeholder={t("替换为")}
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-            />
-          </>
-        ) : (
-          <input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={t("文字")}
-          />
-        )}
-        {mode === "number" && (
-          <input
-            type="number"
-            value={start}
-            onChange={(e) => setStart(Number(e.target.value))}
-          />
-        )}
-      </div>
-      {mode === "regex" && (
-        <div className="workflow-actions">
+      <fieldset disabled={busy}>
+        <div className="form-row">
           <Select
-            aria-label={t("选择重命名预设")}
-            value=""
-            onChange={(event) => {
-              const preset = [
-                ...renamePresets,
-                ...app.catalog.renamePresets,
-              ].find((item) => item.id === event.target.value);
-              if (preset) {
-                setFrom(preset.pattern);
-                setTo(preset.replacement);
-                setKeep(preset.keepExtension);
-              }
-            }}
+            aria-label={t("重命名方式")}
+            value={mode}
+            onChange={(e) => setMode(e.target.value)}
           >
-            <option value="">{t("选择重命名预设")}</option>
-            {[...renamePresets, ...app.catalog.renamePresets].map((preset) => (
-              <option key={preset.id} value={preset.id}>
-                {renamePresets.includes(preset) ? t(preset.name) : preset.name}
-              </option>
-            ))}
+            <option value="replace">{t("替换文字")}</option>
+            <option value="regex">{t("正则替换")}</option>
+            <option value="prefix">{t("添加前缀")}</option>
+            <option value="suffix">{t("添加后缀")}</option>
+            <option value="number">{t("编号")}</option>
           </Select>
-          <Button
-            disabled={
-              !from ||
-              plan.loading ||
-              !!plan.error ||
-              app.catalog.renamePresets.length >= 30
-            }
-            onClick={async () => {
-              const name = (await app.prompt(t("重命名预设名称")))?.trim();
-              if (!name) return;
-              await app.updateCatalog((catalog) => ({
-                ...catalog,
-                renamePresets: [
-                  ...catalog.renamePresets,
-                  {
-                    id: crypto.randomUUID(),
-                    name,
-                    pattern: from,
-                    replacement: to,
-                    keepExtension: keep,
-                  },
-                ],
-              }));
-            }}
-          >
-            {t("保存预设")}
-          </Button>
-          {!!app.catalog.renamePresets.length && (
+          {["replace", "regex"].includes(mode) ? (
+            <>
+              <input
+                placeholder={t("查找")}
+                aria-label={t("查找")}
+                value={from}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+              <input
+                placeholder={t("替换为")}
+                aria-label={t("替换为")}
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </>
+          ) : (
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={t("文字")}
+              aria-label={t("文字")}
+            />
+          )}
+          {mode === "number" && (
+            <>
+              <label>
+                {t("起始编号")}
+                <input
+                  type="number"
+                  value={start}
+                  min="0"
+                  step="1"
+                  aria-invalid={!validStart}
+                  onChange={(e) => setStart(e.target.value)}
+                />
+              </label>
+              <label>
+                {t("位数")}
+                <Select
+                  value={padding}
+                  onChange={(e) => setPadding(Number(e.target.value))}
+                >
+                  {Array.from({ length: 10 }, (_, i) => (
+                    <option key={i} value={i + 1}>
+                      {i + 1}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            </>
+          )}
+        </div>
+        {mode === "regex" && (
+          <div className="workflow-actions">
             <Select
-              aria-label={t("删除重命名预设")}
+              aria-label={t("选择重命名预设")}
               value=""
-              onChange={async (event) => {
-                const preset = app.catalog.renamePresets.find(
-                  (item) => item.id === event.target.value,
-                );
-                if (
-                  preset &&
-                  (await app.confirm(t("删除重命名预设"), preset.name))
-                )
-                  await app.updateCatalog((catalog) => ({
-                    ...catalog,
-                    renamePresets: catalog.renamePresets.filter(
-                      (item) => item.id !== preset.id,
-                    ),
-                  }));
+              onChange={(event) => {
+                const preset = [
+                  ...renamePresets,
+                  ...app.catalog.renamePresets,
+                ].find((item) => item.id === event.target.value);
+                if (preset) {
+                  setFrom(preset.pattern);
+                  setTo(preset.replacement);
+                  setKeep(preset.keepExtension);
+                }
               }}
             >
-              <option value="">{t("删除重命名预设")}</option>
-              {app.catalog.renamePresets.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
-              ))}
+              <option value="">{t("选择重命名预设")}</option>
+              {[...renamePresets, ...app.catalog.renamePresets].map(
+                (preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {renamePresets.includes(preset)
+                      ? t(preset.name)
+                      : preset.name}
+                  </option>
+                ),
+              )}
             </Select>
+            <Button
+              disabled={
+                !from ||
+                plan.loading ||
+                !!plan.error ||
+                app.catalog.renamePresets.length >= 30
+              }
+              onClick={async () => {
+                const name = (await app.prompt(t("重命名预设名称")))?.trim();
+                if (!name) return;
+                await app.updateCatalog((catalog) => ({
+                  ...catalog,
+                  renamePresets: [
+                    ...catalog.renamePresets,
+                    {
+                      id: crypto.randomUUID(),
+                      name,
+                      pattern: from,
+                      replacement: to,
+                      keepExtension: keep,
+                    },
+                  ],
+                }));
+              }}
+            >
+              {t("保存预设")}
+            </Button>
+            {!!app.catalog.renamePresets.length && (
+              <Select
+                aria-label={t("删除重命名预设")}
+                value=""
+                onChange={async (event) => {
+                  const preset = app.catalog.renamePresets.find(
+                    (item) => item.id === event.target.value,
+                  );
+                  if (
+                    preset &&
+                    (await app.confirm(t("删除重命名预设"), preset.name))
+                  )
+                    await app.updateCatalog((catalog) => ({
+                      ...catalog,
+                      renamePresets: catalog.renamePresets.filter(
+                        (item) => item.id !== preset.id,
+                      ),
+                    }));
+                }}
+              >
+                <option value="">{t("删除重命名预设")}</option>
+                {app.catalog.renamePresets.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </div>
+        )}
+        <div className="insights-options">
+          <label>
+            <input
+              type="checkbox"
+              checked={keep}
+              onChange={(e) => setKeep(e.target.checked)}
+            />
+            {t("保留扩展名")}
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={changesOnly}
+              onChange={(e) => setChangesOnly(e.target.checked)}
+            />
+            {t("只看变化")}
+          </label>
+        </div>
+      </fieldset>
+      {!validStart || plan.error ? (
+        <p role="alert" className="danger-text">
+          {!validStart ? t("请输入有效的非负整数") : t(plan.error)}
+        </p>
+      ) : plan.loading ? (
+        <Loading />
+      ) : (
+        <div className="rename-preview">
+          <div className="rename-head">
+            <span>{t("原名称")}</span>
+            <ChevronRight size={14} />
+            <strong>{t("新名称")}</strong>
+          </div>
+          {rows.map((e) =>
+            changesOnly && e.name === e.old_name && !e.error ? null : (
+              <div key={e.path} title={readablePath(e.path, app.boot.home)}>
+                <span>{e.old_name}</span>
+                <ChevronRight size={14} />
+                <strong
+                  title={e.name}
+                  className={
+                    e.error
+                      ? "danger-text"
+                      : e.name !== e.old_name
+                        ? "rename-changed"
+                        : ""
+                  }
+                >
+                  {e.name}
+                </strong>
+                {e.error && <Badge>{t(e.error)}</Badge>}
+              </div>
+            ),
+          )}
+          {changesOnly && !changed.length && !issues && (
+            <p className="muted">{t("没有需要修改的名称")}</p>
           )}
         </div>
       )}
-      <label className="check-label">
-        <input
-          type="checkbox"
-          checked={keep}
-          onChange={(e) => setKeep(e.target.checked)}
-        />
-        {t("保留扩展名")}
-      </label>
-      <div className="rename-preview">
-        {plan.data?.items?.map((e) => (
-          <div key={e.path}>
-            <span>{e.old_name}</span>
-            <ChevronRight size={14} />
-            <strong className={e.error ? "danger-text" : ""}>{e.name}</strong>
-            {e.error && <Badge>{e.error}</Badge>}
-          </div>
-        ))}
-      </div>
-      {plan.error && <p className="danger-text">{plan.error}</p>}
     </Modal>
   );
 }
@@ -2218,51 +2563,95 @@ function FolderStyle({ entry, close }: { entry: Entry; close: () => void }) {
   const current = app.catalog.folderStyles[entry.path] || {};
   const [color, setColor] = useState(current.color || app.settings.folderColor);
   const [symbol, setSymbol] = useState(current.symbol || "");
+  const [busy, setBusy] = useState(false);
+  async function apply(reset = false) {
+    setBusy(true);
+    try {
+      await app.updateCatalog((v) => {
+        const folderStyles = { ...v.folderStyles };
+        if (reset) delete folderStyles[entry.path];
+        else folderStyles[entry.path] = { color, symbol };
+        return { ...v, folderStyles };
+      });
+      close();
+    } catch {
+      /* updateCatalog reports the error. */
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <Modal
       title={t("自定义「{0}」", entry.name)}
-      onClose={close}
+      className="folder-style-dialog"
+      icon={<Palette size={16} />}
+      onClose={() => {
+        if (!busy) close();
+      }}
       footer={
         <>
-          <Button
-            onClick={async () => {
-              await app.updateCatalog((v) => {
-                const styles = { ...v.folderStyles };
-                delete styles[entry.path];
-                return { ...v, folderStyles: styles };
-              });
-              close();
-            }}
-          >
+          <Button disabled={busy} onClick={() => void apply(true)}>
+            <RotateCcw size={14} />
             {t("恢复自动")}
           </Button>
-          <Button
-            tone="primary"
-            onClick={async () => {
-              await app.updateCatalog((v) => ({
-                ...v,
-                folderStyles: {
-                  ...v.folderStyles,
-                  [entry.path]: { color, symbol },
-                },
-              }));
-              close();
-            }}
-          >
+          <div className="flex-1" />
+          <Button disabled={busy} onClick={close}>
+            {t("取消")}
+          </Button>
+          <Button tone="primary" disabled={busy} onClick={() => void apply()}>
             {t("应用")}
           </Button>
         </>
       }
     >
-      <Field label={t("文件夹颜色")}>
-        <input
-          type="color"
-          value={color}
-          onChange={(e) => setColor(e.target.value)}
+      <div className="file-dialog-summary">
+        <GlassFolder
+          name={entry.name}
+          color={color}
+          symbol={symbol}
+          style={app.settings.folderStyle}
         />
-      </Field>
-      <Field label={t("符号 {0}", symbol)}>
-        <SymbolGrid onChange={setSymbol} />
+        <div>
+          <strong title={entry.name}>{entry.name}</strong>
+          <small>{readablePath(entry.path, app.boot.home)}</small>
+        </div>
+      </div>
+      <div className="folder-colors">
+        <label>
+          {t("文件夹颜色")}
+          <input
+            type="color"
+            value={color}
+            onChange={(e) => setColor(e.target.value)}
+          />
+        </label>
+        {[
+          ...new Set([
+            app.settings.folderColor,
+            ...[
+              "folder",
+              "installer",
+              "archive",
+              "spreadsheet",
+              "text",
+              "audio",
+            ].map((key) => kindColors[key]),
+          ]),
+        ].map((value) => (
+          <button
+            key={value}
+            style={{ backgroundColor: value }}
+            aria-pressed={color === value}
+            title={value}
+            aria-label={value}
+            onClick={() => setColor(value)}
+          >
+            {color === value && <Check size={13} />}
+          </button>
+        ))}
+      </div>
+      <Field label={t("文件夹符号")}>
+        <SymbolGrid value={symbol} onChange={setSymbol} />
       </Field>
     </Modal>
   );
@@ -2291,14 +2680,11 @@ function Insights({
   async function tidy() {
     setPlanning(true);
     try {
-      const p = await request<{ items: unknown[]; skipped: unknown[] }>(
-        "tidy_plan",
-        {
-          path,
-          screenshots: screenshotFolder || undefined,
-          trash_installers: trashInstallers,
-        },
-      );
+      const p = await request<TidyPlan>("tidy_plan", {
+        path,
+        screenshots: screenshotFolder || undefined,
+        trash_installers: trashInstallers,
+      });
       app.showModal(<TidyReview plan={p} close={() => app.showModal(null)} />);
     } catch (e) {
       app.notify(String(e), true);
@@ -2383,10 +2769,7 @@ function Insights({
                 root={path}
                 close={() => app.showModal(null)}
                 preview={async (rules) => {
-                  const plan = await request<{
-                    items: any[];
-                    skipped: unknown[];
-                  }>("tidy_plan", {
+                  const plan = await request<TidyPlan>("tidy_plan", {
                     path,
                     rules_only: true,
                     rules,
@@ -2424,32 +2807,54 @@ function Insights({
     </div>
   );
 }
-function TidyReview({
-  plan,
-  close,
-}: {
-  plan: { items: any[]; skipped: unknown[] };
-  close: () => void;
-}) {
+type TidyPlan = {
+  items: {
+    entry: Entry;
+    category: string;
+    selected: boolean;
+    rule: boolean;
+    destination: string;
+    action: "trash" | "move";
+  }[];
+  skipped: { entry: Entry; reason: string }[];
+};
+function TidyReview({ plan, close }: { plan: TidyPlan; close: () => void }) {
   const app = useApp();
   const [items, setItems] = useState(plan.items);
   const [busy, setBusy] = useState(false);
+  const chosen = items.filter((v) => v.selected);
+  const trash = chosen.filter((v) => v.action === "trash").length;
+  const all = items.length === chosen.length;
   return (
     <Modal
       title={t("整理文件")}
+      icon={<Layers size={16} />}
+      className="tidy-review"
       wide
-      onClose={close}
+      onClose={() => {
+        if (!busy) close();
+      }}
       footer={
         <>
-          <span className="muted flex-1">
-            {t("跳过 ")}
-            {plan.skipped.length}
-            {t(" 个最近修改或下载中的文件")}
+          <span className="muted flex-1" role="status">
+            {t(
+              "已选 {0} 项 · {1}",
+              chosen.length,
+              formatBytes(chosen.reduce((n, v) => n + (v.entry.size ?? 0), 0)),
+            )}
+            {trash > 0 && (
+              <strong className="danger-text">
+                {" "}
+                · {t("移到回收站 {0} 项", trash)}
+              </strong>
+            )}
           </span>
-          <Button onClick={close}>{t("取消")}</Button>
+          <Button disabled={busy} onClick={close}>
+            {t("取消")}
+          </Button>
           <Button
             tone="primary"
-            disabled={busy || !items.some((v) => v.selected)}
+            disabled={busy || !chosen.length}
             onClick={async () => {
               setBusy(true);
               try {
@@ -2477,38 +2882,59 @@ function TidyReview({
             : "按种类移动到子文件夹。完成后可以整体撤销。",
         )}
       </p>
-      <div className="insights-options">
-        {[...new Set(items.map((item) => String(item.category)))].map(
-          (category) => {
-            const all = items
-              .filter((item) => item.category === category)
-              .every((item) => item.selected);
+      {!!items.length && (
+        <div className="insights-options">
+          <Button
+            disabled={busy}
+            onClick={() =>
+              setItems(items.map((item) => ({ ...item, selected: !all })))
+            }
+          >
+            {all ? t("清除选择") : t("全选")}
+          </Button>
+          {[...new Set(items.map((item) => item.category))].map((category) => {
+            const group = items.filter((item) => item.category === category);
+            const count = group.filter((item) => item.selected).length;
             return (
-              <label key={category}>
+              <label key={category} title={category}>
                 <input
                   type="checkbox"
-                  checked={all}
-                  onChange={(event) =>
-                    setItems((old) =>
-                      old.map((item) =>
+                  disabled={busy}
+                  checked={count === group.length}
+                  ref={(input) => {
+                    if (input)
+                      input.indeterminate = count > 0 && count < group.length;
+                  }}
+                  onChange={(event) => {
+                    const selected = event.target.checked;
+                    setItems(
+                      items.map((item) =>
                         item.category === category
-                          ? { ...item, selected: event.target.checked }
+                          ? { ...item, selected }
                           : item,
                       ),
-                    )
-                  }
+                    );
+                  }}
                 />
-                {t(category)}
+                {group[0].rule ? category : t(category)}{" "}
+                <small>
+                  {count}/{group.length}
+                </small>
               </label>
             );
-          },
-        )}
-      </div>
+          })}
+        </div>
+      )}
       <div className="review-items">
+        {!items.length && <p className="muted">{t("没有可整理的文件")}</p>}
         {items.map((v, i) => (
-          <label key={v.entry.path}>
+          <label
+            key={v.entry.path}
+            className={v.action === "trash" ? "tidy-trash" : ""}
+          >
             <input
               type="checkbox"
+              disabled={busy}
               checked={v.selected}
               onChange={(e) =>
                 setItems(
@@ -2519,23 +2945,31 @@ function TidyReview({
               }
             />
             <FileIcon entry={v.entry} />
-            <span>{v.entry.name}</span>
+            <span title={v.entry.name}>{v.entry.name}</span>
+            <small className="muted">{formatBytes(v.entry.size)}</small>
             <ChevronRight size={14} />
-            <Badge>
-              {v.action === "trash"
-                ? t("移到回收站")
-                : v.rule
-                  ? v.category
-                  : t(v.category)}
-            </Badge>
-            {v.action !== "trash" && (
+            {v.action === "trash" ? (
+              <Badge>{t("移到回收站")}</Badge>
+            ) : (
               <small className="tidy-target" title={v.destination}>
-                {v.destination}
+                {v.rule && <strong>{v.category} · </strong>}
+                {readablePath(v.destination, app.boot.home)}
               </small>
             )}
           </label>
         ))}
       </div>
+      {!!plan.skipped.length && (
+        <details>
+          <summary>{t("已跳过 {0} 项", plan.skipped.length)}</summary>
+          {plan.skipped.map(({ entry, reason }) => (
+            <div key={entry.path}>
+              <span title={entry.name}>{entry.name}</span>
+              <small>{t(reason)}</small>
+            </div>
+          ))}
+        </details>
+      )}
     </Modal>
   );
 }
@@ -2546,10 +2980,69 @@ function Share({ entry, close }: { entry: Entry; close: () => void }) {
     () => desktop<{ id: string; name: string }[]>("share_devices"),
     [],
   );
+  const [busy, setBusy] = useState(false);
+  async function send(device?: string) {
+    setBusy(true);
+    try {
+      if (device !== undefined) {
+        await desktop("share", { path: entry.path, device });
+        app.notify(t("文件已交给 KDE Connect"));
+      } else await desktop("email", { path: entry.path });
+      close();
+    } catch (e) {
+      app.notify(errorText(e), true);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
-    <Modal title={t("分享文件")} onClose={close}>
-      <p className="muted">{entry.name}</p>
-      <h4>KDE Connect</h4>
+    <Modal
+      title={t("分享文件")}
+      icon={<Share2 size={16} />}
+      className="share-dialog"
+      onClose={() => {
+        if (!busy) close();
+      }}
+      footer={
+        <>
+          <Button disabled={busy} onClick={() => void send()}>
+            <Mail size={15} />
+            {t("在邮件应用中添加附件")}
+          </Button>
+          <div className="flex-1" />
+          <Button disabled={busy} onClick={close}>
+            {t("取消")}
+          </Button>
+        </>
+      }
+    >
+      <div className="file-dialog-summary">
+        <FileIcon entry={entry} />
+        <div>
+          <strong title={entry.name}>{entry.name}</strong>
+          <small title={entry.path}>
+            {kindLabel(entry)}
+            {!isFolder(entry) && " · " + formatBytes(entry.size)} ·{" "}
+            {readablePath(entry.path, app.boot.home, true)}
+          </small>
+        </div>
+        <IconButton
+          label={t("复制路径")}
+          onClick={() => void app.saveText(entry.path)}
+        >
+          <Copy size={15} />
+        </IconButton>
+      </div>
+      <div className="workflow-actions">
+        <strong className="flex-1">KDE Connect</strong>
+        <IconButton
+          label={t("刷新设备")}
+          disabled={busy || load.loading}
+          onClick={() => void load.refresh()}
+        >
+          <RefreshCw size={15} />
+        </IconButton>
+      </div>
       {load.loading ? (
         <Loading />
       ) : load.error ? (
@@ -2557,18 +3050,15 @@ function Share({ entry, close }: { entry: Entry; close: () => void }) {
       ) : load.data?.length ? (
         load.data.map((device) => (
           <Button
+            disabled={busy}
+            className="share-device"
             key={device.id}
-            onClick={async () => {
-              try {
-                await desktop("share", { path: entry.path, device: device.id });
-                app.notify(t("文件已交给 KDE Connect"));
-                close();
-              } catch (e) {
-                app.notify(String(e), true);
-              }
-            }}
+            title={device.name || device.id}
+            onClick={() => void send(device.id)}
           >
-            {device.name || device.id}
+            <Smartphone size={16} />
+            <span>{device.name || device.id}</span>
+            <Send size={14} />
           </Button>
         ))
       ) : (
@@ -2576,16 +3066,6 @@ function Share({ entry, close }: { entry: Entry; close: () => void }) {
           {t("没有可用的已配对设备。请先在 KDE Connect 中配对。")}
         </p>
       )}
-      <Button
-        onClick={() => {
-          void desktop("email", { path: entry.path }).catch((e) =>
-            app.notify(String(e), true),
-          );
-          close();
-        }}
-      >
-        {t("在邮件应用中添加附件")}
-      </Button>
     </Modal>
   );
 }

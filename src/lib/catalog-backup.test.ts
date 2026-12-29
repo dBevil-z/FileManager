@@ -154,15 +154,15 @@ describe("catalog backups", () => {
       { ...valid, schema_version: 2 },
       { ...valid, settings: { password: "never import" } },
       { ...valid, data: { ...valid.data, holding: ["/tmp"] } },
-      {
-        ...valid,
-        data: {
-          ...valid.data,
-          bookmarks: [
-            { ...valid.data.bookmarks[0], url: "javascript:alert(1)" },
-          ],
-        },
-      },
+      ...["javascript:alert(1)", "https://user:key@example.com/"].map(
+        (url) => ({
+          ...valid,
+          data: {
+            ...valid.data,
+            bookmarks: [{ ...valid.data.bookmarks[0], url }],
+          },
+        }),
+      ),
       {
         ...valid,
         data: {

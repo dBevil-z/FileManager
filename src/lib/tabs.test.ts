@@ -185,3 +185,18 @@ it("keeps explicit duplicate tabs and reuses matching directories at the tab lim
   expect(reopened.active).toBe("initial");
   expect(reopened.closed).toEqual([]);
 });
+
+it("moves a tab by stable id without changing which page is active", () => {
+  const state = restoreTabs(
+    ["a", "b", "c"].map((id) => ({ id, path: "/" + id })),
+    "a",
+    "/",
+  );
+  const moved = tabsReducer(state, { type: "move", id: "a", to: "c" });
+  expect(moved.items.map((tab) => tab.id)).toEqual(["b", "c", "a"]);
+  expect(moved.active).toBe("a");
+  expect(tabsReducer(moved, { type: "move", id: "a", to: "missing" })).toBe(
+    moved,
+  );
+  expect(tabsReducer(moved, { type: "move", id: "a", to: "b" })).toEqual(state);
+});

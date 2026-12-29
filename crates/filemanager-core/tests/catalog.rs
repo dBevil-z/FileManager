@@ -87,3 +87,69 @@ fn legacy_database_is_opened_in_place_with_settings_and_history_intact() {
     assert_eq!(v["settings"]["data"]["skin"], "forest");
     assert!(!state.join("filemanager.sqlite").exists());
 }
+
+#[test]
+fn shelf_history_identifies_the_change_and_undo_restores_pin_order() {
+    let t = tempfile::tempdir().unwrap();
+    let core = Core::with_paths(
+        t.path().join("state"),
+        t.path().to_owned(),
+        t.path().join("Trash"),
+    )
+    .unwrap();
+    for pins in [json!([]), json!(["/a", "/b"]), json!(["/b", "/a"])] {
+        core.request(json!({"op":"catalog_save","args":{"data":{"shelf":pins}}}))
+            .unwrap();
+    }
+    let history = core.history().unwrap();
+    assert_eq!(history["items"][0]["label"], "更新 Drop Shelf 固定目录");
+    assert_eq!(history["items"][2]["label"], "更新工作空间与书签");
+    core.request(json!({"op":"undo","args":{"id":history["items"][0]["id"]}}))
+        .unwrap();
+    assert_eq!(
+        core.request(json!({"op":"catalog_get"})).unwrap()["data"]["shelf"],
+        json!(["/a", "/b"])
+    );
+}
+
+#[test]
+fn favourite_history_restores_names_and_order() {
+    let t = tempfile::tempdir().unwrap();
+    let core = Core::with_paths(
+        t.path().join("state"),
+        t.path().to_owned(),
+        t.path().join("Trash"),
+    )
+    .unwrap();
+    let first = json!({"id":"a","name":"A","path":"/a"});
+    let second = json!({"id":"b","name":"B","path":"/b"});
+    let original = json!([first, second]);
+    for folders in [
+        original.clone(),
+        json!([second,{"id":"a","name":"Project","path":"/a"}]),
+    ] {
+        core.request(json!({"op":"catalog_save","args":{"data":{"favourites":folders}}}))
+            .unwrap();
+    }
+    let history = core.history().unwrap();
+    assert_eq!(history["items"][0]["label"], "更新收藏目录");
+    core.request(json!({"op":"undo","args":{"id":history["items"][0]["id"]}}))
+        .unwrap();
+    assert_eq!(
+        core.request(json!({"op":"catalog_get"})).unwrap()["data"]["favourites"],
+        original
+    );
+}
+
+#[test]
+fn desktop_rejects_bookmark_credentials() {
+    let t = tempfile::tempdir().unwrap();
+    let core = Core::with_paths(
+        t.path().join("state"),
+        t.path().to_owned(),
+        t.path().join("Trash"),
+    )
+    .unwrap();
+    let err = core.request(json!({"op":"desktop_action","args":{"action":"open_url","url":"https://user:secret@example.org"}})).unwrap_err();
+    assert!(err.contains("账号"));
+}

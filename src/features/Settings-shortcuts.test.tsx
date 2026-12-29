@@ -2,7 +2,7 @@
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { SettingsPage } from "./Settings";
-import { desktop } from "../api";
+import { desktop, request } from "../api";
 const platform = vi.hoisted(() => ({ native: false }));
 import { ViewMemory } from "../lib/view-memory";
 import {
@@ -12,6 +12,7 @@ import {
   providers,
   click,
   button,
+  input,
 } from "../test/view-ui";
 vi.mock("../api", () => ({
   get native() {
@@ -32,6 +33,7 @@ it("records a global open shortcut, rejects an in-app collision and keeps the ed
     .mockRejectedValueOnce(new Error("Shortcut in use"))
     .mockResolvedValueOnce();
   const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  await click(button(ui.container, "快捷键"));
   await click(button(ui.container, "Control+Alt+E"));
   const field = ui.container.querySelector<HTMLInputElement>(
     '[role="dialog"] input',
@@ -59,6 +61,7 @@ it("records a global open shortcut, rejects an in-app collision and keeps the ed
 it("defaults to office and text types and saves optional code types", async () => {
   const app = appContext();
   const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  await click(button(ui.container, "新建文件类型"));
   const choices = [
     ...ui.container.querySelectorAll<HTMLInputElement>(
       ".new-file-options input",
@@ -110,6 +113,7 @@ it("defaults to office and text types and saves optional code types", async () =
 it("uses a default open shortcut that does not take Dolphin's Win+E", async () => {
   const app = appContext();
   const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  await click(button(ui.container, "快捷键"));
   expect(app.settings.openShortcut).toBe("Control+Alt+E");
   expect(button(ui.container, "Control+Alt+E")).toBeDefined();
 });
@@ -126,6 +130,7 @@ it("shows an inactive startup shortcut in Settings without hiding its configured
   const app = appContext();
   app.settings = { ...app.settings, openShortcut: "Super+E" };
   const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  await click(button(ui.container, "快捷键"));
   expect(desktop).toHaveBeenCalledWith("open_shortcut_registered");
   expect(button(ui.container, "Super+E")).toBeDefined();
   expect(ui.container.querySelector('[role="status"]')?.textContent).toContain(
@@ -146,6 +151,7 @@ it("opens recent logs on demand, refreshes and copies the displayed lines", asyn
   );
   const app = appContext();
   const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  await click(button(ui.container, "性能与资源"));
   expect(desktop).not.toHaveBeenCalledWith("recent_logs");
   await click(button(ui.container, "查看最近日志"));
   const dialog = ui.container.querySelector('[role="dialog"]')!;
@@ -156,6 +162,9 @@ it("opens recent logs on demand, refreshes and copies the displayed lines", asyn
   expect(dialog.querySelector("pre")?.textContent).toBe(lines.join("\n"));
   await click(button(dialog, "复制日志"));
   expect(app.saveText).toHaveBeenCalledWith(lines.join("\n"));
+  await input(dialog.querySelector("input")!, "warn");
+  await click(button(dialog, "复制日志"));
+  expect(app.saveText).toHaveBeenLastCalledWith(lines[0]);
   await click(button(dialog, "关闭"));
   expect(ui.container.querySelector('[role="dialog"]')).toBeNull();
 });
@@ -224,4 +233,102 @@ it("explains the software default and warns before retrying the discrete GPU", a
     "独显加速可能导致卡死",
   );
   expect(app.restartApp).not.toHaveBeenCalled();
+});
+
+it("finds live controls and key combinations without mounting unrelated panels", async () => {
+  const app = appContext();
+  platform.native = true;
+  vi.mocked(desktop).mockImplementation(async (action) =>
+    action === "graphics_status" ? { devices: [] } : ([] as any),
+  );
+  vi.mocked(request).mockClear();
+  const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  const search = ui.container.querySelector<HTMLInputElement>(
+    '[aria-label="搜索设置"]',
+  )!;
+  await act(async () => {
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true }),
+    );
+  });
+  expect(document.activeElement).toBe(search);
+  await input(search, "gpu");
+  expect(ui.container.querySelector('[aria-label="渲染显卡"]')).not.toBeNull();
+  expect(ui.container.querySelector(".skin-grid")).toBeNull();
+  await input(search, "ctrl+k");
+  expect(button(ui.container, "Control+K")).toBeDefined();
+  expect(ui.container.querySelectorAll(".setting-row")).toHaveLength(1);
+  expect(request).not.toHaveBeenCalledWith("resource_usage");
+  await input(search, "ps");
+  await input(search, "pss");
+  expect(
+    vi.mocked(request).mock.calls.filter(([op]) => op === "resource_usage"),
+  ).toHaveLength(1);
+  await input(search, "复制快捷键");
+  await click(button(ui.container, "复制快捷键清单"));
+  expect(app.saveText).toHaveBeenCalledWith(
+    expect.stringContaining("快速切换\tControl+K"),
+  );
+  await input(search, "no-such-setting");
+  expect(ui.container.textContent).toContain("未找到匹配的设置");
+  await act(async () => {
+    search.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  expect(ui.container.querySelector(".skin-grid")).not.toBeNull();
+  await click(button(ui.container, "性能与资源"));
+  expect(request).toHaveBeenCalledWith("resource_usage");
+});
+
+it("appends unique Shelf pins, rejects overflow and applies movement to the latest catalog", async () => {
+  const app = appContext();
+  app.catalog = { ...app.catalog, shelf: ["/a", "/b"] };
+  const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  await click(button(ui.container, "桌面与 Drop Shelf"));
+  const add = button(ui.container, "添加目录");
+  const pinChange = () => vi.mocked(app.updateCatalog).mock.calls.at(-1)![0];
+  vi.mocked(app.pickFiles).mockResolvedValueOnce(["/a"]);
+  await click(add);
+  expect(app.updateCatalog).not.toHaveBeenCalled();
+  vi.mocked(app.pickFiles).mockResolvedValueOnce(["/c", "/b", "/c"]);
+  await click(add);
+  expect(
+    pinChange()({ ...app.catalog, shelf: ["/a", "/b", "/z"] }).shelf,
+  ).toEqual(["/a", "/b", "/z", "/c"]);
+  expect(() =>
+    pinChange()({
+      ...app.catalog,
+      shelf: Array.from({ length: 9 }, (_, i) => "/" + i),
+    }),
+  ).toThrow("最多固定九个目录");
+  await click(button(ui.container, "下移 /a"));
+  expect(pinChange()(app.catalog).shelf).toEqual(["/b", "/a"]);
+  await click(button(ui.container, "取消固定 /b"));
+  expect(pinChange()(app.catalog).shelf).toEqual(["/a"]);
+});
+
+it("limits resets to their group and requires confirmation for history and preview removal", async () => {
+  const app = appContext({ recentFolders: ["/a"] });
+  const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  await click(button(ui.container, "恢复默认外观"));
+  expect(app.updateSettings).not.toHaveBeenCalled();
+  vi.mocked(app.confirm).mockResolvedValue(true);
+  await click(button(ui.container, "恢复默认外观"));
+  expect(
+    Object.keys(vi.mocked(app.updateSettings).mock.calls.at(-1)![0]).sort(),
+  ).toEqual(["accent", "folderColor", "folderStyle", "skin", "theme"]);
+  await click(button(ui.container, "浏览与恢复"));
+  await click(button(ui.container, "清空访问记录"));
+  expect(app.clearVisits).toHaveBeenCalledTimes(1);
+  expect(app.clearSearchHistory).not.toHaveBeenCalled();
+  await click(button(ui.container, "访问与缓存"));
+  vi.mocked(app.confirm).mockResolvedValueOnce(false);
+  await click(button(ui.container, "清空"));
+  expect(request).not.toHaveBeenCalledWith("clear_cache");
+  vi.mocked(request).mockRejectedValueOnce("disk busy");
+  await click(button(ui.container, "清空"));
+  expect(app.notify).toHaveBeenCalledWith("disk busy", true);
+  await click(button(ui.container, "清空"));
+  expect(app.refreshAll).toHaveBeenCalledTimes(1);
 });

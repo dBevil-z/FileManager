@@ -15,6 +15,7 @@ export type SearchArgs = {
   show_hidden?: boolean;
   machine?: boolean;
   index_only?: boolean;
+  ephemeral?: boolean;
   limit?: number;
 };
 export type SearchResult = {

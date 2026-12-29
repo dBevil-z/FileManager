@@ -456,8 +456,13 @@ it("previews only requested files in a read-only bucket without following Markdo
     ),
   ).toBe(false);
   const actions = modal.querySelectorAll("footer button");
-  expect([...actions].map((b) => b.textContent)).toEqual(["下载文件", "关闭"]);
-  await click(actions[1]);
+  expect([...actions].map((b) => b.textContent)).toEqual([
+    "下载文件",
+    "复制预览文本",
+    "关闭",
+  ]);
+  await click(button(modal, "复制预览文本"));
+  await click(button(modal, "关闭"));
   expect(rpc.mock.calls.some(([op]) => op === "job_start")).toBe(false);
   expect(ui.container.querySelector(".remote-preview")).toBeNull();
   expect(JSON.stringify(memory.snapshot())).not.toContain("private.png");
@@ -498,17 +503,20 @@ it("scrolls between remote pages by token and releases both active and late prev
   await click(button(ui.container, "report.pdf"));
   const modal = ui.container.querySelector(".remote-preview")!;
   const box = modal.querySelector<HTMLElement>(".pdf-page-content")!;
+  const page = modal.querySelector<HTMLInputElement>(
+    'input[aria-label="跳转到页"]',
+  )!;
+  expect(page.value).toBe("1");
+  expect(page.max).toBe("2");
   expect(modal.querySelector(".pdf-page-controls span")?.textContent).toBe(
-    "1 / 2",
+    " / 2",
   );
   await act(async () => {
     box.scrollTop = 1160;
     box.dispatchEvent(new Event("scroll"));
   });
   await settle();
-  expect(modal.querySelector(".pdf-page-controls span")?.textContent).toBe(
-    "2 / 2",
-  );
+  expect(page.value).toBe("2");
   expect(rpc).toHaveBeenCalledWith("remote_preview_page", {
     token: tokens[0],
     page: 2,
@@ -517,9 +525,7 @@ it("scrolls between remote pages by token and releases both active and late prev
     "second",
   );
   await click(button(modal, "上一页"));
-  expect(modal.querySelector(".pdf-page-controls span")?.textContent).toBe(
-    "1 / 2",
-  );
+  expect(page.value).toBe("1");
   expect(
     rpc.mock.calls.filter(([op]) => op === "remote_preview_page"),
   ).toHaveLength(1);
@@ -540,4 +546,62 @@ it("scrolls between remote pages by token and releases both active and late prev
     token: tokens[1],
   });
   memory.dispose();
+});
+
+it("filters and pins profiles locally, and starts the requested connection protocol without testing a host", async () => {
+  const memory = new ViewMemory();
+  const { container } = await mount(providers(memory, <RemoteStoragePage />));
+  const drives = () =>
+    [...container.querySelectorAll(".remote-drive strong")].map(
+      (el) => el.textContent,
+    );
+  const search = container.querySelector<HTMLInputElement>(
+    '[aria-label="搜索连接"]',
+  )!;
+  await input(search, "beTA");
+  expect(drives()).toEqual(["beta"]);
+  await click(button(container, "置顶连接"));
+  await input(search, "");
+  expect(drives()).toEqual(["beta", "alpha"]);
+  await click(button(container, "添加 阿里云 OSS 连接"));
+  expect(editorFields(container)("Region").value).toBe("cn-hangzhou");
+  expect(editorFields(container)("Bucket").required).toBe(true);
+  expect(rpc.mock.calls).toEqual([["remote_profiles"]]);
+  expect(JSON.stringify(memory.snapshot())).not.toContain("localhost");
+});
+
+it("keeps pins in the same Bucket on rename and isolates other connections and buckets", async () => {
+  const memory = new ViewMemory();
+  const { container } = await mount(providers(memory, <RemoteStoragePage />));
+  await openDeep(container);
+  await click(button(container, "收藏此目录"));
+  const places = () =>
+    container.querySelector<HTMLSelectElement>('[aria-label="常用目录"]');
+  expect(places()?.textContent).toContain("projects/deep/");
+  await click(button(container, "所有 Bucket"));
+  await click(button(container, "documents"));
+  expect(places()).toBeNull();
+  await click(container.querySelectorAll(".remote-connection")[1]);
+  await click(button(container, "assets"));
+  expect(places()).toBeNull();
+  await click(container.querySelectorAll(".remote-connection")[0]);
+  await click(button(container, "编辑远程连接"));
+  await input(editorFields(container)("连接名称"), "renamed");
+  rpc.mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({
+    ...profiles[0],
+    revision: 2,
+    config: { ...profiles[0].config, label: "renamed" },
+  });
+  await click(button(container, "登录并保存"));
+  await click(button(container, "assets"));
+  expect(places()?.textContent).toContain("projects/deep/");
+  await act(async () => {
+    places()!.value = "projects/deep/";
+    places()!.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(
+    container.querySelector(".remote-breadcrumbs [aria-current]")?.textContent,
+  ).toBe("deep");
+  await click(button(container, "取消收藏此目录"));
+  expect(places()).toBeNull();
 });

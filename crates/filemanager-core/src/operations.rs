@@ -297,12 +297,65 @@ fn source_paths(core: &Core, args: &Value) -> Result<Vec<PathBuf>> {
 }
 
 pub fn operate(core: &Core, args: &Value) -> Result<Value> {
+    operate_checked(core, args, |_| Ok(()))
+}
+
+pub(crate) fn operate_checked(
+    core: &Core,
+    args: &Value,
+    check_trash: impl Fn(&Path) -> Result<()>,
+) -> Result<Value> {
     let kind = str_arg(args, "kind")?;
     if !matches!(kind, "copy" | "move" | "trash" | "duplicate" | "symlink") {
         return Err("不支持的文件操作".into());
     }
     let sources = source_paths(core, args)?;
-    let destination = if kind == "trash" || kind == "duplicate" {
+    if kind == "trash" {
+        if args["dry_run"] == true {
+            return Ok(json!({"requires_confirmation":false, "count":sources.len()}));
+        }
+        // Publish the recovery plan before the first rename instead of serializing
+        // a growing journal after each item. An unstarted step is safe to replay:
+        // restore checks both the absence of the trash entry and the original fingerprint.
+        let mut steps = Vec::with_capacity(sources.len());
+        for source in &sources {
+            crate::jobs::checkpoint()?;
+            steps.push(UndoStep::Trash {
+                item: crate::trash::plan(core, source)?,
+            });
+        }
+        let journal = Journal::begin(core, "移到回收站")?;
+        journal.record(&steps)?;
+        let mut completed = Vec::with_capacity(sources.len());
+        for (index, source) in sources.iter().enumerate() {
+            let UndoStep::Trash { item } = &steps[index] else {
+                unreachable!()
+            };
+            crate::jobs::progress(
+                &source.to_string_lossy(),
+                0,
+                index as u64,
+                sources.len() as u64,
+            );
+            if let Err(error) = crate::jobs::checkpoint()
+                .and_then(|_| check_trash(source))
+                .and_then(|_| crate::trash::apply(core, item))
+            {
+                // Cancelled/failed batches retain only moves that reached the trash.
+                journal.set(
+                    &steps[..index],
+                    if index == 0 { "empty" } else { "running" },
+                )?;
+                return Err(error);
+            }
+            completed.push(json!({"from":item.original,"to":null}));
+        }
+        journal.finish(steps)?;
+        return Ok(
+            json!({"id":journal.id,"completed":completed,"count":completed.len(),"requires_confirmation":false}),
+        );
+    }
+    let destination = if kind == "duplicate" {
         None
     } else {
         let p = paths::decode(core, str_arg(args, "destination")?)?;
@@ -327,8 +380,8 @@ pub fn operate(core: &Core, args: &Value) -> Result<Value> {
     let mut reserved = HashMap::<PathBuf, PathBuf>::new();
     let selected = sources.iter().cloned().collect::<BTreeSet<_>>();
     for source in sources {
-        if kind == "trash" {
-            plan.push((source, None));
+        // A per-source skip survives a disappearing conflict. Global skip applies only to collisions.
+        if resolutions.get(&source) == Some(&"skip") {
             continue;
         }
         let parent = if kind == "duplicate" {
@@ -376,7 +429,7 @@ pub fn operate(core: &Core, args: &Value) -> Result<Value> {
             }
         }
         reserved.insert(target.clone(), source.clone());
-        plan.push((source, Some((target, replace))));
+        plan.push((source, (target, replace)));
     }
     if !conflicts.is_empty() {
         return Ok(json!({"requires_confirmation":true,"conflicts":conflicts}));
@@ -389,25 +442,15 @@ pub fn operate(core: &Core, args: &Value) -> Result<Value> {
         match kind {
             "copy" | "duplicate" => "复制文件",
             "move" => "移动文件",
-            "trash" => "移到回收站",
             _ => "创建符号链接",
         },
     )?;
     let mut steps = Vec::new();
     let mut completed = Vec::new();
     let total = plan.len() as u64;
-    for (index, (source, target)) in plan.into_iter().enumerate() {
+    for (index, (source, (target, replace))) in plan.into_iter().enumerate() {
         crate::jobs::checkpoint()?;
         crate::jobs::progress(&source.to_string_lossy(), 0, index as u64, total);
-        if kind == "trash" {
-            let item = crate::trash::plan(core, &source)?;
-            steps.push(UndoStep::Trash { item: item.clone() });
-            journal.record(&steps)?;
-            crate::trash::apply(core, &item)?;
-            completed.push(json!({"from":paths::encode(&source),"to":null}));
-            continue;
-        }
-        let (target, replace) = target.ok_or("缺少目标路径")?;
         if let Some(expected) = replace {
             let item = crate::trash::plan(core, &target)?;
             if replacement_version(&target)? != expected {

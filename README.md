@@ -12,13 +12,26 @@
   <a href="https://github.com/dBevil-z/FileManager/releases/latest"><img src="https://img.shields.io/github/v/release/dBevil-z/FileManager?color=6b8fcc" alt="Latest release" /></a>
 </p>
 
-Reopen a recent document, search across a project and organize files in two panes. FileManager brings tabs, workspaces, live previews and on-demand plugins together in one Linux desktop window.
+Find a recent document, organize files side by side and save the tabs and panes in a workspace. Reopen the project to pick up where you left off.
 
-![File browsing with glass folders and a live preview](docs/screenshots/filemanager-main.png)
+[**Download 0.3.0**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.0) · [What’s new](docs/releases/v0.3.0.md) · [Changelog](CHANGELOG.md) · [Upgrade guide](docs/releases.md)
 
-<p align="center"><em>Native 0.2.11 screenshots use sample names, paths and files modeled on a real desktop.</em></p>
+![Folder tabs, breadcrumbs, illustrations and a live preview in the file browser](docs/screenshots/filemanager-main.png)
 
-[Advanced Search](#advanced-search) · [Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+<p align="center"><em>Native FileManager 0.3.0 windows with sample files and paths.</em></p>
+
+[File browser](#file-browser) · [Advanced Search](#advanced-search) · [Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+
+## File browser
+
+- **Navigate** — Press `Ctrl+L` to enter a path and Tab to complete a folder. Enter a file path to reveal the file. Drag tabs to reorder them and use `Ctrl+Shift+T` to reopen a closed tab.
+- **Select and preview** — Filter the current folder with `Ctrl+F` and invert the selection with `Ctrl+I`. The preview pane summarizes types and known sizes and lets you step through selected files. Press `Shift+F10` for the context menu.
+- **Organize across folders** — In dual panes, F5 copies and F6 moves. Drag files to a highlighted folder tab, breadcrumb or sidebar folder to move them. Hold Ctrl when you start dragging to copy.
+- **Switch projects** — Press `Ctrl+K` to find workspaces, favorites, bookmarks or files. Use `Ctrl+Enter` to take the query into Advanced Search.
+
+A workspace groups folders and links while keeping the files in place. Save the layout to restore tabs and the right pane together. When a folder moves, relink it to update the saved layout.
+
+![Design studio workspace with project folders and a saved split layout](docs/screenshots/filemanager-workspace.png)
 
 ## Advanced Search
 
@@ -26,9 +39,11 @@ Open **Advanced Search** in the sidebar and type a filename or path. If you reme
 
 ![Dark search home with recent searches and recently opened items](docs/screenshots/filemanager-search.png)
 
-**Narrow a search to one project.** Type `Atlas` and choose the Design studio workspace to bring together documents, illustrations and spreadsheets from different directories. Use the arrow keys to select an item and Enter to open it, or reveal its parent folder. Save useful filters as a smart folder for one-click access from the sidebar.
+**Narrow a search to one project.** Type `Atlas` and choose the Design studio workspace to bring together documents, illustrations and spreadsheets from different directories. Use the arrow keys to select an item and Enter to open it, or reveal its parent folder. Save useful filters as a smart folder for one-click access from Advanced Search.
 
 ![Atlas smart folder showing cross-directory matches in light mode](docs/screenshots/filemanager-results.png)
+
+Start with files changed in the last 24 hours or files of at least 100 MiB. Filter by type and sort existing results without rescanning. Send files to Holding on the Drop Shelf to keep them handy without moving them.
 
 Search can use an existing `plocate` index. Press Enter to scan directories even without an index. FileManager adds no resident indexing service. Select a scope for content searches. The results flag incomplete scans, and Esc stops a running search. [User guide](docs/file-tools.md#advanced-search) · [Design and measurements](docs/advanced-search.md)
 
@@ -50,19 +65,32 @@ Search can use an existing `plocate` index. Press Enter to scan directories even
 
 The installable **LAN Transfer** plugin generates a QR code before choosing files. Add or remove shared files on the desktop at any time; connected browsers automatically sync only that explicit list without rescanning. Download selected files as a ZIP or upload into the chosen receive folder. See [LAN transfer](docs/lan-transfer.md).
 
-Workspaces can restore tabs and split-pane layouts, and Drop Shelf supports multi-selection. Task Center provides per-file remote reports and failure retries. Local and remote directory comparisons can copy selected source-only files. The context menu also provides batch image conversion and PDF merge/split, while download organization supports saved rules.
+The context menu also supports batch image conversion and PDF merging and splitting. Save rules to organize downloads. See the [feature matrix](docs/features.md) and [file tools guide](docs/file-tools.md).
 
-See the [feature matrix](docs/features.md) for implementation evidence and platform limits.
+### Choose which copies to keep
+
+In Smart Clean, select folders and scan for duplicates by content. In each group, choose **Keep instead** to change the retained copy. After confirmation, FileManager checks the files again before moving the selected copies to Trash.
+
+![Smart Clean groups matching files and marks the copy to keep](docs/screenshots/filemanager-clean.png)
+
+Moving files to Trash does not immediately free up space. Review results and operation history in Task Center, or search Trash by original path and restore a batch to another folder. Check the list before emptying Trash. Permanent deletion cannot be undone.
+
+### Remote files and packages
+
+- **Remote storage** — Pin connections, save remote folders and jump to a relative path. Select uploads across folders. Folder comparisons flag selections outside the current page. Review per-file reports and retry failed transfers in Task Center. [Connection guide](docs/remote-storage.md)
+- **Packages** — Filter by source, version or size. Inspect upgrade candidates in the local APT index, dependencies and installed files. Export a CSV or an installation script for manual review and execution. [Export rules](docs/file-tools.md#packages)
 
 ### Write and preview Markdown
 
-Open a note from search, edit on the left and check formatting and local images on the right. Go back to continue with the same search criteria.
+Open a note from search, jump to a heading or press `Ctrl+F` to find text in the source. Edit on the left and preview formatting and local images on the right. Go back to resume the search.
 
 ![Markdown split editor with an inline local illustration](docs/screenshots/filemanager-markdown.png)
 
 ### Continue where you left off
 
-Opening a directory reuses a tab at the same path, including Places, favourites, quick access, recent folders, folder navigation, and external requests. Sidebar directory links open a new tab if needed, preserving the original directory, filters, selection, and scroll position. The + button and Ctrl+T can still deliberately create a duplicate tab. Right-click a tab to close it, other tabs, tabs to either side, or all tabs. Closing all leaves a fresh Home tab; Ctrl+Shift+T restores closed directories one at a time. Other menus restore their last detail page, filters, view controls, selection, and scroll position. Remote storage remembers the connection, Bucket, directory, and page. These positions also survive a restart; completed scan results remain available only while the backend retains them during the current run.
+Opening a folder reuses its tab. A new folder opened from the sidebar gets its own tab, preserving the current filters, selection and scroll position. Use `Ctrl+T` to open the same folder twice.
+
+With navigation memory enabled, page positions and filters survive restarts. Remote storage also remembers the connection, bucket, folder and page. Cleanup results are available only while the backend retains the report in the current session.
 
 Use **Settings → Browsing and restore** to disable this behavior or reset menu positions. Inactive pages release their previews. Durable UI snapshots are limited to 256 KiB / 256 entries; remote list metadata is cached for at most four minutes, four locations, and 2 MiB. Credentials and server cursors are never written into UI snapshots.
 
@@ -96,8 +124,8 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.2.12_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.2.12_amd64.AppImage --appimage-extract-and-run`.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.3.0_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.3.0_amd64.AppImage --appimage-extract-and-run`.
 - Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 
 Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc baseline or guarantee every Linux distribution. `SHA256SUMS` and version-bound updater signatures accompany each release.
@@ -128,12 +156,14 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.2.12_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.0_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.2.12_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.2.12_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.0_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.0_amd64.AppImage
 ```
+
+After building, run `pnpm clean:build` to preview disk usage and `pnpm clean:build --apply` to remove intermediate files. The release executable and installers are preserved. [Cleanup details](CONTRIBUTING.md#clean-local-builds)
 
 Local source builds use `--no-sign` and do not require the maintainer signing key. Official releases are signed by the publishing workflow.
 
@@ -144,12 +174,13 @@ Choose one installation method to avoid duplicate launchers. Search for **FileMa
 | Shortcut            | Action                    | Shortcut         | Action          |
 | ------------------- | ------------------------- | ---------------- | --------------- |
 | `Ctrl+T` / `Ctrl+W` | Open / close a folder tab | `Ctrl+Tab`       | Next folder tab |
-| `Ctrl+Shift+T` | Reopen the last closed folder tab | | |
+| `Ctrl+Shift+T` | Reopen the last closed folder tab | `Ctrl+Alt+E` | Show the window |
 | `Ctrl+K`            | Quick switcher            | `Ctrl+L`         | Enter a path    |
+| `Ctrl+F` / `Ctrl+I` | Filter folder / invert selection | `Shift+F10` | Context menu |
 | `Space`             | Quick preview             | `F2`             | Rename          |
 | `F5` / `F6`         | Copy / move between panes | `Ctrl+Alt+Space` | Drop Shelf      |
 
-Shortcuts can be customized in Settings. `Control+Alt+E` shows the main window while the app is running in the background; login startup is available in Settings. Win+E is commonly owned by Dolphin and is not taken over. Conflicts are shown as inactive in Settings, where you can choose another combination. On Wayland, bind `filemanager` in system shortcuts; a system binding can also launch the app when it is not running. Global shortcuts and drag-and-drop depend on the desktop session.
+Some shortcuts can be customized in Settings. `Control+Alt+E` shows the main window while the app is running in the background; login startup is available in Settings. Win+E is commonly owned by Dolphin and is not taken over. Conflicts are shown as inactive in Settings, where you can choose another combination. On Wayland, bind `filemanager` in system shortcuts; a system binding can also launch the app when it is not running. Global shortcuts and drag-and-drop depend on the desktop session.
 
 ## Plugins
 
@@ -197,7 +228,7 @@ scripts/                   User installation and plugin packaging
 
 ## Performance and local data
 
-In a local test, the application process tree used 203 MiB PSS in a folder and peaked at 219 MiB during a machine-wide search. After 60 cycles and a minute back in the folder it still used 249 MiB. Long-session memory retention needs further work. See the [workload and measurements](docs/advanced-search.md#local-workload) and [historical validation record](docs/verification.md).
+In a local test of 0.2.11, the application process tree used 203 MiB PSS in a folder and peaked at 219 MiB during a machine-wide search. After 60 cycles and a minute back in the folder it still used 249 MiB. Long-session memory retention needs further work. See the [workload and measurements](docs/advanced-search.md#local-workload) and [historical validation record](docs/verification.md).
 
 Choose Automatic, a specific GPU or software rendering in **Settings → Appearance → Rendering GPU**, then restart FileManager. Automatic prefers available NVIDIA graphics, then other available devices. Systems with only an integrated GPU use that GPU by default. On systems with Intel `8086:A788` on i915, Automatic uses software rendering. Acceleration on this Intel GPU is disabled. Manually selecting a discrete GPU can still cause scrolling to freeze. If the visible main window misses six polling checks and WebKit reports it as unresponsive, FileManager switches its GPU preference to software rendering for the next launch, preserving any newer selection. It never forces a restart. Choices use PCI slots and fall back automatically if a GPU disappears. A discrete GPU may increase power use.
 
@@ -209,7 +240,7 @@ FileManager has no account system or telemetry. Bookmark metadata, remote images
 
 ## Project status and contributing
 
-This is an **early preview**. Media codecs and desktop integrations depend on system tools; some new interface strings and plugin metadata are currently Chinese. Broad Linux compatibility, complete cross-application drag-and-drop testing, and a signed online marketplace remain on the [roadmap](ROADMAP.md). Signed application updates are available from 0.2.4.
+The **0.3 series** is still an early preview. Media codecs and desktop integrations depend on system tools. Broad Linux compatibility, complete cross-application drag-and-drop testing, and a signed online marketplace remain on the [roadmap](ROADMAP.md). Signed application updates are available from 0.2.4.
 
 Read [CONTRIBUTING](CONTRIBUTING.md), browse [Issues](https://github.com/dBevil-z/FileManager/issues), or propose a plugin. Visual inspiration comes from [FileOS for Mac](https://fileosmac.com/); Linux implementation and the extension architecture live in this repository.
 

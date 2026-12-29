@@ -1,11 +1,20 @@
 import { t } from "../i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
-import { Archive, Layers, Plus, QrCode, X } from "lucide-react";
+import {
+  Archive,
+  Copy,
+  Layers,
+  MinusCircle,
+  Plus,
+  QrCode,
+  X,
+} from "lucide-react";
 import { useApp } from "../context";
 import { desktop, errorText, native, request } from "../api";
 import { useAsync } from "../hooks/useAsync";
 import type { Entry } from "../types";
+import { addShelfFolders } from "../lib/shelf";
 import { basename } from "../lib/files";
 import {
   startFileDrag,
@@ -48,6 +57,18 @@ export function Shelf({
   const selection = available.filter((entry) => selected.includes(entry.path));
   const selectedPaths = selection.map((entry) => entry.path);
   const shortcutPaths = selected.length ? selectedPaths : app.catalog.holding;
+  async function removeReferences(paths: string[]) {
+    const removed = new Set(paths);
+    try {
+      await app.updateCatalog((v) => ({
+        ...v,
+        holding: v.holding.filter((p) => !removed.has(p)),
+      }));
+      setSelected((old) => old.filter((p) => !removed.has(p)));
+    } catch {
+      /* updateCatalog reports the error. */
+    }
+  }
   async function shareSelection() {
     if (sharing || !selection.length) return;
     setSharing(true);
@@ -97,7 +118,14 @@ export function Shelf({
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (
-        (e.target as HTMLElement).closest("input,textarea") ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.isComposing ||
+        e.repeat ||
+        (e.key !== "Escape" &&
+          (e.target as HTMLElement).closest(
+            "input:not([type=checkbox]),textarea",
+          )) ||
         document.querySelector(".modal")
       )
         return;
@@ -158,14 +186,8 @@ export function Shelf({
         <div className="flex-1" />
         <IconButton
           label={t("设置固定目录")}
-          onClick={async () => {
-            const paths = await app.pickFiles({ directories: true });
-            if (paths.length)
-              await app.updateCatalog((v) => ({
-                ...v,
-                shelf: paths.slice(0, 9),
-              }));
-          }}
+          disabled={app.catalog.shelf.length >= 9}
+          onClick={() => void addShelfFolders(app)}
         >
           <Plus size={15} />
         </IconButton>
@@ -183,6 +205,7 @@ export function Shelf({
           <button
             data-shelf-path={path}
             className="shelf-target"
+            title={path}
             key={path}
             onClick={() => void send(path, shortcutPaths)}
             onDragOver={(e) => {
@@ -215,10 +238,8 @@ export function Shelf({
           </button>
         ))}
       </div>
-      <div
-        style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 10 }}
-      >
-        <span className="muted">Holding</span>
+      <div className="shelf-tools">
+        <strong>{t("暂存文件")}</strong>
         <span className="badge">{app.catalog.holding.length}</span>
         {!!available.length && (
           <Button
@@ -236,6 +257,18 @@ export function Shelf({
         {!!selection.length && (
           <>
             <span>{t("已选择 {0} 项", selection.length)}</span>
+            <IconButton
+              label={t("复制所选路径")}
+              onClick={() => void app.saveText(selectedPaths.join("\n"))}
+            >
+              <Copy size={15} />
+            </IconButton>
+            <IconButton
+              label={t("移除所选引用")}
+              onClick={() => void removeReferences(selectedPaths)}
+            >
+              <MinusCircle size={15} />
+            </IconButton>
             <IconButton
               label={t("压缩所选")}
               onClick={() =>
@@ -270,10 +303,7 @@ export function Shelf({
         {app.catalog.holding.length > 0 && (
           <button
             className="muted"
-            onClick={() => {
-              setSelected([]);
-              void app.updateCatalog((v) => ({ ...v, holding: [] }));
-            }}
+            onClick={() => void removeReferences(app.catalog.holding)}
           >
             {t("清空引用")}
           </button>
@@ -332,13 +362,7 @@ export function Shelf({
               <span>{entry?.name || basename(path)}</span>
               <IconButton
                 label={t("移除引用")}
-                onClick={() => {
-                  setSelected((old) => old.filter((item) => item !== path));
-                  void app.updateCatalog((v) => ({
-                    ...v,
-                    holding: v.holding.filter((x) => x !== path),
-                  }));
-                }}
+                onClick={() => void removeReferences([path])}
               >
                 <X size={10} />
               </IconButton>

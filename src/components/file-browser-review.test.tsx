@@ -3,6 +3,7 @@ import { act } from "react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { PreviewPane, Peek } from "./PreviewPane";
 import { FileBrowser } from "./FileBrowser";
+import { RecentFolders } from "../features/RecentFolders";
 import { Shelf } from "../features/Shelf";
 import { request } from "../api";
 import { setLanguage } from "../i18n";
@@ -303,9 +304,34 @@ it("offers template creation in a submenu and favourites for the current folder 
     ...app.catalog,
     favourites: [{ id: "old", name: "old", path: "/files" }],
   };
-  expect(update(catalog).favourites).toEqual([
+  expect(update(catalog)).toBe(catalog);
+  expect(update(app.catalog).favourites).toEqual([
     { id: expect.any(String), name: "files", path: "/files" },
   ]);
+});
+
+it("matches imported home aliases in the folder menu and recent folders", async () => {
+  const path = "/home/demo/Documents";
+  const app = appContext({ recentFolders: [path, path + "-old"] });
+  const other = { id: "other", name: "Other", path: "~/Other" };
+  app.catalog = {
+    ...app.catalog,
+    favourites: [other, { id: "docs", name: "Docs", path: "~/Documents/./" }],
+  };
+  vi.mocked(app.confirm).mockResolvedValue(true);
+  const memory = new ViewMemory();
+  const ui = await mount(
+    providers(memory, <FileBrowser {...props} path={path} />, app),
+  );
+  await click(ui.container.querySelector(".file-scroll"), "contextmenu");
+  await click(button(ui.container.querySelector('[role="menu"]')!, "移除收藏"));
+  const update = vi.mocked(app.updateCatalog).mock.calls[0][0];
+  expect(update(app.catalog).favourites).toEqual([other]);
+
+  await ui.render(providers(memory, <RecentFolders close={vi.fn()} />, app));
+  const [docs, old] = ui.container.querySelectorAll(".workflow-row");
+  expect(button(docs, "已收藏").disabled).toBe(true);
+  expect(button(old, "收藏此目录").disabled).toBe(false);
 });
 
 it("shows office and text by default and keeps folder creation when all file types are disabled", async () => {
@@ -729,4 +755,70 @@ it("discards a late child listing, retries after an error and pages within the e
   expect(container.querySelectorAll(".file-item.list")).toHaveLength(2);
   await click(button(container, "收起 nested"));
   expect(container.querySelectorAll(".file-item")).toHaveLength(1);
+});
+
+it("ignores stale page failures after switching folders and immediately lets the new one load more", async () => {
+  const memory = new ViewMemory();
+  const app = appContext();
+  let reject!: (e: Error) => void;
+  vi.mocked(request).mockImplementation(async (op, args) => {
+    if (op !== "list_directory") return {};
+    if (args?.path === "/files" && args.offset)
+      return new Promise((_, no) => {
+        reject = no;
+      });
+    const name = args?.offset ? "second" : "first";
+    return {
+      path: args?.path,
+      entries: [{ ...entry(name), path: args?.path + "/" + name }],
+      total: 2,
+      snapshot: "page",
+      next_offset: args?.offset ? 2 : 1,
+    };
+  });
+  const render = (path: string) =>
+    providers(memory, <FileBrowser {...props} path={path} />, app);
+  const ui = await mount(render("/files"));
+  const more = () =>
+    [...ui.container.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("载入更多"),
+    )!;
+  await click(more());
+  expect(more().disabled).toBe(true);
+  await ui.render(render("/other"));
+  expect(more().disabled).toBe(false);
+  await click(more());
+  await act(async () => reject(new Error("Late error")));
+  expect(
+    ui.container.querySelector('[data-path="/other/second"]'),
+  ).toBeTruthy();
+  expect(app.notify).not.toHaveBeenCalled();
+});
+
+it("keeps the new selection when a trash request finishes late", async () => {
+  const app = appContext();
+  let submit!: (v: { count: number }) => void;
+  vi.mocked(app.operate).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        submit = resolve;
+      }),
+  );
+  const ui = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />, app),
+  );
+  await click(
+    [...ui.container.querySelectorAll("button")].find((v) =>
+      v.textContent?.includes("载入更多"),
+    )!,
+  );
+  await click(ui.container.querySelector('[data-path="/files/a.txt"]'));
+  await act(async () => {
+    window.dispatchEvent(
+      new CustomEvent("filemanager-command", { detail: "trash" }),
+    );
+  });
+  await click(ui.container.querySelector('[data-path="/files/b.txt"]'));
+  await act(async () => submit({ count: 1 }));
+  expect(props.onSelect).toHaveBeenLastCalledWith([b]);
 });

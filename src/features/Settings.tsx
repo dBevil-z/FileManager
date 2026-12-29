@@ -2,25 +2,35 @@ import { t } from "../i18n";
 import { useState } from "react";
 import {
   Check,
-  Command,
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  Gauge,
+  History,
+  Plus,
+  RotateCcw,
+  Search,
+  X,
   Download,
-  Folder,
+  FilePlus2,
   Info,
   Keyboard,
   Layers,
   Monitor,
   Moon,
   Palette,
-  Settings2,
   ShieldCheck,
   Sun,
   Terminal,
   Trash2,
 } from "lucide-react";
 import { useApp } from "../context";
-import { desktop, native, request } from "../api";
+import { desktop, native, request, errorText } from "../api";
 import { useAsync } from "../hooks/useAsync";
-import type { Settings } from "../types";
+import { DevSearch, matchTerms } from "./DevTools";
+import { SettingsLayout } from "./SettingsLayout";
+import { addShelfFolders } from "../lib/shelf";
+import { defaultSettings, type Settings } from "../types";
 import { GlassFolder, clearPreviewCache } from "../components/FileIcon";
 import {
   Badge,
@@ -60,600 +70,939 @@ export function SettingsPage() {
   const [editing, setEditing] = useState<string | null>(null);
   const update = (v: Partial<Settings>) =>
     void app.updateSettings(v).catch(() => {});
+  const themes = [...skins, ...customSkins(s.customSkins)];
+  const current = themes.find((theme) => theme.id === s.skin) || skins[1];
+  const [clearing, setClearing] = useState(false);
+  const shortcuts = Object.entries(shortcutLabels).map(([id, label]) => ({
+    id,
+    label: t(label),
+    value: s.shortcuts[id] || shortcutDefaults[id],
+  }));
+  function movePin(path: string, delta: number) {
+    void app
+      .updateCatalog((catalog) => {
+        const shelf = [...catalog.shelf];
+        const index = shelf.indexOf(path);
+        if (index < 0 || index + delta < 0 || index + delta >= shelf.length)
+          return catalog;
+        shelf.splice(index, 1);
+        if (delta) shelf.splice(index + delta, 0, path);
+        return { ...catalog, shelf };
+      })
+      .catch(() => {});
+  }
   return (
-    <div className="feature-page settings-page">
-      <div className="page-heading">
-        <div className="heading-copy">
-          <h2>{t("把 FileManager，变成你的。")}</h2>
-          <p>{t("外观、工作习惯和桌面集成，都在这里。")}</p>
-        </div>
-        <Badge>FileManager {app.boot.version}</Badge>
-      </div>
-      <Section title={t("外观")}>
-        <div className="skin-grid">
-          {[...skins, ...customSkins(s.customSkins)].map((skin) => (
-            <button
-              key={skin.id}
-              className={`skin-card ${s.skin === skin.id ? "selected" : ""}`}
-              aria-pressed={s.skin === skin.id}
-              onClick={() =>
-                update({
-                  skin: skin.id,
-                  accent: skin.accent,
-                  folderColor: skin.folder,
-                })
-              }
-            >
-              <span
-                className="skin-sample"
-                style={{ background: skin.dark[0] }}
-              >
-                <i style={{ background: skin.dark[1] }} />
-                <span style={{ background: skin.dark[2] }} />
-                <b style={{ background: skin.accent }} />
-                <em style={{ background: skin.light[1] }} />
-              </span>
-              <span>
-                <strong>
-                  {skin.id.startsWith("custom-") ? skin.name : t(skin.name)}
-                </strong>
-                <small>{t(skin.subtitle)}</small>
-              </span>
-              {s.skin === skin.id && <Check size={13} />}
-            </button>
-          ))}
-        </div>
-        <ThemePackages />
-        {native && <GraphicsSetting />}
-        <Row
-          title={t("减少动态效果")}
-          description={t(
-            "保留状态反馈，关闭装饰动画。系统的减少动态偏好始终优先。",
-          )}
-        >
-          <Toggle
-            label={t("减少动态效果")}
-            checked={s.reduceMotion}
-            onChange={(v) => update({ reduceMotion: v })}
-          />
-        </Row>
-        <Row
-          title={t("主题")}
-          description={t("跟随系统，或选择你喜欢的明暗。")}
-        >
-          <div className="theme-options">
-            {(
-              [
-                ["system", Monitor, t("系统")],
-                ["light", Sun, t("浅色")],
-                ["dark", Moon, t("深色")],
-              ] as const
-            ).map(([value, Icon, label]) => (
-              <button
-                className={s.theme === value ? "active" : ""}
-                key={value}
-                onClick={() => update({ theme: value })}
-              >
-                <Icon size={13} />
-                {label}
-              </button>
-            ))}
-          </div>
-        </Row>
-        <Row title={t("强调色")}>
-          <div className="color-options">
-            {[
-              "#8b73ef",
-              "#6c9ee8",
-              "#61b29a",
-              "#cc9760",
-              "#d381a5",
-              "#9196a5",
-            ].map((color) => (
-              <button
-                key={color}
-                aria-label={color}
-                style={{ backgroundColor: color }}
-                className={s.accent === color ? "selected" : ""}
-                onClick={() => update({ accent: color })}
-              />
-            ))}
-            <input
-              aria-label={t("自定义强调色")}
-              type="color"
-              value={s.accent}
-              onChange={(e) => update({ accent: e.target.value })}
-            />
-          </div>
-        </Row>
-        <Row
-          title={t("文件夹样式")}
-          description={t("玻璃、纯色、扁平与系统蓝色。")}
-        >
-          <GlassFolder color={s.folderColor} style={s.folderStyle} small />
-          <Select
-            value={s.folderStyle}
-            onChange={(e) =>
-              update({ folderStyle: e.target.value as Settings["folderStyle"] })
-            }
-          >
-            <option value="glass">{t("玻璃")}</option>
-            <option value="plain">{t("纯色")}</option>
-            <option value="flat">{t("扁平")}</option>
-            <option value="system">{t("系统")}</option>
-          </Select>
-        </Row>
-        <Row title={t("默认文件夹颜色")}>
-          <input
-            type="color"
-            aria-label={t("默认文件夹颜色")}
-            value={s.folderColor}
-            onChange={(e) => update({ folderColor: e.target.value })}
-          />
-        </Row>
-        <Row title={t("界面语言")}>
-          <Select
-            value={s.language}
-            onChange={(e) => update({ language: e.target.value })}
-          >
-            <option value="zh-CN">简体中文</option>
-            <option value="en">English</option>
-            <option value="ja">日本語 (English)</option>
-            <option value="de">Deutsch (English)</option>
-            <option value="fr">Français (English)</option>
-            <option value="es">Español (English)</option>
-          </Select>
-        </Row>
-      </Section>
-      <Section title={t("打开方式")}>
-        <Row
-          title={t("默认终端")}
-          description={t("打开当前目录，或在项目中启动 Agent。")}
-        >
-          <Select
-            value={s.terminal}
-            onChange={(e) => update({ terminal: e.target.value })}
-          >
-            {["konsole", "gnome-terminal", "kitty", "alacritty"].map((id) => (
-              <option
-                key={id}
-                value={id}
-                disabled={
-                  apps.data ? !apps.data.some((a) => a.id === id) : false
-                }
-              >
-                {id}
-                {apps.data && !apps.data.some((a) => a.id === id)
-                  ? t(" · 未安装")
-                  : ""}
-              </option>
-            ))}
-          </Select>
-        </Row>
-        <Row title={t("默认编辑器")}>
-          <Select
-            value={s.editor}
-            onChange={(e) => update({ editor: e.target.value })}
-          >
-            {[
-              "code",
-              "cursor",
-              "zed",
-              "idea",
-              "webstorm",
-              "pycharm",
-              "kate",
-            ].map((id) => (
-              <option
-                key={id}
-                value={id}
-                disabled={
-                  apps.data ? !apps.data.some((a) => a.id === id) : false
-                }
-              >
-                {id}
-                {apps.data && !apps.data.some((a) => a.id === id)
-                  ? t(" · 未安装")
-                  : ""}
-              </option>
-            ))}
-          </Select>
-        </Row>
-        <Row
-          title={t("路径栏别名")}
-          description={t(
-            "输入 term: /目录 或 code: /目录，直接在终端或编辑器打开。",
-          )}
-        >
-          <kbd>Ctrl L</kbd>
-        </Row>
-      </Section>
-      <Section title={t("浏览与恢复")}>
-        <Row
-          title={t("记录最近访问目录")}
-          description={t("保留最近 20 个成功打开的目录；关闭后清除访问记录。")}
-        >
-          <Toggle
-            label={t("记录最近访问目录")}
-            checked={s.rememberRecentFolders}
-            onChange={(value) => update({ rememberRecentFolders: value })}
-          />
-        </Row>
-        <Row
-          title={t("记录最近打开的文件")}
-          description={t("暂停后保留已有记录。可在高级搜索中清除。")}
-        >
-          <Toggle
-            label={t("记录最近打开的文件")}
-            checked={s.rememberRecentFiles}
-            onChange={(value) => update({ rememberRecentFiles: value })}
-          />
-        </Row>
-        <Row
-          title={t("记录搜索历史")}
-          description={t("保留最近 30 次符合条件的搜索。可在高级搜索中清除。")}
-        >
-          <Toggle
-            label={t("记录搜索历史")}
-            checked={s.rememberSearchHistory}
-            onChange={(value) => update({ rememberSearchHistory: value })}
-          />
-        </Row>
-        <Row
-          title={t("记住浏览位置")}
-          description={t(
-            "保留目录标签、筛选和滚动位置，重启后也可恢复；打开目录优先复用同路径标签，侧栏目录没有匹配标签则新建。",
-          )}
-        >
-          <Toggle
-            label={t("记住浏览位置")}
-            checked={s.rememberNavigation}
-            onChange={(v) => update({ rememberNavigation: v })}
-          />
-        </Row>
-        <Row
-          title={t("重置各菜单位置")}
-          description={t(
-            "下次进入菜单时从起点开始，不影响文件和已保存的连接。",
-          )}
-        >
-          <Button onClick={app.resetViewMemory}>{t("重置位置")}</Button>
-        </Row>
-      </Section>
-      <Section title={t("工作资料备份")}>
-        <CatalogBackup />
-      </Section>
-      <Section title={t("桌面与 Drop Shelf")}>
-        <Row
-          title={t("显示系统托盘")}
-          description={t("关窗后继续运行，提供常用目录和工作空间。")}
-        >
-          <Toggle
-            label={t("系统托盘")}
-            checked={s.showTray}
-            onChange={(v) => update({ showTray: v })}
-          />
-        </Row>
-        <Row title={t("登录时启动")}>
-          <Toggle
-            label={t("登录启动")}
-            checked={s.startAtLogin}
-            onChange={(v) => update({ startAtLogin: v })}
-          />
-        </Row>
-        <Row
-          title={t("Drop Shelf 全局快捷键")}
-          description={t(
-            "默认避开 KDE 的 Alt Space。Wayland 下在 FileManager 获得焦点时可用。",
-          )}
-        >
-          <button className="shortcut-key" onClick={() => setEditing("shelf")}>
-            {s.shelfShortcut}
-          </button>
-        </Row>
-        <Row
-          title={t("拖动文件时显示 Shelf")}
-          description={t("X11 拖动检测；Wayland 采用快捷键与顶边触发。")}
-        >
-          <Toggle
-            label={t("拖动显示 Shelf")}
-            checked={s.shelfOnDrag}
-            onChange={(v) => update({ shelfOnDrag: v })}
-          />
-        </Row>
-        <Row title={t("顶边悬停触发")}>
-          <Toggle
-            label={t("顶边触发")}
-            checked={s.shelfOnHover}
-            onChange={(v) => update({ shelfOnHover: v })}
-          />
-        </Row>
-        <Row
-          title={t("固定 Shelf 目录")}
-          description={t("最多九个目录，可使用 1–9 键。")}
-        >
-          <Button
-            onClick={async () => {
-              const paths = await app.pickFiles({
-                directories: true,
-                multiple: true,
-              });
-              if (paths.length)
-                await app.updateCatalog((v) => ({
-                  ...v,
-                  shelf: paths.slice(0, 9),
-                }));
-            }}
-          >
-            {t("选择目录")}
-          </Button>
-        </Row>
-      </Section>
-      <Section title={t("新建文件类型")}>
-        <p className="muted new-file-hint">
-          {t("勾选后显示在右键新建菜单和新建文件窗口中。")}
-        </p>
-        <div className="new-file-options">
-          {templates.map((template) => (
-            <label className="check-label" key={template.id}>
-              <input
-                type="checkbox"
-                checked={s.newFileTemplates.includes(template.id)}
-                onChange={(event) => {
-                  const checked = event.target.checked;
-                  void app
-                    .updateSettings((current) => ({
-                      newFileTemplates: checked
-                        ? [
-                            ...new Set([
-                              ...current.newFileTemplates,
-                              template.id,
-                            ]),
-                          ]
-                        : current.newFileTemplates.filter(
-                            (id) => id !== template.id,
-                          ),
-                    }))
-                    .catch(() => {});
+    <>
+      <SettingsLayout
+        groups={[
+          {
+            id: "appearance",
+            title: t("外观"),
+            icon: Palette,
+            action: (
+              <Button
+                title={t("恢复默认外观")}
+                onClick={async () => {
+                  if (
+                    await app.confirm(
+                      t("恢复默认外观"),
+                      t(
+                        "仅重置主题、明暗、强调色和文件夹外观，保留已导入的主题。",
+                      ),
+                    )
+                  ) {
+                    const { skin, theme, accent, folderColor, folderStyle } =
+                      defaultSettings;
+                    update({ skin, theme, accent, folderColor, folderStyle });
+                  }
                 }}
-              />
-              {template.icon}
-              {t(template.label)}
-            </label>
-          ))}
-        </div>
-      </Section>
-      <Section title={t("快捷键")}>
-        <Row
-          title={t("全局打开文件管理器")}
-          description={
-            <>
-              {t(
-                "应用需在后台运行；若系统已占用 Win+E，请改用其他组合键。Wayland 请在系统快捷键中绑定 filemanager。",
-              )}
-              {openShortcut.data === false && (
-                <>
-                  <br />
-                  <span role="status" className="danger-text">
-                    {t(
-                      "全局打开快捷键未启用，请更换组合键；Wayland 请在系统快捷键中绑定 filemanager。",
+              >
+                <RotateCcw size={12} />
+                {t("恢复默认外观")}
+              </Button>
+            ),
+            content: (
+              <>
+                <div
+                  className="settings-look"
+                  data-keywords={[
+                    t("主题"),
+                    t("系统"),
+                    t("浅色"),
+                    t("深色"),
+                    "theme",
+                  ].join(" ")}
+                >
+                  <div>
+                    <small>{t("当前主题")}</small>
+                    <strong>
+                      {current.id.startsWith("custom-")
+                        ? current.name
+                        : t(current.name)}
+                    </strong>
+                    <div className="theme-options">
+                      {(
+                        [
+                          ["system", Monitor, t("系统")],
+                          ["light", Sun, t("浅色")],
+                          ["dark", Moon, t("深色")],
+                        ] as const
+                      ).map(([value, Icon, label]) => (
+                        <button
+                          className={s.theme === value ? "active" : ""}
+                          key={value}
+                          aria-pressed={s.theme === value}
+                          onClick={() => update({ theme: value })}
+                        >
+                          <Icon size={13} />
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div aria-hidden="true" className="settings-window">
+                    <i />
+                    <div>
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                    <div>
+                      {["Documents", "Downloads", "Pictures"].map((name) => (
+                        <GlassFolder
+                          key={name}
+                          name={name}
+                          color={s.folderColor}
+                          style={s.folderStyle}
+                          small
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div
+                  className="skin-grid"
+                  data-keywords={[
+                    t("主题"),
+                    ...themes.map((theme) => t(theme.name)),
+                  ].join(" ")}
+                >
+                  {themes.map((skin) => (
+                    <button
+                      key={skin.id}
+                      className={`skin-card ${s.skin === skin.id ? "selected" : ""}`}
+                      aria-pressed={s.skin === skin.id}
+                      onClick={() =>
+                        update({
+                          skin: skin.id,
+                          accent: skin.accent,
+                          folderColor: skin.folder,
+                        })
+                      }
+                    >
+                      <span
+                        className="skin-sample"
+                        style={{ background: skin.dark[0], color: skin.accent }}
+                      >
+                        <i style={{ background: skin.dark[1] }} />
+                        <span style={{ background: skin.dark[2] }} />
+                        <b style={{ background: skin.accent }} />
+                        <em style={{ background: skin.light[1] }} />
+                      </span>
+                      <span>
+                        <strong>
+                          {skin.id.startsWith("custom-")
+                            ? skin.name
+                            : t(skin.name)}
+                        </strong>
+                        <small>{t(skin.subtitle)}</small>
+                      </span>
+                      {s.skin === skin.id && <Check size={13} />}
+                    </button>
+                  ))}
+                </div>
+                <ThemePackages
+                  data-keywords={[
+                    t("主题包"),
+                    t("导入主题包"),
+                    t("导出当前主题"),
+                    "JSON",
+                  ].join(" ")}
+                />
+                {native && (
+                  <GraphicsSetting
+                    data-keywords={[t("渲染显卡"), "GPU", t("软件渲染")].join(
+                      " ",
                     )}
-                  </span>
-                </>
-              )}
-            </>
-          }
-        >
-          <button className="shortcut-key" onClick={() => setEditing("open")}>
-            {s.openShortcut}
-          </button>
-        </Row>
-        {Object.entries(shortcutLabels).map(([id, label]) => (
-          <Row key={id} title={t(label)}>
-            <button className="shortcut-key" onClick={() => setEditing(id)}>
-              {s.shortcuts[id] || shortcutDefaults[id]}
-            </button>
-          </Row>
-        ))}
-        <Row title={t("恢复快捷键")}>
-          <Button
-            onClick={() =>
-              update({
-                shortcuts: {},
-                openShortcut: "Control+Alt+E",
-                shelfShortcut: "Control+Alt+Space",
-              })
-            }
-          >
-            {t("恢复默认")}
-          </Button>
-        </Row>
-      </Section>
-      <Section title={t("系统搜索")}>
-        <Row title={t("索引工作空间")}>
-          <Toggle
-            label={t("索引工作空间")}
-            checked={s.indexWorkspaces}
-            onChange={(v) => update({ indexWorkspaces: v })}
-          />
-        </Row>
-        <Row title={t("索引书签集合")}>
-          <Toggle
-            label={t("索引集合")}
-            checked={s.indexCollections}
-            onChange={(v) => update({ indexCollections: v })}
-          />
-        </Row>
-        <Row
-          title={t("索引书签")}
-          description={t("供 FileManager CLI 和 KRunner 查询本地名称。")}
-        >
-          <Toggle
-            label={t("索引书签")}
-            checked={s.indexBookmarks}
-            onChange={(v) => update({ indexBookmarks: v })}
-          />
-        </Row>
-      </Section>
-      <Section title={t("性能与资源")}>
-        <ResourcePanel />
-        {native && (
-          <Row
-            title={t("运行日志")}
-            description={t("仅保存在本机，最多 2 个文件，每个 512 KiB。")}
-          >
-            <Button onClick={() => setLogsOpen(true)}>
-              {t("查看最近日志")}
-            </Button>
-          </Row>
-        )}
-        <Row
-          title={t("缩略图模式")}
-          description={t(
-            "轻量模式使用文件类型图标；选中文件仍可查看完整预览。",
-          )}
-        >
-          <Select
-            value={s.thumbnailMode}
-            onChange={(e) => {
-              clearPreviewCache();
-              update({
-                thumbnailMode: e.target.value as Settings["thumbnailMode"],
-              });
-            }}
-          >
-            <option value="auto">{t("按需生成缩略图")}</option>
-            <option value="icons">{t("轻量模式：仅图标")}</option>
-          </Select>
-        </Row>
-      </Section>
-      <Section title={t("访问与缓存")}>
-        <Row title={t("主目录访问")} description={app.boot.home}>
-          <Badge color="#72b99c">{t("可访问")}</Badge>
-        </Row>
-        <Row title={t("本地数据")} description={app.boot.data_dir}>
-          <Button
-            onClick={() =>
-              app.navigate({ type: "folder", path: app.boot.data_dir })
-            }
-          >
-            {t("打开")}
-          </Button>
-        </Row>
-        <Row
-          title={t("缩略图缓存")}
-          description={t("删除生成的预览，下次查看时会重新生成。")}
-        >
-          <Select
-            value={s.cacheLimitMB}
-            onChange={(e) => update({ cacheLimitMB: Number(e.target.value) })}
-          >
-            <option value={256}>256 MB</option>
-            <option value={512}>512 MB</option>
-            <option value={1024}>1 GB</option>
-            <option value={2048}>2 GB</option>
-          </Select>
-          <Button
-            onClick={async () => {
-              await request("clear_cache");
-              clearPreviewCache();
-              app.refreshAll();
-              app.notify(t("预览缓存已清空"));
-              app.refreshAll();
-            }}
-          >
-            <Trash2 size={12} />
-            {t("清空")}
-          </Button>
-        </Row>
-      </Section>
-      <Section title={t("关于与更新")}>
-        <Row
-          title={`FileManager Linux ${app.boot.version}`}
-          description={t("Tauri + Rust · 本机数据 · 系统 WebKit")}
-        >
-          <Badge>Linux</Badge>
-        </Row>
-        <Row title="GitHub" description={s.repositoryUrl}>
-          <Button
-            onClick={() => void desktop("open_url", { url: s.repositoryUrl })}
-          >
-            {t("访问")}
-          </Button>
-          <Button
-            onClick={async () => {
-              const value = await app.prompt(
-                t("GitHub 地址"),
-                s.repositoryUrl,
-                t(
-                  "官方项目仓库已配置。此地址仅影响展示链接，不改变签名更新来源。",
-                ),
-              );
-              if (value === null) return;
-              const valid = repository(value);
-              if (!valid) {
-                app.notify(
-                  t("请输入 https://github.com/用户名 或仓库地址"),
-                  true,
-                );
-                return;
-              }
-              await app.updateSettings({ repositoryUrl: valid.url });
-            }}
-          >
-            {t("修改地址")}
-          </Button>
-        </Row>
-        <Row title={t("软件介绍与使用指南")}>
-          <Button onClick={() => app.navigate({ type: "about" })}>
-            {t("关于 FileManager")}
-          </Button>
-        </Row>
-        <UpdatePanel />
-        <Row title={t("项目文档与反馈")}>
-          <Button
-            onClick={() =>
-              void desktop("open_url", { url: project.guide }).catch((e) =>
-                app.notify(String(e), true),
-              )
-            }
-          >
-            {t("项目使用指南")}
-          </Button>
-          <Button
-            onClick={() =>
-              void desktop("open_url", { url: project.issues }).catch((e) =>
-                app.notify(String(e), true),
-              )
-            }
-          >
-            {t("问题反馈")}
-          </Button>
-          <Button
-            onClick={() =>
-              void desktop("open_url", { url: project.roadmap }).catch((e) =>
-                app.notify(String(e), true),
-              )
-            }
-          >
-            {t("项目路线图")}
-          </Button>
-        </Row>
-      </Section>
+                  />
+                )}
+                <Row
+                  title={t("减少动态效果")}
+                  description={t(
+                    "保留状态反馈，关闭装饰动画。系统的减少动态偏好始终优先。",
+                  )}
+                >
+                  <Toggle
+                    label={t("减少动态效果")}
+                    checked={s.reduceMotion}
+                    onChange={(v) => update({ reduceMotion: v })}
+                  />
+                </Row>
+                <Row title={t("强调色")}>
+                  <div className="color-options">
+                    {[
+                      "#8b73ef",
+                      "#6c9ee8",
+                      "#61b29a",
+                      "#cc9760",
+                      "#d381a5",
+                      "#9196a5",
+                    ].map((color) => (
+                      <button
+                        key={color}
+                        aria-label={color}
+                        style={{ backgroundColor: color }}
+                        className={s.accent === color ? "selected" : ""}
+                        onClick={() => update({ accent: color })}
+                      />
+                    ))}
+                    <input
+                      aria-label={t("自定义强调色")}
+                      type="color"
+                      value={s.accent}
+                      onChange={(e) => update({ accent: e.target.value })}
+                    />
+                  </div>
+                </Row>
+                <Row
+                  title={t("文件夹样式")}
+                  description={t("玻璃、纯色、扁平与系统蓝色。")}
+                >
+                  <GlassFolder
+                    color={s.folderColor}
+                    style={s.folderStyle}
+                    small
+                  />
+                  <Select
+                    value={s.folderStyle}
+                    onChange={(e) =>
+                      update({
+                        folderStyle: e.target.value as Settings["folderStyle"],
+                      })
+                    }
+                  >
+                    <option value="glass">{t("玻璃")}</option>
+                    <option value="plain">{t("纯色")}</option>
+                    <option value="flat">{t("扁平")}</option>
+                    <option value="system">{t("系统")}</option>
+                  </Select>
+                </Row>
+                <Row title={t("默认文件夹颜色")}>
+                  <input
+                    type="color"
+                    aria-label={t("默认文件夹颜色")}
+                    value={s.folderColor}
+                    onChange={(e) => update({ folderColor: e.target.value })}
+                  />
+                </Row>
+                <Row title={t("界面语言")} keywords="language 中文 English">
+                  <Select
+                    value={s.language}
+                    onChange={(e) => update({ language: e.target.value })}
+                  >
+                    <option value="zh-CN">简体中文</option>
+                    <option value="en">English</option>
+                    <option value="ja">日本語 (English)</option>
+                    <option value="de">Deutsch (English)</option>
+                    <option value="fr">Français (English)</option>
+                    <option value="es">Español (English)</option>
+                  </Select>
+                </Row>
+              </>
+            ),
+          },
+          {
+            id: "open",
+            title: t("打开方式"),
+            icon: Terminal,
+            content: (
+              <>
+                <Row
+                  title={t("默认终端")}
+                  description={t("打开当前目录，或在项目中启动 Agent。")}
+                >
+                  <Select
+                    value={s.terminal}
+                    onChange={(e) => update({ terminal: e.target.value })}
+                  >
+                    {["konsole", "gnome-terminal", "kitty", "alacritty"].map(
+                      (id) => (
+                        <option
+                          key={id}
+                          value={id}
+                          disabled={
+                            apps.data
+                              ? !apps.data.some((a) => a.id === id)
+                              : false
+                          }
+                        >
+                          {id}
+                          {apps.data && !apps.data.some((a) => a.id === id)
+                            ? t(" · 未安装")
+                            : ""}
+                        </option>
+                      ),
+                    )}
+                  </Select>
+                </Row>
+                <Row title={t("默认编辑器")}>
+                  <Select
+                    value={s.editor}
+                    onChange={(e) => update({ editor: e.target.value })}
+                  >
+                    {[
+                      "code",
+                      "cursor",
+                      "zed",
+                      "idea",
+                      "webstorm",
+                      "pycharm",
+                      "kate",
+                    ].map((id) => (
+                      <option
+                        key={id}
+                        value={id}
+                        disabled={
+                          apps.data
+                            ? !apps.data.some((a) => a.id === id)
+                            : false
+                        }
+                      >
+                        {id}
+                        {apps.data && !apps.data.some((a) => a.id === id)
+                          ? t(" · 未安装")
+                          : ""}
+                      </option>
+                    ))}
+                  </Select>
+                </Row>
+                <Row
+                  title={t("路径栏别名")}
+                  description={t(
+                    "输入 term: /目录 或 code: /目录，直接在终端或编辑器打开。",
+                  )}
+                >
+                  <kbd>Ctrl L</kbd>
+                </Row>
+              </>
+            ),
+          },
+          {
+            id: "navigation",
+            title: t("浏览与恢复"),
+            icon: History,
+            content: (
+              <>
+                <Row
+                  title={t("记录最近访问目录")}
+                  description={t(
+                    "保留最近 20 个成功打开的目录；关闭后清除访问记录。",
+                  )}
+                >
+                  <Toggle
+                    label={t("记录最近访问目录")}
+                    checked={s.rememberRecentFolders}
+                    onChange={(value) =>
+                      update({ rememberRecentFolders: value })
+                    }
+                  />
+                </Row>
+                <Row
+                  title={t("记录最近打开的文件")}
+                  description={t("暂停后保留已有记录。可在高级搜索中清除。")}
+                >
+                  <Toggle
+                    label={t("记录最近打开的文件")}
+                    checked={s.rememberRecentFiles}
+                    onChange={(value) => update({ rememberRecentFiles: value })}
+                  />
+                </Row>
+                <Row
+                  title={t("记录搜索历史")}
+                  description={t(
+                    "保留最近 30 次符合条件的搜索。可在高级搜索中清除。",
+                  )}
+                >
+                  <Toggle
+                    label={t("记录搜索历史")}
+                    checked={s.rememberSearchHistory}
+                    onChange={(value) =>
+                      update({ rememberSearchHistory: value })
+                    }
+                  />
+                </Row>
+                <Row
+                  title={t("访问与搜索记录")}
+                  description={t("仅清除本机记录，保留文件和已保存的搜索。")}
+                >
+                  <Button
+                    disabled={
+                      !app.recentVisits.length && !app.recentFolders.length
+                    }
+                    onClick={async () => {
+                      if (
+                        await app.confirm(
+                          t("清空访问记录"),
+                          t("清除最近访问的文件和目录记录？"),
+                          true,
+                        )
+                      )
+                        app.clearVisits();
+                    }}
+                  >
+                    {t("清空访问记录")}
+                  </Button>
+                  <Button
+                    disabled={!app.searchHistory.length}
+                    onClick={async () => {
+                      if (
+                        await app.confirm(
+                          t("清空搜索历史"),
+                          t("清除本机的全部搜索历史？"),
+                          true,
+                        )
+                      )
+                        app.clearSearchHistory();
+                    }}
+                  >
+                    {t("清空搜索历史")} · {app.searchHistory.length}
+                  </Button>
+                </Row>
+                <Row
+                  title={t("记住浏览位置")}
+                  description={t(
+                    "保留目录标签、筛选和滚动位置，重启后也可恢复；打开目录优先复用同路径标签，侧栏目录没有匹配标签则新建。",
+                  )}
+                >
+                  <Toggle
+                    label={t("记住浏览位置")}
+                    checked={s.rememberNavigation}
+                    onChange={(v) => update({ rememberNavigation: v })}
+                  />
+                </Row>
+                <Row
+                  title={t("重置各菜单位置")}
+                  description={t(
+                    "清除浏览位置、筛选与远程置顶记录，保留文件和已保存的连接。",
+                  )}
+                >
+                  <Button onClick={app.resetViewMemory}>{t("重置位置")}</Button>
+                </Row>
+              </>
+            ),
+          },
+          {
+            id: "backup",
+            title: t("工作资料备份"),
+            icon: Download,
+            keywords:
+              t("导入") +
+              " " +
+              t("导出") +
+              " JSON " +
+              t("书签") +
+              " " +
+              t("工作空间"),
+            content: (
+              <>
+                <CatalogBackup />
+              </>
+            ),
+          },
+          {
+            id: "desktop",
+            title: t("桌面与 Drop Shelf"),
+            icon: Layers,
+            content: (
+              <>
+                <Row
+                  title={t("显示系统托盘")}
+                  description={t("关窗后继续运行，提供常用目录和工作空间。")}
+                >
+                  <Toggle
+                    label={t("系统托盘")}
+                    checked={s.showTray}
+                    onChange={(v) => update({ showTray: v })}
+                  />
+                </Row>
+                <Row title={t("登录时启动")}>
+                  <Toggle
+                    label={t("登录启动")}
+                    checked={s.startAtLogin}
+                    onChange={(v) => update({ startAtLogin: v })}
+                  />
+                </Row>
+                <Row
+                  title={t("Drop Shelf 全局快捷键")}
+                  keywords={s.shelfShortcut}
+                  description={t(
+                    "默认避开 KDE 的 Alt Space。Wayland 下在 FileManager 获得焦点时可用。",
+                  )}
+                >
+                  <button
+                    className="shortcut-key"
+                    onClick={() => setEditing("shelf")}
+                  >
+                    {s.shelfShortcut}
+                  </button>
+                </Row>
+                <Row
+                  title={t("拖动文件时显示 Shelf")}
+                  description={t(
+                    "X11 拖动检测；Wayland 采用快捷键与顶边触发。",
+                  )}
+                >
+                  <Toggle
+                    label={t("拖动显示 Shelf")}
+                    checked={s.shelfOnDrag}
+                    onChange={(v) => update({ shelfOnDrag: v })}
+                  />
+                </Row>
+                <Row title={t("顶边悬停触发")}>
+                  <Toggle
+                    label={t("顶边触发")}
+                    checked={s.shelfOnHover}
+                    onChange={(v) => update({ shelfOnHover: v })}
+                  />
+                </Row>
+                <Row
+                  title={t("固定 Shelf 目录")}
+                  description={t("按 1–9 快速投递。未固定目录时使用常用位置。")}
+                >
+                  <span className="muted">{app.catalog.shelf.length} / 9</span>
+                  <Button
+                    disabled={app.catalog.shelf.length >= 9}
+                    onClick={() => void addShelfFolders(app)}
+                  >
+                    <Plus size={13} />
+                    {t("添加目录")}
+                  </Button>
+                </Row>
+                {app.catalog.shelf.map((path, index) => (
+                  <Row key={path} title={path} keywords={t("固定 Shelf 目录")}>
+                    <kbd>{index + 1}</kbd>
+                    <IconButton
+                      label={t("上移") + " " + path}
+                      disabled={!index}
+                      onClick={() => movePin(path, -1)}
+                    >
+                      <ArrowUp size={14} />
+                    </IconButton>
+                    <IconButton
+                      label={t("下移") + " " + path}
+                      disabled={index + 1 === app.catalog.shelf.length}
+                      onClick={() => movePin(path, 1)}
+                    >
+                      <ArrowDown size={14} />
+                    </IconButton>
+                    <IconButton
+                      label={t("取消固定") + " " + path}
+                      onClick={() => movePin(path, 0)}
+                    >
+                      <X size={14} />
+                    </IconButton>
+                  </Row>
+                ))}
+              </>
+            ),
+          },
+          {
+            id: "new-files",
+            title: t("新建文件类型"),
+            icon: FilePlus2,
+            keywords: [
+              t("模板"),
+              ...templates.map((item) => t(item.label) + " " + item.id),
+            ].join(" "),
+            action: (
+              <Button
+                title={t("恢复默认类型")}
+                onClick={() =>
+                  update({ newFileTemplates: defaultSettings.newFileTemplates })
+                }
+              >
+                <RotateCcw size={12} />
+                {t("恢复默认类型")}
+              </Button>
+            ),
+            content: (
+              <>
+                <p className="muted new-file-hint">
+                  {t("勾选后显示在右键新建菜单和新建文件窗口中。")}
+                </p>
+                <div className="new-file-options">
+                  {templates.map((template) => (
+                    <label className="check-label" key={template.id}>
+                      <input
+                        type="checkbox"
+                        checked={s.newFileTemplates.includes(template.id)}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          void app
+                            .updateSettings((current) => ({
+                              newFileTemplates: checked
+                                ? [
+                                    ...new Set([
+                                      ...current.newFileTemplates,
+                                      template.id,
+                                    ]),
+                                  ]
+                                : current.newFileTemplates.filter(
+                                    (id) => id !== template.id,
+                                  ),
+                            }))
+                            .catch(() => {});
+                        }}
+                      />
+                      {template.icon}
+                      {t(template.label)}
+                    </label>
+                  ))}
+                </div>
+              </>
+            ),
+          },
+          {
+            id: "shortcuts",
+            title: t("快捷键"),
+            icon: Keyboard,
+            action: (
+              <Button
+                title={t("复制快捷键清单")}
+                onClick={() =>
+                  void app.saveText(
+                    [
+                      [t("全局打开文件管理器"), s.openShortcut],
+                      [t("Drop Shelf 全局快捷键"), s.shelfShortcut],
+                      ...shortcuts.map((k) => [k.label, k.value]),
+                    ]
+                      .map((pair) => pair.join("\t"))
+                      .join("\n"),
+                  )
+                }
+              >
+                <Copy size={12} />
+                {t("复制快捷键清单")}
+              </Button>
+            ),
+            content: (
+              <>
+                <Row
+                  title={t("全局打开文件管理器")}
+                  keywords={s.openShortcut + " Wayland Win+E"}
+                  description={
+                    <>
+                      {t(
+                        "应用需在后台运行；若系统已占用 Win+E，请改用其他组合键。Wayland 请在系统快捷键中绑定 filemanager。",
+                      )}
+                      {openShortcut.data === false && (
+                        <>
+                          <br />
+                          <span role="status" className="danger-text">
+                            {t(
+                              "全局打开快捷键未启用，请更换组合键；Wayland 请在系统快捷键中绑定 filemanager。",
+                            )}
+                          </span>
+                        </>
+                      )}
+                    </>
+                  }
+                >
+                  <button
+                    className="shortcut-key"
+                    onClick={() => setEditing("open")}
+                  >
+                    {s.openShortcut}
+                  </button>
+                </Row>
+                {shortcuts.map(({ id, label, value }) => (
+                  <Row key={id} title={label} keywords={value}>
+                    <button
+                      className="shortcut-key"
+                      onClick={() => setEditing(id)}
+                    >
+                      {value}
+                    </button>
+                  </Row>
+                ))}
+                <Row title={t("恢复快捷键")}>
+                  <Button
+                    onClick={async () => {
+                      if (
+                        await app.confirm(
+                          t("恢复快捷键"),
+                          t("将应用快捷键及两个全局快捷键恢复为默认值？"),
+                        )
+                      )
+                        update({
+                          shortcuts: {},
+                          openShortcut: defaultSettings.openShortcut,
+                          shelfShortcut: defaultSettings.shelfShortcut,
+                        });
+                    }}
+                  >
+                    {t("恢复默认")}
+                  </Button>
+                </Row>
+              </>
+            ),
+          },
+          {
+            id: "index",
+            title: t("系统搜索"),
+            icon: Search,
+            content: (
+              <>
+                <Row title={t("索引工作空间")}>
+                  <Toggle
+                    label={t("索引工作空间")}
+                    checked={s.indexWorkspaces}
+                    onChange={(v) => update({ indexWorkspaces: v })}
+                  />
+                </Row>
+                <Row title={t("索引书签集合")}>
+                  <Toggle
+                    label={t("索引集合")}
+                    checked={s.indexCollections}
+                    onChange={(v) => update({ indexCollections: v })}
+                  />
+                </Row>
+                <Row
+                  title={t("索引书签")}
+                  description={t(
+                    "供 FileManager CLI 和 KRunner 查询本地名称。",
+                  )}
+                >
+                  <Toggle
+                    label={t("索引书签")}
+                    checked={s.indexBookmarks}
+                    onChange={(v) => update({ indexBookmarks: v })}
+                  />
+                </Row>
+              </>
+            ),
+          },
+          {
+            id: "resources",
+            title: t("性能与资源"),
+            icon: Gauge,
+            keywords: t("内存") + " " + t("进程") + " PSS RSS " + t("缓存"),
+            content: (
+              <>
+                <ResourcePanel />
+                {native && (
+                  <Row
+                    title={t("运行日志")}
+                    description={t(
+                      "仅保存在本机，最多 2 个文件，每个 512 KiB。",
+                    )}
+                  >
+                    <Button onClick={() => setLogsOpen(true)}>
+                      {t("查看最近日志")}
+                    </Button>
+                  </Row>
+                )}
+                <Row
+                  title={t("缩略图模式")}
+                  description={t(
+                    "轻量模式使用文件类型图标；选中文件仍可查看完整预览。",
+                  )}
+                >
+                  <Select
+                    value={s.thumbnailMode}
+                    onChange={(e) => {
+                      clearPreviewCache();
+                      update({
+                        thumbnailMode: e.target
+                          .value as Settings["thumbnailMode"],
+                      });
+                    }}
+                  >
+                    <option value="auto">{t("按需生成缩略图")}</option>
+                    <option value="icons">{t("轻量模式：仅图标")}</option>
+                  </Select>
+                </Row>
+              </>
+            ),
+          },
+          {
+            id: "cache",
+            title: t("访问与缓存"),
+            icon: ShieldCheck,
+            content: (
+              <>
+                <Row title={t("主目录访问")} description={app.boot.home}>
+                  <Badge color="#72b99c">{t("可访问")}</Badge>
+                </Row>
+                <Row title={t("本地数据")} description={app.boot.data_dir}>
+                  <Button
+                    onClick={() =>
+                      app.navigate({ type: "folder", path: app.boot.data_dir })
+                    }
+                  >
+                    {t("打开")}
+                  </Button>
+                </Row>
+                <Row
+                  title={t("缩略图缓存")}
+                  description={t("删除生成的预览，下次查看时会重新生成。")}
+                >
+                  <Select
+                    value={s.cacheLimitMB}
+                    onChange={(e) =>
+                      update({ cacheLimitMB: Number(e.target.value) })
+                    }
+                  >
+                    <option value={256}>256 MB</option>
+                    <option value={512}>512 MB</option>
+                    <option value={1024}>1 GB</option>
+                    <option value={2048}>2 GB</option>
+                  </Select>
+                  <Button
+                    disabled={clearing}
+                    onClick={async () => {
+                      if (
+                        !(await app.confirm(
+                          t("清空缩略图缓存"),
+                          t("删除生成的预览，下次查看时会重新生成。"),
+                        ))
+                      )
+                        return;
+                      setClearing(true);
+                      try {
+                        await request("clear_cache");
+                        clearPreviewCache();
+                        app.refreshAll();
+                        app.notify(t("预览缓存已清空"));
+                      } catch (e) {
+                        app.notify(errorText(e), true);
+                      } finally {
+                        setClearing(false);
+                      }
+                    }}
+                  >
+                    <Trash2 size={12} />
+                    {t("清空")}
+                  </Button>
+                </Row>
+              </>
+            ),
+          },
+          {
+            id: "about",
+            title: t("关于与更新"),
+            icon: Info,
+            keywords: t("检查更新") + " " + t("版本"),
+            content: (
+              <>
+                <Row
+                  title={`FileManager Linux ${app.boot.version}`}
+                  description={t("Tauri + Rust · 本机数据 · 系统 WebKit")}
+                >
+                  <Badge>Linux</Badge>
+                </Row>
+                <Row title="GitHub" description={s.repositoryUrl}>
+                  <Button
+                    onClick={() =>
+                      void desktop("open_url", { url: s.repositoryUrl }).catch(
+                        (e) => app.notify(errorText(e), true),
+                      )
+                    }
+                  >
+                    {t("访问")}
+                  </Button>
+                  <Button
+                    onClick={async () => {
+                      const value = await app.prompt(
+                        t("GitHub 地址"),
+                        s.repositoryUrl,
+                        t(
+                          "官方项目仓库已配置。此地址仅影响展示链接，不改变签名更新来源。",
+                        ),
+                      );
+                      if (value === null) return;
+                      const valid = repository(value);
+                      if (!valid) {
+                        app.notify(
+                          t("请输入 https://github.com/用户名 或仓库地址"),
+                          true,
+                        );
+                        return;
+                      }
+                      update({ repositoryUrl: valid.url });
+                    }}
+                  >
+                    {t("修改地址")}
+                  </Button>
+                </Row>
+                <Row title={t("软件介绍与使用指南")}>
+                  <Button onClick={() => app.navigate({ type: "about" })}>
+                    {t("关于 FileManager")}
+                  </Button>
+                </Row>
+                <UpdatePanel />
+                <Row title={t("项目文档与反馈")}>
+                  <Button
+                    onClick={() =>
+                      void desktop("open_url", { url: project.guide }).catch(
+                        (e) => app.notify(String(e), true),
+                      )
+                    }
+                  >
+                    {t("项目使用指南")}
+                  </Button>
+                  <Button
+                    onClick={() =>
+                      void desktop("open_url", { url: project.issues }).catch(
+                        (e) => app.notify(String(e), true),
+                      )
+                    }
+                  >
+                    {t("问题反馈")}
+                  </Button>
+                  <Button
+                    onClick={() =>
+                      void desktop("open_url", { url: project.roadmap }).catch(
+                        (e) => app.notify(String(e), true),
+                      )
+                    }
+                  >
+                    {t("项目路线图")}
+                  </Button>
+                </Row>
+              </>
+            ),
+          },
+        ]}
+      />
       {logsOpen && <RecentLogs close={() => setLogsOpen(false)} />}
       {editing && (
         <ShortcutEditor id={editing} close={() => setEditing(null)} />
       )}
-    </div>
+    </>
   );
 }
 function RecentLogs({ close }: { close: () => void }) {
   const app = useApp();
   const logs = useAsync(() => desktop<string[]>("recent_logs"), []);
-  const text = logs.data?.join("\n");
+  const [query, setQuery] = useState("");
+  const filtered = logs.data?.filter((line) => matchTerms(query, line)) ?? [];
+  const text = filtered.join("\n");
   return (
     <Modal
+      icon={<Terminal size={16} />}
       wide
+      className="log-dialog"
       title={t("最近日志")}
       onClose={close}
       footer={
@@ -673,13 +1022,19 @@ function RecentLogs({ close }: { close: () => void }) {
         </>
       }
     >
+      <div className="workflow-inline">
+        <DevSearch value={query} change={setQuery} label={t("筛选日志")} />
+        <span className="muted">
+          {filtered.length} / {logs.data?.length ?? 0}
+        </span>
+      </div>
       {logs.error ? (
         <ErrorState error={logs.error} />
       ) : logs.loading && !logs.data ? (
         <Loading />
       ) : (
         <pre className="confirmation-text" tabIndex={0}>
-          {text || t("暂无日志")}
+          {text || t(query ? "没有匹配的项目" : "暂无日志")}
         </pre>
       )}
     </Modal>
@@ -781,20 +1136,6 @@ function GraphicsSetting() {
   );
 }
 
-function Section({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="settings-section">
-      <h3>{title}</h3>
-      <div className="settings-group">{children}</div>
-    </section>
-  );
-}
 function Row({
   title,
   description,
@@ -802,6 +1143,7 @@ function Row({
 }: {
   title: string;
   description?: React.ReactNode;
+  keywords?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -834,6 +1176,7 @@ function ShortcutEditor({ id, close }: { id: string; close: () => void }) {
   );
   return (
     <Modal
+      icon={<Keyboard size={16} />}
       title={t("设置快捷键")}
       onClose={close}
       footer={
@@ -877,6 +1220,7 @@ function ShortcutEditor({ id, close }: { id: string; close: () => void }) {
           value={value}
           readOnly
           onKeyDown={(e) => {
+            if (e.key === "Tab") return;
             e.preventDefault();
             e.stopPropagation();
             const key = keyString(e.nativeEvent);

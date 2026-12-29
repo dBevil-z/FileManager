@@ -26,6 +26,7 @@ export function useFolderRows(
   filter: string,
   sort: string,
   group: string,
+  descending: boolean,
 ) {
   const [branches, setBranches] = useState(new Map<string, Branch>());
   const locale = getLocale();
@@ -83,18 +84,22 @@ export function useFolderRows(
     }
   }
 
-  const layout = useMemo(() => {
+  const compare = useMemo(() => {
     const collator = new Intl.Collator(locale, { numeric: true });
-    const compare = (a: Entry, b: Entry) =>
+    const direction = descending ? -1 : 1;
+    return (a: Entry, b: Entry) =>
       Number(isFolder(b)) - Number(isFolder(a)) ||
-      (sort === "modified"
-        ? (b.modified || 0) - (a.modified || 0)
-        : sort === "size"
-          ? (b.size || 0) - (a.size || 0)
-          : sort === "kind"
-            ? collator.compare(kindLabel(a), kindLabel(b))
-            : 0) ||
+      direction *
+        (sort === "modified"
+          ? (a.modified || 0) - (b.modified || 0)
+          : sort === "size"
+            ? (a.size || 0) - (b.size || 0)
+            : sort === "kind"
+              ? collator.compare(kindLabel(a), kindLabel(b))
+              : collator.compare(a.name, b.name)) ||
       collator.compare(a.name, b.name);
+  }, [locale, sort, descending]);
+  const layout = useMemo(() => {
     const query = filter.toLowerCase();
     const roots = (listing?.entries ?? [])
       .filter((e) => !query || e.name.toLowerCase().includes(query))
@@ -109,7 +114,7 @@ export function useFolderRows(
         : group === "type"
           ? groupLabel(entry)
           : group === "date"
-            ? shortDate(entry.modified).replace(/ \d+:\d+$/, "")
+            ? shortDate(entry.modified, true)
             : t("文件");
       const bucket = groups.get(label);
       if (bucket) bucket.push(entry);
@@ -145,7 +150,7 @@ export function useFolderRows(
       append(values, 0);
     }
     return { rows, entries, parents };
-  }, [listing, view, columns, filter, sort, group, locale, branches]);
+  }, [listing, view, columns, filter, compare, group, locale, branches]);
 
-  return { ...layout, branches, read, collapse };
+  return { ...layout, branches, read, collapse, compare };
 }

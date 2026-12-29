@@ -203,10 +203,13 @@ export class ViewMemory {
     }
     this.schedule();
   }
-  dispose() {
-    clearTimeout(this.timer);
-    for (const entry of this.runtime.values()) entry.dispose();
-    this.runtime.clear();
+  dispose(prefix = "") {
+    for (const [key, entry] of this.runtime) {
+      if (!key.startsWith(prefix)) continue;
+      this.runtime.delete(key);
+      entry.dispose();
+    }
+    this.schedule();
   }
 }
 
@@ -276,6 +279,8 @@ export function isPage(value: unknown, depth = 0): value is Page {
       );
     default:
       return [
+        "places",
+        "favourites",
         "tasks",
         "checksums",
         "packages",

@@ -1,40 +1,22 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Eye, FolderOpen } from "lucide-react";
+import { Check, Eye, FolderOpen, Layers, Link2 } from "lucide-react";
 import { FileIcon } from "../components/FileIcon";
 import { IconButton } from "../components/ui";
+import { useApp } from "../context";
+import { startFileDrag } from "../lib/drag";
+import { searchKindLabel } from "./SearchPanels";
 import { getLocale, t } from "../i18n";
 import {
   basename,
+  displayPath,
   formatBytes,
   isFolder,
+  kindColors,
   kindLabel,
   shortDate,
 } from "../lib/files";
 import type { Entry } from "../types";
-
-export function searchPath(path: string, home: string, parent = false) {
-  let display = path;
-  if (path.startsWith("fileos:bytes:")) {
-    try {
-      const bytes = atob(
-        path
-          .slice("fileos:bytes:".length)
-          .replace(/-/g, "+")
-          .replace(/_/g, "/"),
-      );
-      display = new TextDecoder().decode(
-        Uint8Array.from(bytes, (char) => char.charCodeAt(0)),
-      );
-    } catch {
-      return path;
-    }
-  }
-  if (parent) display = display.slice(0, display.lastIndexOf("/")) || "/";
-  return home && (display === home || display.startsWith(home + "/"))
-    ? "~" + display.slice(home.length)
-    : display;
-}
 
 let relative: Intl.RelativeTimeFormat | undefined;
 let relativeLocale: string;
@@ -64,6 +46,41 @@ function SearchName({ entry, query }: { entry: Entry; query: string }) {
     .map((part, index) => (index % 2 ? <mark key={index}>{part}</mark> : part));
 }
 
+export function ResultTypes({
+  counts,
+  active,
+  total,
+  onChange,
+}: {
+  counts: Map<string, number>;
+  active: string;
+  total: number;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div
+      className="search-result-types"
+      role="group"
+      aria-label={t("在结果中筛选")}
+    >
+      {[["", total] as const, ...counts].map(([kind, count]) => (
+        <button
+          type="button"
+          key={kind}
+          aria-pressed={active === kind}
+          onClick={() => onChange(kind)}
+        >
+          {kind && (
+            <i style={{ background: kindColors[kind] ?? "var(--muted)" }} />
+          )}
+          <span>{kind ? searchKindLabel(kind) : t("全部")}</span>
+          <small>{count}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function SearchResults({
   entries,
   home,
@@ -85,6 +102,7 @@ export function SearchResults({
   onPeek: (entry: Entry) => void;
   onReveal: (entry: Entry) => void;
 }) {
+  const app = useApp();
   const scroll = useRef<HTMLDivElement>(null);
   const virtualized = entries.length > 50;
   const index = entries.findIndex((entry) => entry.path === selected);
@@ -131,64 +149,94 @@ export function SearchResults({
       else onOpen(entry);
     }
   }
-  const row = (entry: Entry, at: number) => (
-    <div
-      className={`search-result-row ${entry.path === selected ? "search-selected" : ""}`}
-      onFocus={() => onSelect(at)}
-      role="listitem"
-      aria-posinset={at + 1}
-      aria-setsize={entries.length}
-    >
-      <button
-        type="button"
-        className="search-file-link"
-        tabIndex={at === Math.max(0, index) ? 0 : -1}
-        title={searchPath(entry.path, "")}
-        onClick={() => onOpen(entry)}
+  const row = (entry: Entry, at: number) => {
+    const tabIndex = at === Math.max(0, index) ? 0 : -1;
+    const held = app.catalog.holding.includes(entry.path);
+    return (
+      <div
+        className={`search-result-row ${entry.path === selected ? "search-selected" : ""}`}
+        onFocus={() => onSelect(at)}
+        role="listitem"
+        aria-posinset={at + 1}
+        aria-setsize={entries.length}
       >
-        <FileIcon entry={entry} />
-        <span>
-          <span className="search-ellipsis">
-            <SearchName entry={entry} query={query} />
-          </span>
-          <small className="search-ellipsis">
-            {searchPath(entry.path, home, true)}
-          </small>
-        </span>
-      </button>
-      <small className="search-size">
-        {isFolder(entry) ? kindLabel(entry) : formatBytes(entry.size)}
-      </small>
-      <div className="search-row-tail">
-        <time
-          className="search-time"
-          dateTime={
-            entry.modified
-              ? new Date(entry.modified * 1000).toISOString()
-              : undefined
+        <button
+          type="button"
+          className="search-file-link"
+          tabIndex={tabIndex}
+          title={displayPath(entry.path, "")}
+          draggable
+          onDragStart={(event) =>
+            startFileDrag(event, [entry.path], "copy", app.notify)
           }
+          onClick={() => onOpen(entry)}
         >
-          {entry.modified ? visitTime(entry.modified) : ""}
-        </time>
-        <div className="search-row-actions">
-          <IconButton
-            label={t("快速预览")}
-            tabIndex={at === Math.max(0, index) ? 0 : -1}
-            onClick={() => onPeek(entry)}
+          <FileIcon entry={entry} />
+          <span>
+            <span className="search-ellipsis">
+              <SearchName entry={entry} query={query} />
+            </span>
+            <small className="search-ellipsis">
+              {displayPath(entry.path, home, true)}
+            </small>
+          </span>
+        </button>
+        <small className="search-size">
+          {isFolder(entry) ? kindLabel(entry) : formatBytes(entry.size)}
+        </small>
+        <div className="search-row-tail">
+          <time
+            className="search-time"
+            dateTime={
+              entry.modified
+                ? new Date(entry.modified * 1000).toISOString()
+                : undefined
+            }
           >
-            <Eye size={16} />
-          </IconButton>
-          <IconButton
-            label={t("定位文件")}
-            tabIndex={at === Math.max(0, index) ? 0 : -1}
-            onClick={() => onReveal(entry)}
-          >
-            <FolderOpen size={16} />
-          </IconButton>
+            {entry.modified ? visitTime(entry.modified) : ""}
+          </time>
+          <div className="search-row-actions">
+            <IconButton
+              label={t("快速预览")}
+              tabIndex={tabIndex}
+              onClick={() => onPeek(entry)}
+            >
+              <Eye size={16} />
+            </IconButton>
+            <IconButton
+              label={t("定位文件")}
+              tabIndex={tabIndex}
+              onClick={() => onReveal(entry)}
+            >
+              <FolderOpen size={16} />
+            </IconButton>
+            <IconButton
+              label={t("复制路径")}
+              tabIndex={tabIndex}
+              onClick={() => void app.saveText(entry.path)}
+            >
+              <Link2 size={16} />
+            </IconButton>
+            <IconButton
+              label={t(held ? "已添加到 Holding" : "添加到 Holding")}
+              tabIndex={tabIndex}
+              disabled={held}
+              onClick={() =>
+                void app
+                  .updateCatalog((catalog) => ({
+                    ...catalog,
+                    holding: [...new Set([...catalog.holding, entry.path])],
+                  }))
+                  .catch(() => {})
+              }
+            >
+              {held ? <Check size={16} /> : <Layers size={16} />}
+            </IconButton>
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
   return (
     <div
       className="search-results-list"

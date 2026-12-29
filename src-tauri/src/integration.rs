@@ -254,14 +254,29 @@ impl Runner {
             );
         }
         for (name, page) in [
+            ("位置 places", "places"),
+            ("收藏目录 favourites", "favourites"),
+            ("工作空间 workspaces", "workspace"),
+            ("书签 bookmarks", "bookmarks"),
+            ("远程存储 remote", "remote"),
             ("智能清理 clean", "clean"),
+            ("校验清单核对 checksums", "checksums"),
+            ("插件中心 plugins", "plugins"),
+            ("关于本机 system", "system"),
+            ("关于 FileManager about", "about"),
             ("软件包 packages", "packages"),
             ("设置 settings", "settings"),
+            ("任务中心 tasks", "tasks"),
+            ("回收站 trash", "trash"),
             ("AI Agents", "agents"),
         ] {
             if name.to_lowercase().contains(query) {
                 push(
-                    json!({"page":{"type":page}}),
+                    if page == "workspace" {
+                        json!({"page":{"type":"workspace","id":"all"}})
+                    } else {
+                        json!({"page":{"type":page}})
+                    },
                     format!("FileManager · {name}"),
                     "system-file-manager",
                     0.8,

@@ -4,6 +4,7 @@ import {
   ArrowUpFromLine,
   FolderOpen,
   QrCode,
+  RefreshCw,
   Plus,
   X,
   Wifi,
@@ -12,7 +13,9 @@ import { request, errorText } from "../api";
 import { useApp } from "../context";
 import { getLocale, t } from "../i18n";
 import { formatBytes } from "../lib/files";
-import { Button, Field, Modal, Select } from "../components/ui";
+import { Button, Field, IconButton, Modal, Select } from "../components/ui";
+import { useAsync } from "../hooks/useAsync";
+import "../styles/transfer-dialogs.css";
 
 type Interface = { name: string; address: string };
 type Session = { id: string; url: string; qr_svg: string; expires_at: number };
@@ -39,12 +42,20 @@ export function LanTransfer({
   close: () => void;
 }) {
   const app = useApp();
-  const [interfaces, setInterfaces] = useState<Interface[]>([]);
-  const [bind, setBind] = useState("");
-  const [destination, setDestination] = useState(
-    app.boot.places.find((place) => place.id === "downloads")?.path ||
-      directory,
+  const network = useAsync(
+    () => request<{ interfaces: Interface[] }>("lan_interfaces"),
+    [],
   );
+  const interfaces = network.data?.interfaces || [];
+  const [address, setAddress] = useState<string | null>(null);
+  const bind =
+    address === null
+      ? interfaces[0]?.address
+      : interfaces.find((item) => item.address === address)?.address;
+  const downloads = app.boot.places.find(
+    (place) => place.id === "downloads",
+  )?.path;
+  const [destination, setDestination] = useState(downloads || directory);
   const [session, setSession] = useState<Session | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
@@ -56,15 +67,6 @@ export function LanTransfer({
   const shareRevision = useRef(0);
   useEffect(() => {
     mounted.current = true;
-    void request<{ interfaces: Interface[] }>("lan_interfaces")
-      .then((result) => {
-        if (!mounted.current) return;
-        setInterfaces(result.interfaces);
-        setBind(result.interfaces[0]?.address || "");
-      })
-      .catch((e) => {
-        if (mounted.current) setError(errorText(e));
-      });
     return () => {
       mounted.current = false;
       const current = sessionRef.current;
@@ -81,15 +83,17 @@ export function LanTransfer({
         const value = await request<Status>("lan_status", { id: session.id });
         if (disposed) return;
         if (revision === shareRevision.current) setStatus(value);
+        let received = false;
         for (const transfer of value.transfers) {
           if (
             transfer.status === "done" &&
             !completed.current.has(transfer.id)
           ) {
             completed.current.add(transfer.id);
-            if (transfer.direction === "upload") app.refreshAll();
+            if (transfer.direction === "upload") received = true;
           }
         }
+        if (received) app.refreshAll();
         if (value.active) timer = window.setTimeout(() => void poll(), 1000);
       } catch (e) {
         if (!disposed) {
@@ -105,7 +109,14 @@ export function LanTransfer({
     };
   }, [session, app.refreshAll]);
   async function start() {
-    if (submitting.current || !bind || !destination.trim()) return;
+    if (
+      submitting.current ||
+      network.loading ||
+      network.error ||
+      !bind ||
+      !destination.trim()
+    )
+      return;
     submitting.current = true;
     setBusy(true);
     setError("");
@@ -157,11 +168,17 @@ export function LanTransfer({
       const add = pick
         ? await app.pickFiles({
             multiple: true,
+            limit: 256,
             filesOnly: true,
             initial: directory,
           })
         : [];
-      if (pick && !add.length) return;
+      if (
+        !mounted.current ||
+        sessionRef.current !== current ||
+        (pick && !add.length)
+      )
+        return;
       shareRevision.current++;
       const value = await request<Status>("lan_share", {
         id: current.id,
@@ -182,6 +199,7 @@ export function LanTransfer({
   return (
     <Modal
       title={t("局域网传输")}
+      icon={<Wifi size={16} />}
       wide
       className="lan-transfer"
       onClose={() => {
@@ -204,7 +222,13 @@ export function LanTransfer({
             </Button>
             <Button
               tone="primary"
-              disabled={busy || !bind || !destination.trim()}
+              disabled={
+                busy ||
+                network.loading ||
+                !!network.error ||
+                !bind ||
+                !destination.trim()
+              }
               onClick={() => void start()}
             >
               {busy ? t("正在生成…") : t("生成二维码")}
@@ -255,6 +279,15 @@ export function LanTransfer({
           <div className="lan-shared-heading">
             <h3>
               {t("共享文件")} ({status?.files.length || 0})
+              {!!status?.files.length && (
+                <small className="muted">
+                  {" "}
+                  ·{" "}
+                  {formatBytes(
+                    status.files.reduce((sum, file) => sum + file.size, 0),
+                  )}
+                </small>
+              )}
             </h3>
             <div>
               <Button
@@ -366,25 +399,47 @@ export function LanTransfer({
             label={t("局域网地址")}
             hint={t("优先选择当前 Wi-Fi 或有线网卡，其他设备需能访问此地址。")}
           >
-            <Select
-              value={bind}
-              disabled={busy}
-              onChange={(e) => setBind(e.target.value)}
-            >
-              <option value="" disabled>
-                {t("选择可用网卡")}
-              </option>
-              {interfaces.map((item) => (
-                <option value={item.address} key={item.address}>
-                  {item.address} · {item.name}
+            <div className="lan-network">
+              <Select
+                value={bind || ""}
+                disabled={busy || network.loading}
+                onChange={(e) => setAddress(e.target.value)}
+              >
+                <option value="" disabled>
+                  {t("选择可用网卡")}
                 </option>
-              ))}
-            </Select>
+                {interfaces.map((item) => (
+                  <option value={item.address} key={item.address}>
+                    {item.address} · {item.name}
+                  </option>
+                ))}
+              </Select>
+              <IconButton
+                disabled={busy || network.loading}
+                label={t("刷新网卡")}
+                onClick={() => {
+                  setError("");
+                  void network.refresh();
+                }}
+              >
+                <RefreshCw
+                  size={15}
+                  className={network.loading ? "spin" : ""}
+                />
+              </IconButton>
+            </div>
           </Field>
-          {!interfaces.length && (
-            <p className="inline-warning">
-              {t("未发现可用的局域网地址，请先连接 Wi-Fi 或有线网络。")}
+          {network.error ? (
+            <p role="alert" className="error-text">
+              {network.error}
             </p>
+          ) : (
+            !network.loading &&
+            !interfaces.length && (
+              <p className="inline-warning">
+                {t("未发现可用的局域网地址，请先连接 Wi-Fi 或有线网络。")}
+              </p>
+            )
           )}
           <Field label={t("接收位置")}>
             <div className="archive-destination">
@@ -409,6 +464,24 @@ export function LanTransfer({
                 {t("选择文件夹")}
               </Button>
             </div>
+            {downloads && directory && downloads !== directory && (
+              <div className="lan-shortcuts">
+                <Button
+                  disabled={busy || destination === directory}
+                  title={directory}
+                  onClick={() => setDestination(directory)}
+                >
+                  {t("当前目录")}
+                </Button>
+                <Button
+                  disabled={busy || destination === downloads}
+                  title={downloads}
+                  onClick={() => setDestination(downloads)}
+                >
+                  {t("下载目录")}
+                </Button>
+              </div>
+            )}
           </Field>
           <div className="lan-share-info">
             <FolderOpen size={22} />

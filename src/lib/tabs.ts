@@ -10,6 +10,7 @@ export type TabAction =
   | { type: "open"; path: string; id: string }
   | { type: "duplicate"; path: string; id: string }
   | { type: "activate"; id: string }
+  | { type: "move"; id: string; to: string }
   | { type: "close"; id: string }
   | { type: "close-many"; ids: string[]; fallback?: FolderTab }
   | { type: "reopen"; id: string };
@@ -85,6 +86,14 @@ export function tabsReducer(state: FolderTabs, action: TabAction): FolderTabs {
       items: [...state.items, { id: action.id, path: action.path }],
       active: action.id,
     };
+  }
+  if (action.type === "move") {
+    const from = state.items.findIndex((tab) => tab.id === action.id);
+    const to = state.items.findIndex((tab) => tab.id === action.to);
+    if (from < 0 || to < 0 || from === to) return state;
+    const items = [...state.items];
+    items.splice(to, 0, items.splice(from, 1)[0]);
+    return { ...state, items };
   }
   if (action.type === "activate")
     return state.items.some((t) => t.id === action.id)

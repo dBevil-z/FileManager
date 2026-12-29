@@ -16,6 +16,7 @@ export function RemoteDocument({
   const count = Number(first.metadata?.Pages || 1);
   const box = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(0);
+  const [draft, setDraft] = useState<string | null>(null);
   const [fitWidth, setFitWidth] = useState(true);
   const viewport = useRef({ width: 0, height: 0 });
   const ratios = useRef(new Map<number, number>());
@@ -202,9 +203,29 @@ export function RemoteDocument({
         >
           <ChevronLeft size={16} />
         </IconButton>
-        <span>
-          {current + 1} / {count}
-        </span>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const page = Number(draft ?? current + 1);
+            if (!Number.isInteger(page) || page < 1 || page > count) return;
+            go(page - 1);
+            box.current?.focus();
+            setDraft(null);
+          }}
+        >
+          <input
+            type="number"
+            required
+            min={1}
+            max={count}
+            aria-label={t("跳转到页")}
+            value={draft ?? current + 1}
+            onFocus={(event) => event.target.select()}
+            onBlur={() => setDraft(null)}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <span> / {count}</span>
+        </form>
         <IconButton
           label={t("下一页")}
           disabled={current + 1 >= count}

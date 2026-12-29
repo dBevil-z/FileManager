@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import type { Entry } from "../types";
 import { useApp } from "../context";
+import { t } from "../i18n";
 import { desktop, native, mediaUrl } from "../api";
 import { isFolder, kindColors } from "../lib/files";
 const icons: Record<string, typeof File> = {
@@ -246,15 +247,46 @@ export function FileIcon({
     </div>
   );
 }
-export function SymbolGrid({ onChange }: { onChange: (name: string) => void }) {
+export function SymbolGrid({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (name: string) => void;
+}) {
+  const labels: Record<string, string> = {
+    folder: t("文件夹"),
+    download: t("下载"),
+    music: t("音乐"),
+    image: t("图片"),
+    code: t("代码"),
+    work: t("工作"),
+    heart: t("收藏"),
+    camera: t("相机"),
+    globe: t("网络"),
+    monitor: t("桌面"),
+    home: t("主目录"),
+    book: t("文档"),
+  };
   return (
     <div className="symbol-grid">
       {Object.entries(symbols).map(([name, Icon]) => (
-        <button key={name} onClick={() => onChange(name)}>
+        <button
+          key={name}
+          title={labels[name]}
+          aria-label={labels[name]}
+          aria-pressed={value === name}
+          onClick={() => onChange(name)}
+        >
           <Icon size={22} />
         </button>
       ))}
-      <button onClick={() => onChange("")}>
+      <button
+        aria-label={t("自动匹配符号")}
+        title={t("自动匹配符号")}
+        aria-pressed={!value}
+        onClick={() => onChange("")}
+      >
         <Link2 size={22} />
       </button>
     </div>

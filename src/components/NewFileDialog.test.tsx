@@ -255,3 +255,33 @@ it("hides disabled templates in the dialog and prevents creation when all are di
   await click(button(ui.container, "创建"));
   expect(request).not.toHaveBeenCalled();
 });
+
+it("keeps text drafts per template, restores defaults, and saves only the active content", async () => {
+  const { container } = await mount(
+    providers(
+      new ViewMemory(),
+      <NewFileDialog directory="/files" close={vi.fn()} created={vi.fn()} />,
+    ),
+  );
+  const template = container.querySelector("select")!;
+  const initial = container.querySelector("textarea")!;
+  await input(initial, "draft");
+  await select(template, "md");
+  expect(initial.value).toBe("# ");
+  await input(initial, "# 2026");
+  await click(button(container, "恢复模板"));
+  expect(initial.value).toBe("# ");
+  await select(template, "xlsx");
+  expect(container.querySelector("textarea")).toBeNull();
+  await select(template, "txt");
+  expect(container.querySelector("textarea")?.value).toBe("draft");
+  vi.mocked(request).mockResolvedValue({
+    entry: { path: "/files/untitled.txt" },
+  });
+  await click(button(container, "创建"));
+  expect(request).toHaveBeenCalledWith("create_text", {
+    directory: "/files",
+    name: "untitled.txt",
+    text: "draft",
+  });
+});

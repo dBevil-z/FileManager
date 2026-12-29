@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.3.0 — Desktop workflow update · 2026-12-29
+
+- Updated the sidebar, toolbar, file list, preview and context menu. Expand wide dialogs and dismiss them one at a time with Esc. Switching previews stops the previous folder size scan.
+- Reorder tabs, complete paths with Ctrl+L and Tab, preview multiple files and drop files onto folder tabs, sidebar folders or breadcrumbs.
+- Find broken favourites, update saved layouts when relinking workspace folders and tag bookmarks in batches. Use Ctrl+K to find files and Ctrl+Enter to continue in Advanced Search.
+- Pin remote connections and folders, select files across folders for upload and review selections hidden by filters before syncing.
+- Choose scan folders and thresholds in Smart Clean, pick which duplicate to keep and undo a cleanup. Search Trash by original path and restore multiple items to another folder.
+- Inspect APT updates and dependencies, export package lists, search Settings and filter tasks and operation history. See the [release notes](docs/releases/v0.3.0.md) for upgrade and bookmark compatibility.
+
 ## 0.2.12 — NAS and remote files · 2026-12-29
 
 - Browse SMB 2/3 shares without a mount. Manage share accounts, volumes and SnapRAID parity on the optional local Docker NAS.

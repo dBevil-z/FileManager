@@ -1,17 +1,25 @@
 import { useEffect, useState } from "react";
+import { FolderOpen, FolderSync } from "lucide-react";
+import { ComparisonTable, NumberedPages } from "./RemoteStorageTools";
+import { displayPath } from "../lib/files";
 import { useApp } from "../context";
 import { errorText, request } from "../api";
 import { t } from "../i18n";
 import { useTask } from "../hooks/useTask";
-import { formatBytes } from "../lib/files";
 import { Button, ErrorState, Loading, Modal, Select } from "../components/ui";
 
 type Difference = {
   key: string;
   path: string;
   status: string;
-  left: { kind: string; size: number | null } | null;
-  right: { kind: string; size: number | null } | null;
+  left: {
+    kind: "file" | "directory" | "unsupported";
+    size: number | null;
+  } | null;
+  right: {
+    kind: "file" | "directory" | "unsupported";
+    size: number | null;
+  } | null;
   left_stamp: string | null;
   right_stamp: string | null;
 };
@@ -44,17 +52,26 @@ export function DirectoryCompare({
   const [direction, setDirection] = useState<"left" | "right">("left");
   const [selected, setSelected] = useState<string[]>([]);
   const [filter, setFilter] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [status, setStatus] = useState("");
   const [applying, setApplying] = useState(false);
+  const query = filter.toLowerCase();
+  const matches = (task.result?.items || []).filter(
+    (row) =>
+      (!status || row.status === status) &&
+      row.path.toLowerCase().includes(query),
+  );
+  const page = matches.slice(offset, offset + 100);
   const start = () => {
+    setOffset(0);
     setSelected([]);
     void task.run("compare_preview", { left, right });
   };
   useEffect(start, [left, right]);
   async function copy() {
     if (applying || !task.result || !selected.length) return;
-    const rows = task.result.items.filter((item) =>
-      selected.includes(item.key),
-    );
+    const keys = new Set(selected);
+    const rows = task.result.items.filter((item) => keys.has(item.key));
     const chosen = Object.fromEntries(
       rows.map((row) => [
         row.key,
@@ -96,6 +113,8 @@ export function DirectoryCompare({
     <Modal
       wide
       title={t("比较双栏目录")}
+      icon={<FolderSync size={16} />}
+      className="transfer-review"
       onClose={() => {
         if (!applying) close();
       }}
@@ -121,12 +140,16 @@ export function DirectoryCompare({
         </>
       }
     >
-      <p className="muted">
-        {t("左栏")} {left}
-        <br />
-        {t("右栏")} {right}
-      </p>
-      <div className="workflow-actions">
+      <div className="compare-roots">
+        {[left, right].map((path, index) => (
+          <div key={index}>
+            <FolderOpen size={15} aria-hidden />
+            <strong>{index ? t("右栏") : t("左栏")}</strong>
+            <span title={path}>{displayPath(path, app.boot.home)}</span>
+          </div>
+        ))}
+      </div>
+      <div className="remote-sync-filter">
         <Select
           aria-label={t("复制方向")}
           value={direction}
@@ -139,64 +162,63 @@ export function DirectoryCompare({
           <option value="left">{t("左栏 → 右栏")}</option>
           <option value="right">{t("右栏 → 左栏")}</option>
         </Select>
+        <Select
+          aria-label={t("比较结果筛选")}
+          value={status}
+          onChange={(event) => {
+            setStatus(event.target.value);
+            setOffset(0);
+          }}
+        >
+          <option value="">{t("所有结果")}</option>
+          {Object.entries(descriptions).map(([value, label]) => (
+            <option key={value} value={value}>
+              {t(label)}
+            </option>
+          ))}
+        </Select>
         <input
           type="search"
           aria-label={t("筛选比较路径")}
           placeholder={t("筛选比较路径")}
           value={filter}
-          onChange={(event) => setFilter(event.target.value)}
+          onChange={(event) => {
+            setFilter(event.target.value);
+            setOffset(0);
+          }}
         />
       </div>
       {task.busy && <Loading />}
       {task.error && <ErrorState error={task.error} />}
       {task.result && (
         <>
-          <p role="status" className="muted">
+          <p role="status" className="remote-dialog-summary">
             {t(
               "显示 {0} 项差异，省略 {1} 个同尺寸近似时间或两边均为目录的项目。",
-              task.result.items.length,
+              matches.length,
               task.result.unverified,
             )}
             {task.result.truncated && t("结果已截断，请比较更小的目录。")}
           </p>
-          <div className="workflow-list archive-members">
-            {task.result.items
-              .filter((row) =>
-                row.path.toLowerCase().includes(filter.toLowerCase()),
-              )
-              .map((row) => (
-                <label className="workflow-row" key={row.key}>
-                  <span>
-                    {(direction === "left"
-                      ? row.left_stamp
-                      : row.right_stamp) && (
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(row.key)}
-                        disabled={
-                          applying ||
-                          (selected.length >= 1000 &&
-                            !selected.includes(row.key))
-                        }
-                        onChange={(event) =>
-                          setSelected((old) =>
-                            event.target.checked
-                              ? [...old, row.key]
-                              : old.filter((path) => path !== row.key),
-                          )
-                        }
-                      />
-                    )}{" "}
-                    {row.path}
-                  </span>
-                  <small>
-                    {formatBytes(row.left?.size)} /{" "}
-                    {formatBytes(row.right?.size)}
-                  </small>
-                  <small>{t(descriptions[row.status] || row.status)}</small>
-                </label>
-              ))}
-          </div>
+          <ComparisonTable
+            key={offset}
+            columns={[t("左栏"), t("右栏")]}
+            rows={page.map((row) => ({
+              ...row,
+              result: t(descriptions[row.status] || row.status),
+              eligible: !!(direction === "left"
+                ? row.left_stamp
+                : row.right_stamp),
+            }))}
+            chosen={selected}
+            change={setSelected}
+            disabled={applying}
+          />
+          <NumberedPages
+            offset={offset}
+            total={matches.length}
+            change={setOffset}
+          />
         </>
       )}
     </Modal>

@@ -2,11 +2,12 @@
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { request } from "../api";
-import { ViewMemory } from "../lib/view-memory";
+import { ViewMemory, viewKey } from "../lib/view-memory";
 import {
   appContext,
   button,
   click,
+  input,
   installViewDOM,
   mount,
   providers,
@@ -56,6 +57,7 @@ function page(
 async function open(
   list: (path: string, cursor?: string) => Listing | Promise<Listing>,
   writable = false,
+  memory = new ViewMemory(),
 ) {
   installViewDOM();
   rpc.mockReset().mockImplementation(async (op, args = {}) => {
@@ -77,7 +79,6 @@ async function open(
     if (op === "job_start") return { id: "task" };
     return {};
   });
-  const memory = new ViewMemory();
   const app = appContext({
     pickFiles: vi.fn(async () => ["/tmp/output"]),
     confirm: vi.fn(async () => true),
@@ -95,7 +96,7 @@ async function open(
     ),
   );
   await click(button(ui.container, "docs"));
-  return { box: ui.container, memory, app };
+  return { box: ui.container, memory, app, render: ui.render };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -222,4 +223,139 @@ it("keeps the selected bucket's quota across folder changes and rechecks it on r
   await click(button(box, "所有 Bucket"));
   expect(box.querySelector(".usage-disk")).toBeNull();
   memory.dispose();
+});
+
+it("sorts each expanded page, filters folders, and copies the entire selection", async () => {
+  const { box, app } = await open((path) =>
+    page(path, ["lib10/", "lib2/", "note.txt"]),
+  );
+  await click(button(box, "展开 work"));
+  await click(box.querySelector('[aria-label="选择 note.txt"]'));
+  await click(box.querySelector('[aria-label="选择 lib2"]'));
+  const change = async (label: string, value: string) => {
+    const el = box.querySelector<HTMLSelectElement>(
+      '[aria-label="' + label + '"]',
+    )!;
+    await act(async () => {
+      el.value = value;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+  await change("本页排序", "name");
+  await change("本页类型", "folders");
+  expect(
+    [...box.querySelectorAll("tbody .remote-entry")].map((e) => e.textContent),
+  ).toEqual(["work", "lib2", "lib10"]);
+  await click(button(box, "复制相对路径"));
+  expect(app.saveText).toHaveBeenCalledWith("work/note.txt\nwork/lib2/");
+});
+
+it("rejects traversal and re-reads a pinned folder after a nested mutation", async () => {
+  let reads = 0;
+  const { box, app } = await open(
+    (path) => page(path, ++reads === 1 ? ["stale.txt"] : ["fresh.txt"]),
+    true,
+  );
+  vi.mocked(app.prompt)
+    .mockResolvedValueOnce("../other")
+    .mockResolvedValueOnce("/work/");
+  await click(button(box, "跳转到远程目录"));
+  expect(reads).toBe(0);
+  expect(app.notify).toHaveBeenCalledWith(
+    expect.stringContaining("远程路径无效"),
+    true,
+  );
+  await click(button(box, "跳转到远程目录"));
+  expect(box.textContent).toContain("stale.txt");
+  await click(button(box, "收藏此目录"));
+  await click(button(box, "上级目录"));
+  await click(button(box, "删除 work"));
+  await click(button(box, "work"));
+  expect(box.textContent).toContain("fresh.txt");
+  expect(box.textContent).not.toContain("stale.txt");
+});
+
+it("keeps matching descendants when a filter excludes their expanded ancestors", async () => {
+  const { box, app } = await open((path) =>
+    page(path, path === "work/" ? ["inner/"] : ["report.txt", "other.txt"]),
+  );
+  await click(button(box, "展开 work"));
+  await click(button(box, "展开 inner"));
+  const reads = rpc.mock.calls.filter(([op]) => op === "remote_list").length;
+  const filter = box.querySelector<HTMLSelectElement>(
+    '[aria-label="本页类型"]',
+  )!;
+  await act(async () => {
+    filter.value = "files";
+    filter.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click(box.querySelector('[aria-label="选择本层本页"]'));
+  await input(box.querySelector('[aria-label="筛选本页"]')!, "report");
+  expect(box.querySelector('[title="work/inner/other.txt"]')).toBeNull();
+  await click(box.querySelector('[aria-label="选择 report.txt"]'));
+  await click(button(box, "复制相对路径"));
+  expect(app.saveText).toHaveBeenCalledWith("notes.txt\nwork/inner/report.txt");
+  expect(rpc.mock.calls.filter(([op]) => op === "remote_list")).toHaveLength(
+    reads,
+  );
+});
+
+it.each(["上传文件", "上传文件夹"])(
+  "limits the %s picker to 1000 top-level items",
+  async (label) => {
+    const { box, app } = await open((path) => page(path, []), true);
+    await click(button(box, label));
+    expect(app.pickFiles).toHaveBeenCalledWith({
+      directories: label === "上传文件夹",
+      filesOnly: label === "上传文件",
+      multiple: true,
+      limit: 1000,
+    });
+  },
+);
+
+it("refuses a partial page selection while allowing the last individual slot", async () => {
+  const memory = new ViewMemory();
+  const base = viewKey("remote-files", conn.id, conn.revision, conn.bucket);
+  memory.set(
+    viewKey(base, "") + ":selected",
+    Array.from({ length: 999 }, (_, i) => String(i)),
+  );
+  const { box } = await open((path) => page(path, []), false, memory);
+  const checkbox = (label: string) =>
+    box.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+  expect(checkbox("选择本层本页").disabled).toBe(true);
+  await click(checkbox("选择 notes.txt"));
+  expect(checkbox("选择 work").disabled).toBe(true);
+  expect(checkbox("选择 notes.txt").disabled).toBe(false);
+  await click(checkbox("选择 notes.txt"));
+  expect(checkbox("选择 work").disabled).toBe(false);
+});
+
+it("keeps transfers unlocked after a completed job drops out of task history", async () => {
+  const { box, memory, app, render } = await open((path) => page(path, []));
+  await click(button(box, "下载 notes.txt"));
+  const job = {
+    id: "task",
+    op: "remote_transfer",
+    status: "done" as const,
+    completed: 1,
+    total: 1,
+    bytes: 20,
+    current: "",
+  };
+  rpc.mockResolvedValueOnce([job]);
+  await render(
+    providers(memory, <RemoteBrowser profile={profile} />, {
+      ...app,
+      jobs: [job],
+    }),
+  );
+  expect(rpc).toHaveBeenCalledWith("jobs", {
+    result_id: "task",
+    only_requested: true,
+  });
+  await render(providers(memory, <RemoteBrowser profile={profile} />, app));
+  expect(button(box, "下载 notes.txt").disabled).toBe(false);
+  expect(box.textContent).toContain("传输完成");
 });

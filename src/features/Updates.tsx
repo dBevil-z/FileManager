@@ -347,7 +347,12 @@ export function UpdatePanel({
     </section>
   );
   return onDismiss ? (
-    <Modal title={t("软件更新")} onClose={onDismiss} footer={actions}>
+    <Modal
+      icon={<Download size={16} />}
+      title={t("软件更新")}
+      onClose={onDismiss}
+      footer={actions}
+    >
       {content}
     </Modal>
   ) : (

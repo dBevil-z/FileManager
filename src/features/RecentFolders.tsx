@@ -1,9 +1,10 @@
+import { addFavourites } from "../lib/favourites";
 import { useEffect, useRef, useState } from "react";
 import { Clock3, FolderOpen, Star, X } from "lucide-react";
 import { useApp } from "../context";
 import { request, errorText } from "../api";
 import { t } from "../i18n";
-import { basename, isFolder } from "../lib/files";
+import { basename, isFolder, normalizePath } from "../lib/files";
 import type { Entry } from "../types";
 import { Button, Empty, IconButton, Modal } from "../components/ui";
 
@@ -20,6 +21,11 @@ export function RecentFolders({ close }: { close: () => void }) {
   }, []);
   const paths = app.recentFolders.filter((path) =>
     path.toLowerCase().includes(query.toLowerCase()),
+  );
+  const favourites = new Set(
+    app.catalog.favourites.map((item) =>
+      normalizePath(item.path, app.boot.home),
+    ),
   );
   async function open(path: string) {
     setBusy(true);
@@ -38,6 +44,7 @@ export function RecentFolders({ close }: { close: () => void }) {
   }
   return (
     <Modal
+      icon={<Clock3 size={16} />}
       wide
       title={t("最近访问目录")}
       onClose={close}
@@ -72,13 +79,20 @@ export function RecentFolders({ close }: { close: () => void }) {
         placeholder={t("搜索最近目录")}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(e) => {
+          if (
+            e.key === "Enter" &&
+            !e.nativeEvent.isComposing &&
+            paths.length &&
+            !busy
+          )
+            void open(paths[0]);
+        }}
       />
       {paths.length ? (
         <div className="workflow-list">
           {paths.map((path) => {
-            const pinned = app.catalog.favourites.some(
-              (item) => item.path === path,
-            );
+            const pinned = favourites.has(normalizePath(path, app.boot.home));
             return (
               <div className="workflow-row" key={path}>
                 <button
@@ -96,25 +110,7 @@ export function RecentFolders({ close }: { close: () => void }) {
                 <IconButton
                   label={t(pinned ? "已收藏" : "收藏此目录")}
                   disabled={pinned || busy}
-                  onClick={() => {
-                    void app
-                      .updateCatalog((catalog) => ({
-                        ...catalog,
-                        favourites: catalog.favourites.some(
-                          (item) => item.path === path,
-                        )
-                          ? catalog.favourites
-                          : [
-                              ...catalog.favourites,
-                              {
-                                id: crypto.randomUUID(),
-                                name: basename(path) || "/",
-                                path,
-                              },
-                            ],
-                      }))
-                      .catch(() => {});
-                  }}
+                  onClick={() => void addFavourites(app, [path])}
                 >
                   <Star size={15} />
                 </IconButton>
@@ -129,7 +125,10 @@ export function RecentFolders({ close }: { close: () => void }) {
           })}
         </div>
       ) : (
-        <Empty icon={<Clock3 size={24} />} title={t("没有最近访问的目录")} />
+        <Empty
+          icon={<Clock3 size={24} />}
+          title={t(query ? "没有匹配的项目" : "没有最近访问的目录")}
+        />
       )}
     </Modal>
   );

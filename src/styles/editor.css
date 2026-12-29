@@ -1,0 +1,172 @@
+.markdown-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+}
+.editor-toolbar,
+.editor-find,
+.editor-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.editor-toolbar {
+  background: var(--surface);
+  flex-wrap: wrap;
+}
+.editor-save-state,
+.editor-find,
+.editor-status {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.editor-save-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.editor-save-state:not(:empty)::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+}
+.editor-save-state[data-dirty="true"]::before {
+  background: var(--accent);
+}
+.editor-find {
+  background: var(--bg);
+  padding-block: 6px;
+}
+.editor-find input {
+  flex: 1;
+  color: var(--text);
+  font-size: 12px;
+}
+.editor-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.editor-body textarea {
+  background: var(--bg);
+  border: 0;
+  border-radius: 0;
+  resize: none;
+  flex: 1;
+  min-width: 0;
+  font:
+    13px/1.85 "JetBrains Mono",
+    monospace;
+  padding: 20px 24px;
+  caret-color: var(--accent);
+}
+.editor-body textarea:focus {
+  box-shadow: inset 0 2px var(--accent);
+}
+.editor-body textarea::selection {
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.editor-body > article {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 24px 30px;
+  scroll-padding: 24px;
+  border-left: 1px solid var(--line-strong);
+}
+.editor-body .markdown-content {
+  max-width: 780px;
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+.editor-toc {
+  width: clamp(142px, 18%, 220px);
+  flex: none;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  padding: 16px 9px;
+  overflow: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+.editor-toc h4,
+.editor-toc p {
+  margin: 4px 8px 12px;
+  font-size: 11px;
+}
+.editor-toc > button {
+  display: block;
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-2);
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 6px;
+  padding: 6px;
+}
+.editor-toc > button:hover,
+.editor-toc > button:focus-visible {
+  color: var(--text);
+  background: var(--selected);
+}
+.editor-status {
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+  gap: 12px;
+  padding: 6px 16px;
+  flex-wrap: wrap;
+}
+@container (max-width:760px) {
+  .editor-body {
+    flex-wrap: wrap;
+  }
+  .editor-toc {
+    width: 100%;
+    max-height: 118px;
+    border-bottom: 1px solid var(--line);
+    padding: 6px 10px;
+  }
+  .editor-toc h4 {
+    margin: 2px 8px;
+  }
+  .editor-body textarea,
+  .editor-body > article {
+    padding: 12px;
+    min-height: 0;
+  }
+  .editor-toolbar {
+    gap: 3px;
+    padding-inline: 9px;
+  }
+  .editor-status {
+    gap: 7px;
+  }
+}
+.editor-match {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 48%;
+  white-space: nowrap;
+}
+.editor-match > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 27em;
+}
+.editor-match mark {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  padding: 1px 2px;
+  border-radius: 3px;
+}

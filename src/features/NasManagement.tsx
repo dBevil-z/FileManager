@@ -30,6 +30,7 @@ import { t } from "../i18n";
 import { formatBytes, shortDate } from "../lib/files";
 import type { Profile } from "./RemoteStorage";
 import "../styles/nas.css";
+import "../styles/transfer-dialogs.css";
 
 type Account = {
   sid?: string;
@@ -80,12 +81,17 @@ function NasPanel({ profile, close }: { profile: Profile; close: () => void }) {
     });
   const status = useAsync(() => run({ action: "status" }), []);
   const [editing, edit] = useState<Account | null>();
+  const [filter, setFilter] = useState("");
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
   const readOnly = profile.config.read_only;
   const busy = status.loading || !!pending;
   const data = status.data;
   const array = data?.array;
+  const accounts =
+    data?.accounts.filter(({ user }) =>
+      user.toLowerCase().includes(filter.trim().toLowerCase()),
+    ) || [];
 
   async function change(command: Record<string, unknown>, message: string) {
     if (readOnly || busy) return;
@@ -94,6 +100,7 @@ function NasPanel({ profile, close }: { profile: Profile; close: () => void }) {
     try {
       status.setData(await run(command));
       edit(undefined);
+      if (command.action === "create") setFilter("");
       app.notify(t("NAS 管理操作已完成"));
     } catch (e) {
       setError(t(errorText(e)));
@@ -133,6 +140,7 @@ function NasPanel({ profile, close }: { profile: Profile; close: () => void }) {
     <>
       <Modal
         className="nas-panel"
+        icon={<ServerCog size={16} />}
         title={t("NAS 管理 · {0}", profile.config.label)}
         onClose={() => !pending && close()}
         footer={
@@ -173,7 +181,7 @@ function NasPanel({ profile, close }: { profile: Profile; close: () => void }) {
             </div>
             <div className="nas-volumes">
               {data.volumes.map(({ name, role, total, available }) => (
-                <div key={role}>
+                <div key={role + name}>
                   <div className="nas-row">
                     {role === "data" ? (
                       <HardDrive size={17} aria-hidden />
@@ -182,6 +190,11 @@ function NasPanel({ profile, close }: { profile: Profile; close: () => void }) {
                     )}
                     <strong>{t(role === "data" ? "数据卷" : "校验卷")}</strong>
                     <span className="muted">{name}</span>
+                    {total > 0 && (
+                      <strong className="nas-percent">
+                        {Math.round(((total - available) * 100) / total)}%
+                      </strong>
+                    )}
                   </div>
                   <progress
                     value={total - available}
@@ -260,7 +273,19 @@ function NasPanel({ profile, close }: { profile: Profile; close: () => void }) {
               )}
             </div>
             <div className="nas-row nas-accounts">
-              <h3 className="flex-1">{t("设备账号")}</h3>
+              <h3>
+                {t("设备账号")}{" "}
+                <span className="muted">
+                  {accounts.length} / {data.accounts.length}
+                </span>
+              </h3>
+              <input
+                type="search"
+                aria-label={t("筛选账号")}
+                placeholder={t("筛选账号")}
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
               {!readOnly && (
                 <Button
                   disabled={busy}
@@ -274,7 +299,12 @@ function NasPanel({ profile, close }: { profile: Profile; close: () => void }) {
                 </Button>
               )}
             </div>
-            {data.accounts.map((account) => (
+            {filter && !accounts.length && (
+              <p role="status" className="muted">
+                {t("没有匹配的项目")}
+              </p>
+            )}
+            {accounts.map((account) => (
               <div className="nas-row nas-account" key={account.user}>
                 <UserRound size={16} aria-hidden />
                 <strong className="flex-1">{account.user}</strong>
@@ -356,6 +386,7 @@ function AccountEditor({
   return (
     <Modal
       title={t(account ? "编辑 NAS 账号" : "添加 NAS 账号")}
+      icon={<UserRound size={16} />}
       onClose={() => !pending && close()}
       footer={
         <>

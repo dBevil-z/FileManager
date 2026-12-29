@@ -1,0 +1,216 @@
+.dev-page.tasks-page {
+  --dev-base: #25294f;
+  --dev-mid: #6657b6;
+  --dev-ink: #302863;
+  --dev-art: #a9f2fe;
+  font-variant-numeric: tabular-nums;
+}
+.tasks-page .dev-header {
+  height: clamp(96px, 15vh, 155px);
+}
+.tasks-page .tasks-count,
+.tasks-time,
+.tasks-meta,
+.tasks-path > span,
+.tasks-progress {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.tasks-page .select-wrap select {
+  max-width: clamp(130px, 23cqw, 235px);
+  text-overflow: ellipsis;
+}
+.tasks-entry,
+.tasks-record {
+  --task-color: var(--accent);
+  border-bottom: 1px solid var(--line);
+}
+:is(.tasks-page, .jobs-popover)
+  :is([data-status="done"], [data-status="undone"]) {
+  --task-color: var(--success);
+}
+:is(.tasks-page, .jobs-popover)
+  :is([data-status="failed"], [data-status="partial"]) {
+  --task-color: var(--danger);
+}
+:is(.tasks-page, .jobs-popover)
+  :is(
+    [data-status="cancelled"],
+    [data-status="empty"],
+    [data-status="deferred"]
+  ) {
+  --task-color: var(--muted);
+}
+:is(.tasks-page, .jobs-popover) [data-status="attention"] {
+  --task-color: color-mix(in srgb, #f09620 69%, var(--text));
+}
+.tasks-line,
+.tasks-expand,
+.tasks-record {
+  display: grid;
+  align-items: center;
+  gap: 10px;
+}
+.tasks-line {
+  grid-template-columns: minmax(0, 1fr) 30px;
+}
+.tasks-line:hover,
+.tasks-record:hover {
+  background: var(--hover);
+}
+.tasks-expand {
+  grid-template-columns: 14px 34px minmax(0, 1fr) 23% 105px minmax(72px, 11%);
+  min-width: 0;
+  padding: 14px 4px;
+  text-align: left;
+}
+.tasks-expand[aria-expanded="true"] .tasks-chevron {
+  transform: rotate(90deg);
+}
+.tasks-chevron {
+  color: var(--muted);
+}
+.tasks-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--task-color) 12%, var(--bg));
+  color: var(--task-color);
+}
+.tasks-name,
+.tasks-progress,
+.tasks-time {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.tasks-name b {
+  font-size: 13px;
+  font-weight: 550;
+}
+.tasks-name small,
+.tasks-name b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tasks-name small,
+.tasks-time small,
+.tasks-progress small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.tasks-time small,
+.tasks-progress > span,
+.tasks-tools,
+.tasks-meta,
+.tasks-path {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.tasks-progress > span {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.tasks-progress progress {
+  appearance: none;
+  height: 4px;
+  width: 100%;
+  border: none;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.tasks-progress progress::-webkit-progress-bar {
+  background: var(--line-strong);
+}
+.tasks-progress progress::-webkit-progress-value {
+  background: var(--task-color);
+  border-radius: 6px;
+}
+.tasks-status {
+  font-size: 12px;
+  color: color-mix(in srgb, var(--task-color) 78%, var(--text));
+  text-align: end;
+}
+.tasks-record {
+  grid-template-columns: 34px minmax(0, 1fr) minmax(80px, 24%) 100px;
+  padding: 12px 7px;
+}
+.tasks-record > div {
+  text-align: right;
+}
+.tasks-record .tasks-name b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tasks-detail {
+  padding: 14px 18px;
+  margin: 0 4px 13px 26px;
+  background: var(--surface);
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  user-select: text;
+  line-height: 1.6;
+}
+.tasks-tools,
+.tasks-meta {
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+.tasks-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+.tasks-path code {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.tasks-path > span {
+  min-width: 6em;
+}
+.tasks-detail p,
+.tasks-current,
+.tasks-tools:not(:empty),
+.tasks-path {
+  margin: 8px 0 0;
+}
+.tasks-detail p,
+.tasks-current {
+  white-space: pre-wrap;
+  max-height: 170px;
+  overflow: auto;
+}
+.tasks-current {
+  color: var(--text-2);
+}
+@container (max-width:730px) {
+  .tasks-expand {
+    gap: 7px;
+    grid-template-columns: 14px 34px minmax(0, 1fr) 20% 92px 66px;
+  }
+  .tasks-entry .tasks-status,
+  .tasks-time,
+  .tasks-progress {
+    font-size: 11px;
+  }
+  .tasks-detail {
+    margin-left: 0;
+  }
+  .tasks-record {
+    grid-template-columns: 34px minmax(0, 1fr) 25% 86px;
+  }
+}
+@container (max-width:525px) {
+  .tasks-expand {
+    grid-template-columns: 14px minmax(0, 1fr) 23% 74px;
+  }
+  .tasks-expand :is(.tasks-mark, .tasks-time) {
+    display: none;
+  }
+}

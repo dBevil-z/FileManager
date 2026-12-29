@@ -1,0 +1,190 @@
+.modal.transfer-review.wide:not(.expanded) {
+  width: 790px;
+}
+.compare-roots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 8px;
+}
+.compare-roots > div,
+.transfer-controls,
+.remote-preview-path,
+.lan-network,
+.lan-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+.compare-roots > div,
+.transfer-review .remote-sync-form,
+.lan-transfer .lan-share-info {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+.compare-roots svg,
+.transfer-controls strong,
+.nas-percent {
+  color: var(--accent);
+}
+.compare-roots strong {
+  flex: none;
+}
+.compare-roots span,
+.remote-preview-path span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  user-select: text;
+}
+.transfer-review .remote-sync-form .remote-sync-target,
+.transfer-review .remote-sync-form label,
+.lan-transfer .field label {
+  margin: 0;
+}
+.transfer-review .remote-dialog-summary {
+  margin: 10px 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+.transfer-controls {
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.transfer-controls > :first-child {
+  margin-right: auto;
+  color: var(--text-2);
+}
+.transfer-controls .remote-check {
+  align-items: center;
+}
+.transfer-review .remote-table-wrap {
+  max-height: clamp(155px, 39vh, 430px);
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.transfer-review.expanded .remote-table-wrap {
+  max-height: max(230px, calc(100vh - 350px));
+}
+.transfer-review .remote-table {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.transfer-review .remote-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+.transfer-review .remote-table tbody tr:hover {
+  background: var(--hover);
+}
+.transfer-review .remote-table tr[data-selected="true"] {
+  background: var(--selected);
+}
+.transfer-review .remote-table.remote-sync-table td,
+.transfer-review .remote-table.remote-report-table td {
+  vertical-align: middle;
+  user-select: text;
+}
+.transfer-review td label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.transfer-review .remote-table td[data-result="done"],
+.lan-transfer .lan-state.active {
+  color: var(--success);
+}
+.transfer-review .remote-table td[data-result="failed"] {
+  color: var(--danger);
+}
+.transfer-review .remote-pagination {
+  flex-wrap: wrap;
+  padding: 10px 0 0;
+}
+.remote-preview .modal-content {
+  flex-direction: column;
+}
+.remote-preview-path {
+  flex: none;
+  padding: 4px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.remote-preview-path .icon-button {
+  margin-left: auto;
+}
+.remote-preview .pdf-page-controls {
+  gap: 8px;
+  padding: 6px;
+  border-radius: var(--radius);
+}
+.remote-preview .pdf-page-controls input[type="number"] {
+  width: 78px;
+  padding: 4px 6px;
+  text-align: center;
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+.nas-panel .nas-row {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.nas-panel .nas-volumes > div,
+.lan-transfer .lan-file-list {
+  border: 1px solid var(--line-strong);
+}
+.nas-percent,
+.nas-accounts input[type="search"] {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.nas-accounts input[type="search"] {
+  width: min(180px, 100%);
+}
+.lan-network .select-wrap {
+  flex: 1;
+  min-width: 0;
+}
+.lan-transfer .lan-intro,
+.lan-transfer .field {
+  margin-bottom: 14px;
+}
+.lan-transfer .lan-session {
+  grid-template-columns: minmax(164px, 30%) minmax(0, 1fr);
+  gap: 16px;
+}
+.lan-transfer .lan-qr {
+  width: 100%;
+  max-width: 220px;
+}
+.lan-transfer .lan-shared-heading,
+.lan-transfer .lan-shared-heading > div {
+  flex-wrap: wrap;
+}
+.lan-transfer .lan-destination-summary {
+  margin: 12px 0;
+  padding: 9px 12px;
+}
+.lan-transfer .lan-shared-heading,
+.lan-transfer .lan-log-heading {
+  margin: 10px 0 6px;
+}
+.lan-transfer .lan-file-list > div {
+  padding: 4px 0;
+}
+@media (max-width: 550px) {
+  .lan-transfer .lan-session {
+    grid-template-columns: 1fr;
+  }
+  .nas-panel .nas-accounts input[type="search"] {
+    width: 100%;
+    order: 1;
+  }
+}

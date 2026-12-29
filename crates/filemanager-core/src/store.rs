@@ -88,7 +88,26 @@ impl Core {
                 after_revision: after["revision"].as_i64().unwrap_or(0),
                 after_value: Some(args["data"].clone()),
             };
-            let journal = crate::operations::Journal::begin(self, "更新工作空间与书签")?;
+            let changed = |key: &str| {
+                catalog_items(&before["data"], key) != catalog_items(&after["data"], key)
+            };
+            let label = if changed("shelf") {
+                "更新 Drop Shelf 固定目录"
+            } else if changed("favourites") {
+                "更新收藏目录"
+            } else if changed("quickAccess") {
+                "更新快速访问"
+            } else {
+                match (
+                    changed("workspaces"),
+                    changed("bookmarks") || changed("collections"),
+                ) {
+                    (true, false) => "更新工作空间",
+                    (false, true) => "更新书签与集合",
+                    _ => "更新工作空间与书签",
+                }
+            };
+            let journal = crate::operations::Journal::begin(self, label)?;
             journal.finish(vec![step])?;
         }
         Ok(after)
@@ -99,4 +118,8 @@ impl Core {
         let rows=query.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"label":r.get::<_,String>(1)?,"status":r.get::<_,String>(2)?,"created":r.get::<_,i64>(3)?}))).map_err(err)?;
         Ok(json!({"items":rows.collect::<std::result::Result<Vec<_>,_>>().map_err(err)?}))
     }
+}
+
+fn catalog_items<'a>(data: &'a Value, key: &str) -> &'a [Value] {
+    data[key].as_array().map(Vec::as_slice).unwrap_or_default()
 }

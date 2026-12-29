@@ -8,15 +8,18 @@ import type { Job } from "../types";
 /** Navigation detaches the view; only an explicit cancel stops the host job. */
 export function useRetainedTask<T>(op: string) {
   const app = useApp();
-  const latest = app.jobs.find((job) => job.op === op);
+  const latest = app.jobs.filter((job) => job.op === op).at(-1)?.id;
   const [id, setId] = useViewState<string | null>(
     `transient:${op}:job`,
-    latest?.id || null,
+    latest || null,
   );
   const [busy, setBusy] = useState(Boolean(id));
   const [error, setError] = useState("");
   const [result, setResult] = useState<T | null>(null);
-  const starting = useRef(false);
+  const starting = useRef<Promise<{ id: string }> | null>(null);
+  useEffect(() => {
+    if (!id && latest && !busy && !error) setId(latest);
+  }, [id, latest, busy, error, setId]);
   useEffect(() => {
     if (!id) return;
     let active = true;
@@ -24,9 +27,9 @@ export function useRetainedTask<T>(op: string) {
     setBusy(true);
     const poll = async () => {
       try {
-        const job = (await request<Job[]>("jobs", { result_id: id })).find(
-          (v) => v.id === id,
-        );
+        const job = (
+          await request<Job[]>("jobs", { result_id: id, only_requested: true })
+        ).find((v) => v.id === id);
         if (!active) return;
         if (!job || job.result_expired) throw new Error(t("任务结果已过期"));
         if (job.status === "done") {
@@ -51,27 +54,28 @@ export function useRetainedTask<T>(op: string) {
   }, [id]);
   async function run(args: Record<string, unknown>) {
     if (starting.current) return;
-    starting.current = true;
+    setId(null);
     setError("");
     setResult(null);
     setBusy(true);
     try {
-      const job = await request<{ id: string }>("job_start", { op, args });
-      setId(job.id);
+      starting.current = request<{ id: string }>("job_start", { op, args });
+      setId((await starting.current).id);
     } catch (e) {
       setError(t(errorText(e)));
       setBusy(false);
     } finally {
-      starting.current = false;
+      starting.current = null;
     }
   }
   async function cancel() {
-    if (!id) return;
     try {
-      await request("job_cancel", { id });
+      const target = starting.current ? (await starting.current).id : id;
+      if (target) await request("job_cancel", { id: target });
     } catch (e) {
       setError(t(errorText(e)));
     }
   }
-  return { run, cancel, busy, error, result };
+  const job = app.jobs.find((job) => job.id === id);
+  return { run, cancel, busy, error, result, job };
 }

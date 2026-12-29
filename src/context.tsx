@@ -62,13 +62,14 @@ export type AppContextValue = {
     directories?: boolean;
     filesOnly?: boolean;
     multiple?: boolean;
+    limit?: number;
     initial?: string;
   }) => Promise<string[]>;
   showModal: (node: ReactNode | null) => void;
   refresh: number;
   refreshAll: () => void;
   open: (entry: Entry) => void;
-  peek: (entry: Entry, entries?: Entry[]) => void;
+  peek: (entry: Entry, entries?: Entry[], scope?: "selection") => void;
   operate: (
     kind: string,
     paths: string[],

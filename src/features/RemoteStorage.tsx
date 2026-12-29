@@ -1,24 +1,20 @@
-import { useViewState } from "../hooks/useViewState";
+import { useViewMemory, useViewState } from "../hooks/useViewState";
 import { viewKey } from "../lib/view-memory";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
+  Pin,
   CheckCircle2,
   ChevronDown,
-  Cloud,
-  CloudCog,
-  Database,
   Eye,
   EyeOff,
-  FolderLock,
-  HardDrive,
   KeyRound,
   LoaderCircle,
   Pencil,
   Plug,
   Plus,
   RefreshCw,
-  Server,
   Trash2,
 } from "lucide-react";
 import { errorText, request } from "../api";
@@ -39,7 +35,15 @@ import { t } from "../i18n";
 import { RemoteBrowser } from "./RemoteBrowser";
 import { NasManagement } from "./NasManagement";
 import { useViewScroll } from "../hooks/useViewScroll";
+import {
+  RemoteHome,
+  details,
+  protocols,
+  providerName,
+  DriveIcon,
+} from "./RemoteHome";
 import "../styles/remote-connection.css";
+import "../styles/remote.css";
 
 type SshAuth = "agent" | "key" | "password";
 type Provider =
@@ -55,7 +59,7 @@ type Provider =
   | { kind: "smb"; user: string; share: string }
   | { kind: "sftp"; user: string; auth: SshAuth; key_file: string }
   | { kind: "ftp"; user: string };
-type Kind = Provider["kind"];
+export type Kind = Provider["kind"];
 type Config = {
   label: string;
   endpoint: string;
@@ -85,14 +89,6 @@ export type Listing = {
   next_cursor: string | null;
 };
 
-const providerName: Record<Kind, string> = {
-  minio: "MinIO",
-  s3: "S3",
-  oss: "阿里云 OSS",
-  smb: "NAS（SMB）",
-  sftp: "SFTP",
-  ftp: "FTP / FTPS",
-};
 const example: Record<Kind, string> = {
   minio: "http://minio.example.com:9000",
   s3: "https://s3.us-east-1.amazonaws.com",
@@ -102,36 +98,6 @@ const example: Record<Kind, string> = {
   ftp: "ftps://server.example.com:21",
 };
 
-function details(config: Config) {
-  const { provider, endpoint, root } = config;
-  const scope =
-    "bucket" in provider
-      ? provider.bucket
-      : provider.kind === "smb"
-        ? provider.share
-        : "";
-  return [endpoint, scope, root].filter(Boolean).join(" / ");
-}
-
-const protocols = [
-  [
-    "对象存储",
-    [
-      ["minio", Database],
-      ["s3", Cloud],
-      ["oss", CloudCog],
-    ],
-  ],
-  [
-    "文件服务器",
-    [
-      ["smb", HardDrive],
-      ["sftp", FolderLock],
-      ["ftp", Server],
-    ],
-  ],
-] as const;
-
 // Modal moves focus to the element with the native autofocus attribute.
 function initialFocus(input: HTMLInputElement | null) {
   if (input) input.autofocus = true;
@@ -139,22 +105,26 @@ function initialFocus(input: HTMLInputElement | null) {
 
 function ConnectionEditor({
   profile,
+  initial,
   close,
   saved,
 }: {
   profile: Profile | null;
+  initial: Kind;
   close: () => void;
   saved: (profile: Profile) => void;
 }) {
   const old = profile?.config;
   const p = old?.provider;
-  const [kind, setKind] = useState<Kind>(p?.kind ?? "minio");
+  const [kind, setKind] = useState<Kind>(p?.kind ?? initial);
   const [label, setLabel] = useState(old?.label ?? "");
   const [endpoint, setEndpoint] = useState(old?.endpoint ?? "");
   const [root, setRoot] = useState(old?.root ?? "");
   const [share, setShare] = useState(p?.kind === "smb" ? p.share : "");
   const [bucket, setBucket] = useState(p && "bucket" in p ? p.bucket : "");
-  const [region, setRegion] = useState(p && "region" in p ? p.region : "");
+  const [region, setRegion] = useState(
+    p && "region" in p ? p.region : kind === "oss" ? "cn-hangzhou" : "",
+  );
   const [virtualHost, setVirtualHost] = useState(
     p?.kind === "s3" && p.virtual_host,
   );
@@ -353,6 +323,7 @@ function ConnectionEditor({
         : t("起始目录");
   return (
     <Modal
+      icon={<Plug size={16} />}
       className="remote-connection-editor"
       title={t(profile ? "编辑远程连接" : "添加远程连接")}
       onClose={() => !status && close()}
@@ -691,10 +662,25 @@ function ConnectionEditor({
 
 export function RemoteStoragePage() {
   const app = useApp();
+  const memory = useViewMemory();
   const profiles = useAsync(() => request<Profile[]>("remote_profiles"), []);
   const [selected, setSelected] = useViewState("remote:selected", "");
   const scrollRef = useRef<HTMLElement>(null);
-  const [editing, setEditing] = useState<Profile | null | undefined>();
+  const [editing, setEditing] = useState<Profile | Kind>();
+  const [pins, setPins] = useViewState<string[]>(
+    "remote:pins",
+    [],
+    (value): value is string[] =>
+      Array.isArray(value) && value.every((id) => typeof id === "string"),
+  );
+  function pin(id: string) {
+    setPins((old) =>
+      old.includes(id) ? old.filter((p) => p !== id) : [...old, id],
+    );
+  }
+  const connections = profiles.data
+    ?.slice()
+    .sort((a, b) => Number(pins.includes(b.id)) - Number(pins.includes(a.id)));
   const [removing, setRemoving] = useState(false);
   const profile = profiles.data?.find((item) => item.id === selected);
   useViewScroll(
@@ -720,6 +706,7 @@ export function RemoteStoragePage() {
       )
         return;
       await request("remote_remove", { id: item.id, revision: item.revision });
+      setPins((old) => old.filter((id) => id !== item.id));
       setSelected("");
       await profiles.refresh();
       app.notify(t("已移除远程连接"));
@@ -731,39 +718,41 @@ export function RemoteStoragePage() {
   }
   return (
     <section className="feature-page remote-page" ref={scrollRef}>
-      <header className="page-heading remote-heading">
-        <div className="heading-copy">
-          <h2>{t("远程存储")}</h2>
-          <p>
-            {t("连接 NAS、对象存储或文件服务器，浏览目录、预览和传输文件。")}
-          </p>
-        </div>
-        <Button tone="primary" onClick={() => setEditing(null)}>
-          <Plus size={16} aria-hidden="true" />
-          {t("添加连接")}
-        </Button>
-      </header>
       {profiles.error ? (
         <ErrorState
           error={t(profiles.error)}
           retry={() => void profiles.refresh()}
         />
-      ) : !profiles.data ? (
+      ) : !connections ? (
         <Loading />
-      ) : profiles.data.length === 0 ? (
-        <Empty
-          icon={<Cloud size={29} aria-hidden="true" />}
-          title={t("还没有远程连接")}
-        >
-          {t(
-            "添加 NAS（SMB）、MinIO、S3 兼容存储、阿里云 OSS、SFTP 或 FTP / FTPS。",
-          )}
-        </Empty>
+      ) : !profile ? (
+        <RemoteHome
+          connections={connections}
+          open={setSelected}
+          edit={setEditing}
+          pins={pins}
+          pin={pin}
+          loading={profiles.loading}
+          refresh={profiles.refresh}
+        />
       ) : (
         <div className="remote-layout">
           <nav className="remote-connections" aria-label={t("远程连接")}>
             <div className="remote-connections-head">
-              <h2>{t("远程连接")}</h2>
+              <button
+                className="remote-home-link"
+                onClick={() => setSelected("")}
+                title={t("全部连接")}
+              >
+                <ArrowLeft size={15} />
+                <span>{t("全部连接")}</span>
+              </button>
+              <IconButton
+                label={t("添加连接")}
+                onClick={() => setEditing("minio")}
+              >
+                <Plus size={15} />
+              </IconButton>
               <IconButton
                 label={t("刷新连接")}
                 disabled={profiles.loading}
@@ -772,88 +761,110 @@ export function RemoteStoragePage() {
                 <RefreshCw size={14} />
               </IconButton>
             </div>
-            {profiles.data.map((item) => (
+            {connections.map((item) => (
               <button
                 type="button"
                 key={item.id}
                 className="remote-connection"
                 aria-pressed={selected === item.id}
                 onClick={() => setSelected(item.id)}
-                title={details(item.config)}
+                title={item.config.label + " · " + details(item.config)}
               >
-                <Server size={16} aria-hidden="true" />
+                <DriveIcon kind={item.config.provider.kind} />
                 <span>
                   <strong>{item.config.label}</strong>
                   <small>{t(providerName[item.config.provider.kind])}</small>
                 </span>
-                {item.needs_secret && <KeyRound size={14} aria-hidden="true" />}
+                {item.needs_secret ? (
+                  <KeyRound size={14} />
+                ) : (
+                  pins.includes(item.id) && <Pin size={13} />
+                )}
               </button>
             ))}
           </nav>
-          {!profile ? (
-            <Empty
-              icon={<Server size={26} aria-hidden="true" />}
-              title={t("选择一个连接")}
-            >
-              {t("选中连接后加载远程目录。")}
-            </Empty>
-          ) : (
-            <div className="remote-browser">
-              <header className="remote-browser-head">
-                <div className="remote-profile-info">
-                  <h2>
-                    {profile.config.label}
-                    {profile.config.read_only && <Badge>{t("只读")}</Badge>}
-                  </h2>
-                  <p className="muted" title={details(profile.config)}>
-                    {details(profile.config)}
-                  </p>
-                </div>
-                {profile.nas_admin && !profile.needs_secret && (
-                  <NasManagement
-                    key={`${profile.id}:${profile.revision}`}
-                    profile={profile}
-                  />
-                )}
-                <IconButton
-                  label={t("编辑远程连接")}
-                  disabled={removing}
-                  onClick={() => setEditing(profile)}
-                >
-                  <Pencil size={16} />
-                </IconButton>
-                <IconButton
-                  label={t("移除远程连接")}
-                  disabled={removing}
-                  onClick={() => void remove(profile)}
-                >
-                  <Trash2 size={16} />
-                </IconButton>
-              </header>
-              {profile.needs_secret ? (
-                <Empty
-                  icon={<KeyRound size={24} aria-hidden="true" />}
-                  title={t("此连接需要凭据")}
-                >
-                  <Button onClick={() => setEditing(profile)}>
-                    {t("输入凭据")}
-                  </Button>
-                </Empty>
-              ) : (
-                <RemoteBrowser
+          <div className="remote-browser">
+            <header className="remote-browser-head">
+              <div className="remote-profile-info">
+                <h2>
+                  {profile.config.label}
+                  {profile.config.read_only && <Badge>{t("只读")}</Badge>}
+                </h2>
+                <p className="muted" title={details(profile.config)}>
+                  {details(profile.config)}
+                </p>
+              </div>
+              <IconButton
+                label={t(pins.includes(profile.id) ? "取消置顶" : "置顶连接")}
+                active={pins.includes(profile.id)}
+                aria-pressed={pins.includes(profile.id)}
+                onClick={() => pin(profile.id)}
+              >
+                <Pin size={15} />
+              </IconButton>
+              {profile.nas_admin && !profile.needs_secret && (
+                <NasManagement
                   key={`${profile.id}:${profile.revision}`}
                   profile={profile}
                 />
               )}
-            </div>
-          )}
+              <IconButton
+                label={t("编辑远程连接")}
+                disabled={removing}
+                onClick={() => setEditing(profile)}
+              >
+                <Pencil size={16} />
+              </IconButton>
+              <IconButton
+                label={t("移除远程连接")}
+                disabled={removing}
+                onClick={() => void remove(profile)}
+              >
+                <Trash2 size={16} />
+              </IconButton>
+            </header>
+            {profile.needs_secret ? (
+              <Empty
+                icon={<KeyRound size={24} aria-hidden="true" />}
+                title={t("此连接需要凭据")}
+              >
+                <Button onClick={() => setEditing(profile)}>
+                  {t("输入凭据")}
+                </Button>
+              </Empty>
+            ) : (
+              <RemoteBrowser
+                key={`${profile.id}:${profile.revision}`}
+                profile={profile}
+              />
+            )}
+          </div>
         </div>
       )}
       {editing !== undefined && (
         <ConnectionEditor
-          profile={editing}
+          initial={
+            typeof editing === "string" ? editing : editing.config.provider.kind
+          }
+          profile={typeof editing === "string" ? null : editing}
           close={() => setEditing(undefined)}
           saved={(item) => {
+            // Carry folder pins through a login or rename, never across accounts or roots.
+            if (
+              typeof editing !== "string" &&
+              editing.id === item.id &&
+              editing.config.endpoint === item.config.endpoint &&
+              editing.config.root === item.config.root &&
+              JSON.stringify(editing.config.provider) ===
+                JSON.stringify(item.config.provider)
+            ) {
+              memory.set(
+                viewKey("remote-place-version", item.id, item.revision),
+                memory.get<number>(
+                  viewKey("remote-place-version", editing.id, editing.revision),
+                ) ?? editing.revision,
+              );
+            }
             setEditing(undefined);
             profiles.setData((old) =>
               old?.some((p) => p.id === item.id)

@@ -1,7 +1,7 @@
 {
   "name": "filemanager-linux",
   "private": true,
-  "version": "0.2.12",
+  "version": "0.3.0",
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "engines": {
@@ -17,6 +17,7 @@
     "tauri": "tauri",
     "desktop": "tauri dev",
     "core:test": "cargo test -p filemanager-core",
+    "clean:build": "python3 scripts/clean_build.py",
     "preview": "vite preview --host 127.0.0.1 --port 1420"
   },
   "dependencies": {

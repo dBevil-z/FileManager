@@ -157,6 +157,7 @@ it("lets the desktop add and remove shared files after QR creation without resta
   await click(button(ui.container, "添加文件"));
   expect(pickFiles).toHaveBeenCalledWith({
     multiple: true,
+    limit: 256,
     filesOnly: true,
     initial: "/files",
   });
@@ -175,4 +176,66 @@ it("lets the desktop add and remove shared files after QR creation without resta
   expect(ui.container.textContent).not.toContain("report.txt");
   expect(rpc.mock.calls.filter(([op]) => op === "lan_start")).toHaveLength(1);
   expect(ui.container.querySelector('img[alt="扫码连接传输"]')).not.toBeNull();
+});
+
+it("refreshes after an offline start and switches receive folders without starting a session", async () => {
+  rpc.mockRejectedValueOnce("offline");
+  const { container } = await mount(
+    providers(
+      memory,
+      <LanTransfer
+        plugin="official.lan-transfer"
+        directory="/files"
+        close={vi.fn()}
+      />,
+    ),
+  );
+  expect(button(container, "生成二维码").disabled).toBe(true);
+  await click(button(container, "刷新网卡"));
+  expect(button(container, "生成二维码").disabled).toBe(false);
+  const folder = container.querySelector<HTMLInputElement>(
+    '[name="receive-directory"]',
+  )!;
+  await click(button(container, "当前目录"));
+  expect(folder.value).toBe("/files");
+  await click(button(container, "下载目录"));
+  expect(folder.value).toBe("/home/demo/Downloads");
+  expect(rpc.mock.calls.map(([op]) => op)).toEqual([
+    "lan_interfaces",
+    "lan_interfaces",
+  ]);
+});
+
+it("refreshes the local file list once when several phone uploads finish in one poll", async () => {
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args) =>
+    op === "lan_status"
+      ? {
+          active: true,
+          files: [],
+          transfers: ["alpha", "beta", "gamma"].map((id) => ({
+            id,
+            name: id,
+            direction: "upload",
+            status: "done",
+            bytes: 1,
+            total: 1,
+          })),
+        }
+      : original(op, args),
+  );
+  const app = appContext();
+  const { container } = await mount(
+    providers(
+      memory,
+      <LanTransfer
+        plugin="official.lan-transfer"
+        directory="/files"
+        close={vi.fn()}
+      />,
+      app,
+    ),
+  );
+  await click(button(container, "生成二维码"));
+  expect(app.refreshAll).toHaveBeenCalledTimes(1);
 });
