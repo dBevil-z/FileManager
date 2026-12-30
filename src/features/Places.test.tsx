@@ -15,6 +15,7 @@ import {
 } from "../test/view-ui";
 import { emptyCatalog } from "../types";
 import { PlacesPage } from "./Places";
+import { Sidebar } from "../components/Sidebar";
 
 vi.mock("../api", () => ({
   native: false,
@@ -65,7 +66,7 @@ it("shows measured mount capacity, excludes read-only drop targets and uses fold
     },
   ]);
   const { app, container, filter } = await setup(false);
-  expect(rpc.mock.calls).toEqual([["mounts"]]);
+  expect(rpc.mock.calls).toEqual([["mounts", { devices: true }]]);
   expect(container.querySelector("progress")?.value).toBe(60);
   expect(container.textContent).toContain("300 B");
   expect(container.querySelector('[data-drop-path="/mnt/usb"]')).toBeNull();
@@ -228,4 +229,105 @@ it("keeps ordinary folders visible if the mount query fails, then recovers on re
   expect(container.querySelector(".place-volume")?.textContent).toContain(
     "USB",
   );
+});
+
+it("groups drives and phones separately and only offers actions for discovered devices", async () => {
+  const external = { id: "usb-a", kind: "external", can_remove: true };
+  rpc.mockResolvedValueOnce([
+    { path: "/", name: "Root", filesystem: "ext4" },
+    {
+      path: "/media/Stick",
+      name: "Stick",
+      filesystem: "exfat",
+      device: external,
+    },
+    {
+      path: null,
+      name: "Android",
+      filesystem: "MTP",
+      device: { id: "phone-1", kind: "phone" },
+    },
+  ]);
+  const { container, app } = await setup(false);
+  expect(
+    [...container.querySelectorAll("h3")].map((h) => h.textContent),
+  ).toEqual(expect.arrayContaining(["本机存储", "外接存储", "手机与便携设备"]));
+  expect(
+    container.querySelector('[aria-label="安全移除 系统磁盘"]'),
+  ).toBeNull();
+  expect(container.querySelector('[data-drop-path=""]')).toBeNull();
+  expect(
+    container.querySelector('[data-drop-path="/media/Stick"]'),
+  ).not.toBeNull();
+  await click(button(container, "安全移除 Stick"));
+  expect(app.confirm).toHaveBeenCalled();
+  expect(rpc).toHaveBeenCalledTimes(1);
+  vi.mocked(app.confirm).mockResolvedValueOnce(true);
+  await click(button(container, "卸载卷 Stick"));
+  expect(rpc).toHaveBeenCalledWith("device_action", {
+    id: "usb-a",
+    action: "unmount",
+    path: "/media/Stick",
+  });
+  rpc.mockRejectedValueOnce("Device busy");
+  await click(button(container, "挂载 Android"));
+  expect(rpc).toHaveBeenCalledWith("device_action", {
+    id: "phone-1",
+    action: "mount",
+    path: null,
+  });
+  expect(app.notify).toHaveBeenCalledWith("Device busy", true);
+  expect(app.refreshAll).toHaveBeenCalledTimes(2);
+  expect(app.volumeUnmounted).toHaveBeenCalledExactlyOnceWith("/media/Stick");
+});
+
+it("refreshes sidebar devices on focus and leaves an ejected folder after success", async () => {
+  rpc.mockResolvedValueOnce([]).mockResolvedValueOnce([
+    {
+      path: "/media/USB",
+      name: "Portable",
+      filesystem: "ext4",
+      device: { id: "usb-1", kind: "external", can_remove: true },
+    },
+    {
+      path: null,
+      name: "Camera",
+      filesystem: "MTP",
+      device: { id: "phone-2", kind: "phone" },
+    },
+  ]);
+  const app = appContext({
+    page: { type: "folder", path: "/media/USB/images" },
+  });
+  const { container } = await mount(
+    providers(
+      new ViewMemory(),
+      <Sidebar createWorkspace={vi.fn()} quickSearch={vi.fn()} />,
+      app,
+    ),
+  );
+  expect(container.querySelector('[data-section="external"]')).toBeNull();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  const external = container.querySelector('[data-section="external"]')!;
+  expect(
+    external.querySelector('[data-drop-path="/media/USB"]'),
+  ).not.toBeNull();
+  expect(
+    container.querySelector('[data-section="phone"] [data-drop-path]'),
+  ).toBeNull();
+  vi.mocked(app.confirm).mockResolvedValueOnce(true);
+  rpc.mockResolvedValueOnce({ remove_error: "Drive busy" });
+  await click(button(external, "安全移除 Portable"));
+  expect(app.notify).toHaveBeenCalledWith(
+    expect.stringContaining("Drive busy"),
+    true,
+  );
+  expect(rpc).toHaveBeenCalledWith("device_action", {
+    id: "usb-1",
+    path: "/media/USB",
+    action: "remove",
+  });
+  expect(app.volumeUnmounted).toHaveBeenCalledWith("/media/USB");
 });

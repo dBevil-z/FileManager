@@ -7,6 +7,7 @@ export type DiskUsage = {
   free: number | null;
 };
 export type SystemVolume = {
+  device?: { kind: "external" | "phone" };
   path: string | null;
   name: string | null;
   filesystem: string;

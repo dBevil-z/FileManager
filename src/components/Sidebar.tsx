@@ -52,7 +52,7 @@ import { useApp } from "../context";
 import { desktop, request, native, errorText } from "../api";
 import { useViewState } from "../hooks/useViewState";
 import { useViewScroll } from "../hooks/useViewScroll";
-import { useAsync } from "../hooks/useAsync";
+import { useVolumes, volumeGroups, type VolumeRow } from "../hooks/useVolumes";
 import { pageKey } from "../lib/view-memory";
 import type { Entry, Page, Place } from "../types";
 import {
@@ -119,16 +119,9 @@ const sections = [
   "workspaces",
   "bookmarks",
   "tools",
-  "devices",
+  ...volumeGroups.map((g) => g.id),
 ];
 type Popup = { x: number; y: number; items: MenuItem[] };
-type Volume = {
-  path: string;
-  name: string;
-  disk?: { free: number; total: number; used: number } | null;
-  read_only?: boolean;
-};
-
 export function Sidebar({
   quickSearch,
   createWorkspace,
@@ -165,7 +158,7 @@ export function Sidebar({
       typeof v === "number" && (v === 0 || (v >= 180 && v <= 320)),
   );
   const drag = useRef<string | null>(null);
-  const mounts = useAsync(() => request<Volume[]>("mounts"), [app.refresh]);
+  const mounts = useVolumes();
   const running = app.jobs.filter(
     (j) => j.status === "queued" || j.status === "running",
   ).length;
@@ -260,7 +253,7 @@ export function Sidebar({
   ) {
     const closed = !!groups[id];
     return (
-      <section className="sidebar-group" key={id}>
+      <section className="sidebar-group" data-section={id} key={id}>
         <div className="sidebar-heading">
           <button
             aria-expanded={!closed}
@@ -294,9 +287,10 @@ export function Sidebar({
     name: string,
     Icon: LucideIcon,
     favourite?: Place,
-    disk?: Volume["disk"],
-    readOnly = false,
+    row?: VolumeRow,
   ) {
+    const disk = row?.volume.disk;
+    const readOnly = row?.volume.read_only;
     path = normalizePath(path, app.boot.home);
     const selected =
       activeMenu.type === "folder" &&
@@ -356,6 +350,8 @@ export function Sidebar({
           icon: <Star size={15} />,
           action: () => void addFavourites(app, [path]),
         });
+      if (row?.volume.device)
+        items.push({ label: "", separator: true }, ...mounts.actions(row));
       popup(e, items);
     }
     return (
@@ -421,7 +417,7 @@ export function Sidebar({
       >
         <Icon size={16} />
         <span>{name}</span>
-        {disk && disk.total > 0 && (
+        {disk?.total != null && disk.used != null && disk.total > 0 && (
           <meter
             min={0}
             max={disk.total}
@@ -638,32 +634,45 @@ export function Sidebar({
           t("工具"),
           tools.map((item) => link(item)),
         )}
-        {group(
-          "devices",
-          t("设备"),
-          <>
-            {mounts.error ? (
+        {volumeGroups.map(({ id, title, icon: Icon }) => {
+          const rows = mounts.rows.filter(
+            (p) => (p.volume.device?.kind ?? "devices") === id,
+          );
+          if (id !== "devices" && !rows.length) return null;
+          return group(
+            id,
+            t(title),
+            mounts.error ? (
               <button
                 className="sidebar-hint"
-                title={mounts.error}
+                title={t(mounts.error)}
                 onClick={() => void mounts.refresh()}
               >
                 {t("重新尝试")}
               </button>
             ) : (
-              mounts.data?.map((p) =>
-                directory(
-                  p.path,
-                  p.path === "/" ? t("系统磁盘") : p.name,
-                  HardDrive,
-                  undefined,
-                  p.disk,
-                  p.read_only,
-                ),
-              )
-            )}
-          </>,
-        )}
+              rows.map((p) => (
+                <div className="sidebar-volume" key={p.id}>
+                  {p.path ? (
+                    directory(p.path, p.name, Icon, undefined, p)
+                  ) : (
+                    <button
+                      className="sidebar-item"
+                      title={t("挂载 {0}", p.name)}
+                      disabled={!!mounts.busy}
+                      onContextMenu={(e) => popup(e, mounts.actions(p))}
+                      onClick={mounts.actions(p)[0]?.action}
+                    >
+                      <Icon size={16} />
+                      <span>{p.name}</span>
+                    </button>
+                  )}
+                  {mounts.controls(p, true)}
+                </div>
+              ))
+            ),
+          );
+        })}
       </div>
       <footer className="sidebar-footer">
         {link(

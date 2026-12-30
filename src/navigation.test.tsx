@@ -2,6 +2,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
+import { setLanguage } from "./i18n";
 import { request } from "./api";
 import {
   boot,
@@ -117,6 +118,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await cleanupUI();
+  setLanguage("zh-CN");
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
@@ -491,6 +493,57 @@ it("records a Markdown visit after reading successfully and keeps it when file r
     expect.objectContaining({ path: notes }),
   );
   await ui.unmount();
+});
+
+it("finds a language by its native name, switches live and restores the saved selection", async () => {
+  data.settings.data!.language = "ru";
+  data.catalog.data!.workspaces[0].name = "设置";
+  const ui = await mount(<App />);
+  const sidebar = ui.container.querySelector(".sidebar")!;
+  expect(document.documentElement.lang).toBe("ru");
+  await click(button(sidebar, "Настройки"));
+  // WebKitGTK opens the native popup downward, even at the bottom of the window.
+  expect(
+    ui.container.querySelector(
+      '.settings-group > :first-child select[aria-label="Язык интерфейса"]',
+    ),
+  ).not.toBeNull();
+  await input(ui.container.querySelector(".settings-find input")!, "한국어");
+  const select = ui.container.querySelector<HTMLSelectElement>(
+    'select[aria-label="Язык интерфейса"]',
+  )!;
+  expect(select.value).toBe("ru");
+  expect([...select.options].map((option) => option.text)).toEqual([
+    "简体中文",
+    "English",
+    "日本語",
+    "Deutsch",
+    "Français",
+    "Español",
+    "Русский",
+    "한국어",
+  ]);
+  await act(async () => {
+    select.value = "ko";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await settle();
+  expect(document.documentElement.lang).toBe("ko");
+  expect(select.getAttribute("aria-label")).toBe("인터페이스 언어");
+  expect(sidebar.textContent).toContain("설정");
+  expect(sidebar.textContent).toContain("设置");
+  const saved = rpc.mock.calls.find(
+    ([op, args]) => op === "catalog_save" && args?.namespace === "settings",
+  )![1]!.data as Settings;
+  expect(saved.language).toBe("ko");
+  await ui.unmount();
+  setLanguage("zh-CN");
+  data.settings.data = saved;
+  const restored = await mount(<App />);
+  expect(document.documentElement.lang).toBe("ko");
+  expect(restored.container.querySelector(".sidebar")!.textContent).toContain(
+    "설정",
+  );
 });
 
 it("persists the device image preference independently of navigation memory", async () => {
@@ -1079,6 +1132,50 @@ it("keeps toolbar, selection and preview in sync when revisiting the current fol
   expect(session.page).toEqual({ type: "folder", path: "/home/demo" });
 });
 
+it.each([
+  [download, "/mnt/USB/images", true, boot.home],
+  [download, "/mnt/USB", false, boot.home],
+  ["/mnt/USB/images", "/mnt/USB2", true, "/mnt/USB2"],
+] as const)(
+  "resets only panes inside the unmounted volume (%s, %s)",
+  async (left, rightPath, dual, expected) => {
+    data.session.data = {
+      page: { type: "folder", path: left },
+      rightPath,
+      dual,
+    };
+    const original = rpc.getMockImplementation()!;
+    rpc.mockImplementation(async (op, args) => {
+      if (op === "mounts")
+        return [
+          {
+            path: "/mnt/USB",
+            name: "USB",
+            filesystem: "exfat",
+            device: { id: "usb", kind: "external", can_remove: true },
+          },
+        ];
+      if (op === "device_action") return { remove_error: "Drive busy" };
+      return original(op, args);
+    });
+    const { container } = await mount(<App />);
+    await click(button(container.querySelector(".sidebar")!, "安全移除 USB"));
+    await click(button(container, "确认"));
+    expect(session.rightPath).toBe(expected);
+    expect(session.page).toEqual(
+      left === download ? { type: "folder", path: left } : { type: "places" },
+    );
+    if (left === download) {
+      if (!dual) await click(button(container, "切换双栏 (Control+Backslash)"));
+      expect(
+        container
+          .querySelector(".right-browser .browser-pane")
+          ?.getAttribute("data-drop-path"),
+      ).toBe(expected);
+    }
+  },
+);
+
 it("keeps address completion and preview folder opens in the active right pane", async () => {
   const parent = "/home/demo/Documents";
   const original = rpc.getMockImplementation()!;
@@ -1360,6 +1457,23 @@ it("finds duplicate Markdown headings outside code, retains focus and preserves 
     expect.objectContaining({ text: text + "\r\nEnd", revision: "one" }),
   );
 });
+it("reports an empty undo history in the selected language on non-folder pages", async () => {
+  data.settings.data!.language = "ru";
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args) =>
+    op === "undo"
+      ? { conflicts: [], count: 0, message: "没有可撤销的操作" }
+      : original(op, args),
+  );
+  const { container } = await mount(<App />);
+  const settings = button(container.querySelector(".sidebar")!, "Настройки");
+  await click(settings);
+  await keyFrom(settings, "z", true);
+  expect(container.querySelector(".toast")?.textContent).toBe(
+    "Нет действий для отмены",
+  );
+});
+
 it("does not send popover shortcuts to files or undo a newly finished operation", async () => {
   const original = rpc.getMockImplementation()!;
   let status = "running";

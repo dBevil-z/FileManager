@@ -139,7 +139,7 @@ export function Bookmarks({ page }: { page: BookmarkPage }) {
       sort === "title"
         ? a.b.title.localeCompare(b.b.title, locale)
         : sort === "site"
-          ? a.host.localeCompare(b.host)
+          ? a.host.localeCompare(b.host, locale)
           : b.b.created - a.b.created,
     );
   const chosen = list.filter(({ b }) => selected.has(b.id)).map(({ b }) => b);
@@ -285,7 +285,7 @@ export function Bookmarks({ page }: { page: BookmarkPage }) {
         {metrics.map(([key, count]) => (
           <div key={key}>
             {key}
-            <strong>{count.toLocaleString()}</strong>
+            <strong>{count.toLocaleString(locale)}</strong>
           </div>
         ))}
       </header>
@@ -497,7 +497,7 @@ export function Bookmarks({ page }: { page: BookmarkPage }) {
                     )}
                     <div className="flex-1" />
                     <IconButton
-                      label={b.favourite ? t("取消收藏") : t("收藏")}
+                      label={b.favourite ? t("取消收藏") : t("加入收藏")}
                       onClick={() => favourite(b)}
                     >
                       <Star

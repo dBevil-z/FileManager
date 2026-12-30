@@ -41,6 +41,14 @@ pub(super) async fn handle(
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
     request: Request,
 ) -> Response {
+    // Only download forms target a same-origin frame. The sharing page cannot be embedded.
+    let policy = if request.method() == Method::POST
+        && request.uri().path().starts_with("/api/download/")
+    {
+        "default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+    } else {
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+    };
     let mut response = match dispatch(state, remote, request).await {
         Ok(value) => value,
         Err((code, error)) => response(
@@ -51,12 +59,9 @@ pub(super) async fn handle(
     };
     for (name, value) in [
         ("cache-control", "no-store"),
-        ("referrer-policy", "no-referrer"),
+        ("referrer-policy", "same-origin"),
         ("x-content-type-options", "nosniff"),
-        (
-            "content-security-policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-        ),
+        ("content-security-policy", policy),
     ] {
         response
             .headers_mut()
@@ -130,6 +135,60 @@ async fn dispatch(state: HttpState, remote: SocketAddr, request: Request) -> Htt
             _ => {}
         }
     }
+    if path == "/api/unlock" && request.method() == Method::POST {
+        let password = s
+            .password
+            .clone()
+            .ok_or_else(|| failure(403, "请使用电脑上的完整链接或二维码"))?;
+        let body = tokio::time::timeout(
+            Duration::from_secs(5),
+            axum::body::to_bytes(request.into_body(), 256),
+        )
+        .await
+        .map_err(|_| failure(408, "请求超时"))?
+        .map_err(|_| failure(400, "密码过长"))?;
+        {
+            let mut attempts = password.attempts.lock().map_err(|e| failure(500, e))?;
+            if attempts.0.elapsed() >= Duration::from_secs(60) {
+                *attempts = (Instant::now(), 0);
+            }
+            if attempts.1 >= 5 {
+                return Err(failure(429, "尝试过多，请一分钟后重试"));
+            }
+            attempts.1 += 1;
+        }
+        let valid = tokio::task::spawn_blocking(move || {
+            pbkdf2::verify(
+                pbkdf2::PBKDF2_HMAC_SHA256,
+                PASSWORD_ROUNDS,
+                password.salt.as_bytes(),
+                &body,
+                &password.digest,
+            )
+            .is_ok()
+        })
+        .await
+        .map_err(|e| failure(500, e))?;
+        if !valid || !s.active() {
+            return Err(failure(403, "密码错误或链接已失效"));
+        }
+        return Ok(json_response(json!({"token":s.token})));
+    }
+    // Browser downloads use a form body, keeping the credential out of the URL.
+    if request.method() == Method::POST && path.starts_with("/api/download/") {
+        let id = path["/api/download/".len()..].to_owned();
+        let body = tokio::time::timeout(
+            Duration::from_secs(5),
+            axum::body::to_bytes(request.into_body(), 128),
+        )
+        .await
+        .map_err(|_| failure(408, "请求超时"))?
+        .map_err(|_| failure(400, "请求无效"))?;
+        if body.as_ref() != format!("token={}", s.token).as_bytes() {
+            return Err(failure(403, "下载凭据无效"));
+        }
+        return download(&state, &id).await;
+    }
     let query: HashMap<_, _> =
         url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
             .into_owned()
@@ -139,7 +198,7 @@ async fn dispatch(state: HttpState, remote: SocketAddr, request: Request) -> Htt
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
-    let token = if path.starts_with("/api/download/") {
+    let token = if s.password.is_none() && path.starts_with("/api/download/") {
         bearer.or_else(|| query.get("token").map(String::as_str))
     } else {
         bearer
@@ -180,7 +239,7 @@ async fn dispatch(state: HttpState, remote: SocketAddr, request: Request) -> Htt
     }
     if path == "/api/files" && request.method() == Method::GET {
         return Ok(json_response(
-            json!({"files":s.shared_files(false).map_err(|e|failure(500,e))?,"expires_at":s.expires_at,"upload_enabled":true,"max_file_bytes":MAX_FILE}),
+            json!({"files":s.shared_files(false).map_err(|e|failure(500,e))?,"expires_at":s.expires_at,"upload_enabled":s.upload_enabled,"max_file_bytes":MAX_FILE}),
         ));
     }
     if request.method() == Method::GET {
@@ -189,6 +248,9 @@ async fn dispatch(state: HttpState, remote: SocketAddr, request: Request) -> Htt
         }
     }
     if path == "/api/upload" && request.method() == Method::POST {
+        if !s.upload_enabled {
+            return Err(failure(403, "此链接仅允许下载"));
+        }
         let name = query
             .get("name")
             .ok_or_else(|| failure(400, "缺少文件名"))?
@@ -337,12 +399,36 @@ async fn download(state: &HttpState, id: &str) -> HttpResult {
         .clone()
         .try_acquire_owned()
         .map_err(|_| failure(503, "已有两个文件正在传输，请稍后重试"))?;
+    let packaged;
+    let (id, permit) = if s.shared_file(id).is_ok_and(|file| file.folder.is_some()) {
+        let session = s.clone();
+        let source = id.to_owned();
+        let (result, permit) =
+            tokio::task::spawn_blocking(move || (bundle::prepare(&session, vec![source]), permit))
+                .await
+                .map_err(|e| failure(500, e))?;
+        packaged = result.map_err(|e| failure(409, e))?;
+        (
+            packaged["id"]
+                .as_str()
+                .ok_or_else(|| failure(500, "打包失败"))?,
+            permit,
+        )
+    } else {
+        (id, permit)
+    };
     let prepared = s
         .prepared
         .lock()
         .map_err(|e| failure(500, e))?
         .get(id)
-        .map(|item| (item.file.clone(), item.directory.clone()));
+        .map(|item| {
+            if Arc::strong_count(&item.directory) > 1 {
+                return Err(failure(409, "压缩包正在下载"));
+            }
+            Ok((item.file.clone(), item.directory.clone()))
+        })
+        .transpose()?;
     let (shared, temporary) = if let Some((file, directory)) = prepared {
         (
             file,
@@ -371,7 +457,6 @@ async fn download(state: &HttpState, id: &str) -> HttpResult {
     if size == 0 {
         lease.finish(None);
     }
-    let id = id.to_owned();
     let stream = futures_util::stream::unfold(
         (
             tokio::fs::File::from_std(file),
@@ -382,11 +467,16 @@ async fn download(state: &HttpState, id: &str) -> HttpResult {
         ),
         move |(mut file, lease, mut bytes, permit, temporary)| {
             let current = current.clone();
-            let id = id.clone();
             let revoke = revoke.clone();
             async move {
                 if bytes >= size {
                     return None;
+                }
+                if !lease.session.active() {
+                    return Some((
+                        Err(io::Error::other("传输已停止")),
+                        (file, lease, size, permit, temporary),
+                    ));
                 }
                 let mut buffer = vec![0; ((size - bytes).min(256 * 1024)) as usize];
                 let read = tokio::select! {
@@ -411,11 +501,6 @@ async fn download(state: &HttpState, id: &str) -> HttpResult {
                             match file.metadata().await {
                                 Ok(after) if unchanged(&current, &after) => {
                                     lease.finish(None);
-                                    if temporary.is_some() {
-                                        if let Ok(mut cache) = lease.session.prepared.lock() {
-                                            cache.remove(&id);
-                                        }
-                                    }
                                 }
                                 _ => {
                                     lease.fail("发送期间文件发生变化");

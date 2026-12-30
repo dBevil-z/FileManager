@@ -154,10 +154,65 @@ it("keeps package pagination and selection on return, but resets pagination when
   memory.dispose();
 });
 
-it("scans only on request and reuses chosen folders and thresholds for a targeted rescan", async () => {
+const overview = {
+  visited: 42,
+  truncated: true,
+  errors: [],
+  categories: [
+    {
+      id: "large",
+      count: 2,
+      size: 70,
+      files: [
+        { path: "/videos/a.mp4", size: 40 },
+        { path: "/videos/b.mp4", size: 30 },
+      ],
+    },
+    {
+      id: "caches",
+      count: 1,
+      size: 20,
+      files: [{ path: "/cache/c", size: 20 }],
+    },
+  ],
+};
+function overviewJob(op: string, args?: Record<string, unknown>) {
+  if (op === "job_start" && (args?.args as { overview?: boolean })?.overview)
+    return { id: "overview" };
+  if (op === "jobs" && args?.result_id === "overview")
+    return [{ id: "overview", status: "done", result: overview }];
+}
+
+it("cancels the quick check on demand and on leaving without retaining or deleting files", async () => {
+  const memory = new ViewMemory();
+  let starts = 0;
+  rpc.mockImplementation(async (op, args) => {
+    if (op === "system_info") return {};
+    if (op === "job_start") return { id: "overview-" + ++starts };
+    if (op === "jobs") return [{ id: args?.result_id, status: "running" }];
+    if (op === "job_cancel") return {};
+  });
+  const ui = await mount(providers(memory, <Clean />));
+  await click(button(ui.container, "取消扫描"));
+  expect(rpc).toHaveBeenCalledWith("job_cancel", { id: "overview-1" });
+  expect(ui.container.textContent).toContain("扫描已取消");
+  await click(button(ui.container, "刷新"));
+  await ui.unmount();
+  expect(rpc).toHaveBeenCalledWith("job_cancel", { id: "overview-2" });
+  expect(rpc).not.toHaveBeenCalledWith(
+    "job_start",
+    expect.objectContaining({ op: "clean_apply" }),
+  );
+  memory.dispose();
+});
+
+it("shows file samples automatically and reuses chosen folders and thresholds for a targeted rescan", async () => {
   const memory = new ViewMemory();
   const pickFiles = vi.fn(async () => ["/projects", "/downloads"]);
-  rpc.mockImplementation(async (op) => {
+  const revealFile = vi.fn(async () => {});
+  rpc.mockImplementation(async (op, args) => {
+    const quick = overviewJob(op, args);
+    if (quick) return quick;
     if (op === "system_info")
       return { home_disk: { total: 100, used: 60, free: 40 } };
     if (op === "job_start") return { id: "large-1" };
@@ -176,9 +231,22 @@ it("scans only on request and reuses chosen folders and thresholds for a targete
       ];
   });
   const ui = await mount(
-    providers(memory, <Clean />, appContext({ pickFiles })),
+    providers(memory, <Clean />, appContext({ pickFiles, revealFile })),
   );
-  expect(rpc).toHaveBeenCalledTimes(1);
+  expect(rpc).toHaveBeenCalledWith("job_start", {
+    op: "clean_scan",
+    args: { overview: true, large_mb: 500, old_days: 90 },
+  });
+  expect(ui.container.textContent).toContain("待核对 90 B");
+  expect(ui.container.textContent).toContain("部分统计");
+  expect(ui.container.textContent).toContain("a.mp4");
+  expect(ui.container.textContent).toContain("b.mp4");
+  expect(ui.container.querySelectorAll(".clean-sample-heading")).toHaveLength(
+    2,
+  );
+  expect(JSON.stringify(memory.snapshot())).not.toContain("a.mp4");
+  await click(button(ui.container, "b.mp4"));
+  expect(revealFile).toHaveBeenCalledWith("/videos/b.mp4");
   await click(button(ui.container, "选择扫描目录"));
   await click(button(ui.container, "扫描规则"));
   await act(async () => {
@@ -193,7 +261,7 @@ it("scans only on request and reuses chosen folders and thresholds for a targete
       select.dispatchEvent(new Event("change", { bubbles: true }));
     }
   });
-  await click(button(ui.container, "大文件"));
+  await click(ui.container.querySelector(".clean-sample-heading"));
   expect(ui.container.textContent).toContain("达到扫描或报告上限");
   expect(ui.container.textContent).toContain("unreadable");
   expect(ui.container.textContent).toContain("已检查的文件中没有匹配项");
@@ -207,14 +275,24 @@ it("scans only on request and reuses chosen folders and thresholds for a targete
       category: "large",
     },
   };
-  expect(rpc.mock.calls.filter(([op]) => op === "job_start")).toEqual([
+  expect(rpc).toHaveBeenCalledWith("job_start", {
+    op: "clean_scan",
+    args: { ...expected.args, category: undefined, overview: true },
+  });
+  expect(
+    rpc.mock.calls.filter(
+      ([op, args]) => op === "job_start" && !overviewJob(op, args),
+    ),
+  ).toEqual([
     ["job_start", expected],
     ["job_start", expected],
   ]);
   expect(pickFiles).toHaveBeenCalledTimes(1);
   await click(button(ui.container, "返回扫描首页"));
   await click(button(ui.container, "恢复默认范围"));
-  expect(ui.container.textContent).toContain("下载目录和常用缓存");
+  expect(ui.container.textContent).toContain(
+    "下载、桌面、文档、视频和常用缓存",
+  );
   await ui.unmount();
   memory.dispose();
 });
@@ -249,6 +327,8 @@ it("keeps matched groups together, counts a duplicate only once, and undoes the 
     .mockResolvedValueOnce(true);
   const app = appContext({ confirm, revealFile: vi.fn(async () => {}) });
   rpc.mockImplementation(async (op, args) => {
+    const quick = overviewJob(op, args);
+    if (quick) return quick;
     if (op === "system_info") return {};
     if (op === "job_start") return { id: args?.op };
     if (op === "jobs")
@@ -287,7 +367,10 @@ it("keeps matched groups together, counts a duplicate only once, and undoes the 
   expect(button(ui.container, "移到回收站").disabled).toBe(true);
   await click(ui.container.querySelector("tbody input:not(:disabled)"));
   await click(button(ui.container, "移到回收站"));
-  expect(rpc.mock.calls.filter(([op]) => op === "job_start")).toHaveLength(1);
+  expect(rpc).not.toHaveBeenCalledWith(
+    "job_start",
+    expect.objectContaining({ op: "clean_apply" }),
+  );
   await click(button(ui.container, "移到回收站"));
   const swapped = copies.map((i) => ({ ...i, keeper: !i.keeper }));
   expect(rpc).toHaveBeenCalledWith("job_start", {
@@ -312,6 +395,8 @@ it("keeps undo on return even if the completed file list exceeds view memory", a
   const memory = new ViewMemory();
   const app = appContext({ confirm: vi.fn(async () => true) });
   rpc.mockImplementation(async (op, args) => {
+    const quick = overviewJob(op, args);
+    if (quick) return quick;
     if (op === "system_info") return {};
     if (op === "job_start") return { id: args?.op };
     if (op === "jobs")
@@ -345,6 +430,8 @@ it("invalidates stale selections after a failed cleanup and offers recovery", as
   const memory = new ViewMemory();
   const app = appContext({ confirm: vi.fn(async () => true) });
   rpc.mockImplementation(async (op, args) => {
+    const quick = overviewJob(op, args);
+    if (quick) return quick;
     if (op === "system_info") return {};
     if (op === "job_start") return { id: args?.op };
     if (op === "jobs")

@@ -60,6 +60,28 @@ pub(super) enum Provider {
     Ftp {
         user: String,
     },
+    Alipan {
+        client_id: String,
+    },
+    Baidu {
+        client_id: String,
+    },
+    Webdav {
+        user: String,
+        #[serde(default)]
+        service: CloudService,
+    },
+}
+
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum CloudService {
+    Clouddrive2,
+    Openlist,
+    Nutstore,
+    Nextcloud,
+    #[default]
+    Other,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -77,6 +99,8 @@ pub(super) struct Secret {
     pub value: String,
     #[serde(default)]
     pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<super::cloud_auth::Grant>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -172,7 +196,22 @@ impl Config {
             return Err("连接名称或地址无效".into());
         }
         let url = self.origin()?;
+        let webdav = matches!(self.provider, Provider::Webdav { .. });
         let scheme = match &self.provider {
+            Provider::Alipan { .. } | Provider::Baidu { .. } => {
+                Some(self.endpoint.as_str()) == self.provider.cloud_origin()
+                    && self.read_only
+                    && self.root.is_empty()
+            }
+            Provider::Webdav { .. } => {
+                url.scheme() == "https"
+                    || (url.scheme() == "http"
+                        && match url.host() {
+                            Some(Host::Ipv4(ip)) => ip.is_loopback(),
+                            Some(Host::Ipv6(ip)) => ip.is_loopback(),
+                            _ => false,
+                        })
+            }
             Provider::Minio { .. } | Provider::S3 { .. } => {
                 matches!(url.scheme(), "http" | "https")
             }
@@ -185,13 +224,17 @@ impl Config {
             || !self.endpoint.contains("://")
             || url.host().is_none()
             || url.port() == Some(0)
-            || self.endpoint.contains(['@', '\\'])
+            || self.endpoint.contains('\\')
+            || (!webdav && self.endpoint.contains('@'))
             || !url.username().is_empty()
             || url.password().is_some()
-            || !matches!(url.path(), "" | "/")
+            || (!webdav && !matches!(url.path(), "" | "/"))
             || url.query().is_some()
             || url.fragment().is_some()
         {
+            if webdav {
+                return Err(super::webdav::ADDRESS.into());
+            }
             return Err("服务器地址只能包含协议、主机和端口；请在下方填写目录和凭据".into());
         }
         self.endpoint = url.to_string().trim_end_matches('/').to_owned();
@@ -287,6 +330,26 @@ impl Config {
                 }
                 super::smb::check_path(&self.root)?;
             }
+            Provider::Alipan { client_id } | Provider::Baidu { client_id } => {
+                if !super::cloud_auth::app_id_valid(client_id) {
+                    return Err(super::cloud_auth::INVALID.into());
+                }
+            }
+            Provider::Webdav { user, service } => {
+                *user = user.trim().into();
+                if user.is_empty() || user.contains(':') || !field(user, 255) {
+                    return Err("远程连接凭据格式无效".into());
+                }
+                let preset = match service {
+                    CloudService::Nutstore => Some("https://dav.jianguoyun.com/dav"),
+                    CloudService::Clouddrive2 => Some("http://127.0.0.1:19798/dav"),
+                    _ => None,
+                };
+                if preset.is_some_and(|url| self.endpoint != url) {
+                    return Err(super::webdav::ADDRESS.into());
+                }
+                super::webdav::check_path(&url, &self.root)?;
+            }
             Provider::Ftp { user } => {
                 if user.is_empty() || !field(user, 255) {
                     return Err("请填写 FTP 用户名；匿名连接使用 anonymous".into());
@@ -305,7 +368,8 @@ impl Config {
     }
 
     fn check_secret(&self, secret: &Secret) -> Result<()> {
-        if !field(&secret.value, 4096)
+        if self.provider.cloud_origin().is_some() != secret.grant.is_some()
+            || !field(&secret.value, 4096)
             || !field(&secret.token, 16384)
             || (!secret.token.is_empty()
                 && !matches!(
@@ -466,6 +530,35 @@ pub(crate) fn profiles(core: &Core) -> Result<Value> {
 
 pub(crate) fn save(core: &Core, args: &Value) -> Result<Value> {
     let draft: Draft = parse(args)?;
+    if draft.config.provider.cloud_origin().is_some()
+        || draft.secret.as_ref().is_some_and(|s| s.grant.is_some())
+    {
+        return Err(super::cloud_auth::INVALID.into());
+    }
+    save_draft(core, draft)
+}
+
+pub(super) fn save_cloud(
+    core: &Core,
+    config: Config,
+    id: Option<String>,
+    revision: Option<u64>,
+    secret: Secret,
+    remember: bool,
+) -> Result<Value> {
+    save_draft(
+        core,
+        Draft {
+            id,
+            revision,
+            config,
+            secret: Some(secret),
+            remember,
+        },
+    )
+}
+
+fn save_draft(core: &Core, draft: Draft) -> Result<Value> {
     let config = draft.config.checked()?;
     let mut state = core.remote.profiles.lock().map_err(err)?;
     let mut conn = core.connection()?;
@@ -473,6 +566,9 @@ pub(crate) fn save(core: &Core, args: &Value) -> Result<Value> {
         let old = Stored::read(core, &id)?;
         if draft.revision != Some(old.revision) {
             return Err("连接已在其他窗口更改，请刷新后重试".into());
+        }
+        if old.config.provider.cloud_origin().is_some() && old.config.provider != config.provider {
+            return Err(super::cloud_auth::INVALID.into());
         }
         (id, Some(old))
     } else {
@@ -564,6 +660,11 @@ pub(crate) fn remove(core: &Core, args: &Value) -> Result<Value> {
 
 pub(super) fn config_for_test(core: &Core, args: &Value) -> Result<(Config, Secret)> {
     let draft: Draft = parse(args)?;
+    if draft.config.provider.cloud_origin().is_some()
+        || draft.secret.as_ref().is_some_and(|s| s.grant.is_some())
+    {
+        return Err(super::cloud_auth::INVALID.into());
+    }
     let config = draft.config.checked()?;
     let secret = match (draft.secret, draft.id) {
         (Some(secret), _) => secret,
@@ -608,6 +709,13 @@ pub(super) fn load(
     let (stored, session) = resolve(&core.remote, core, id, revision, write)?;
     let secret = read_secret(session, stored.keyring_id)?;
     stored.config.check_secret(&secret)?;
+    if stored.config.provider.cloud_origin().is_some() {
+        let config = stored.config.checked()?;
+        if super::cloud_auth::expires_soon(&secret) {
+            return renew_cloud(core, id, revision);
+        }
+        return Ok((config, secret));
+    }
     Ok((stored.config, secret))
 }
 
@@ -622,4 +730,75 @@ fn read_secret(session: Option<Secret>, keyring_id: Option<String>) -> Result<Se
         (None, Some(key)) => keyring_get(&key),
         (None, None) => Ok(Secret::default()),
     }
+}
+
+// Serialize rotation without holding the ordinary profile lock across a network request.
+fn renew_cloud(core: &Core, id: &str, revision: Option<u64>) -> Result<(Config, Secret)> {
+    let _rotation = core.remote.renew.lock().map_err(err)?;
+    let (stored, session) = resolve(&core.remote, core, id, revision, false)?;
+    let config = stored.config.checked()?;
+    let mut secret = read_secret(session, stored.keyring_id.clone())?;
+    config.check_secret(&secret)?;
+    if super::cloud_auth::expires_soon(&secret) {
+        super::check_cancel()?;
+        secret = super::cloud_auth::refresh(&config.provider, &secret)?;
+        config.check_secret(&secret)?;
+        let mut state = core.remote.profiles.lock().map_err(err)?;
+        if Stored::read(core, id)?.revision != stored.revision {
+            return Err("连接已在其他窗口更改，请刷新后重试".into());
+        }
+        // An issuer may already have invalidated the old refresh token. Keep the new
+        // one for this process if the wallet becomes unavailable during rotation.
+        state.session.insert(id.to_owned(), secret.clone());
+        if let Some(key) = stored.keyring_id {
+            keyring_set(&key, &secret)?;
+            state.session.remove(id);
+        }
+        super::check_cancel()?;
+    }
+    Ok((config, secret))
+}
+
+pub(super) fn saved_app(
+    core: &Core,
+    id: &str,
+    revision: Option<u64>,
+    provider: &Provider,
+    reuse: bool,
+) -> Result<Secret> {
+    let (stored, session) = resolve(&core.remote, core, id, revision, false)?;
+    if stored.config.provider != *provider {
+        return Err(super::cloud_auth::INVALID.into());
+    }
+    if reuse {
+        read_secret(session, stored.keyring_id)
+    } else {
+        Ok(Secret::default())
+    }
+}
+
+// A batch already owns the credentials. Re-reading the keyring on every file
+// would enter the remote runtime recursively and re-prompt for the wallet.
+pub(super) fn check_batch(
+    core: &Core,
+    id: &str,
+    revision: u64,
+    write: bool,
+    secret: &mut Secret,
+) -> Result<bool> {
+    resolve(&core.remote, core, id, Some(revision), write)?;
+    renew_batch(core, id, revision, secret)
+}
+
+pub(super) fn renew_batch(
+    core: &Core,
+    id: &str,
+    revision: u64,
+    secret: &mut Secret,
+) -> Result<bool> {
+    if super::cloud_auth::expires_soon(secret) {
+        *secret = tokio::task::block_in_place(|| renew_cloud(core, id, Some(revision)))?.1;
+        return Ok(true);
+    }
+    Ok(false)
 }

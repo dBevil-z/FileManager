@@ -179,7 +179,7 @@ function CacheRow({ cache }: { cache: SoftwareCache }) {
           </Button>
         )}
       </header>
-      {task.error && <p className="inline-warning">{task.error}</p>}
+      {task.error && <p className="inline-warning">{t(task.error)}</p>}
       {cache.command && (
         <div>
           <code>{cache.command}</code>

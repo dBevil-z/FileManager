@@ -213,7 +213,7 @@ export function Checksums() {
         </div>
       ) : !changed && task.error ? (
         <p className="inline-warning" role="alert">
-          {task.error}
+          {t(task.error)}
         </p>
       ) : result ? (
         <Report result={result} />

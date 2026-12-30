@@ -111,6 +111,7 @@ export function CleanReview({
       }) || [],
     [current, keepers],
   );
+  const locale = getLocale();
   const rows = useMemo(() => {
     const term = query.trim().toLowerCase();
     const matches = (i: Item) =>
@@ -120,7 +121,7 @@ export function CleanReview({
       i.entry.name.toLowerCase().includes(term);
     const compare = (a: Item, b: Item) =>
       sort === "name"
-        ? a.entry.name.localeCompare(b.entry.name)
+        ? a.entry.name.localeCompare(b.entry.name, locale)
         : sort === "old"
           ? (a.entry.modified || 0) - (b.entry.modified || 0)
           : size(b) - size(a);
@@ -131,7 +132,7 @@ export function CleanReview({
         .sort((a, b) => compare(a.items[0], b.items[0]))
         .flatMap((g) => g.items);
     return current?.items.filter(matches).sort(compare) || [];
-  }, [current, groups, query, sort, app.boot.home]);
+  }, [current, groups, query, sort, app.boot.home, locale]);
   const groupNumbers = useMemo(
     () =>
       new Map(
@@ -440,7 +441,7 @@ export function CleanReview({
                               entry.modified
                                 ? new Date(
                                     entry.modified * 1000,
-                                  ).toLocaleString(getLocale())
+                                  ).toLocaleString(locale)
                                 : undefined
                             }
                           >

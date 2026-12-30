@@ -219,37 +219,47 @@ it("reveals a later file despite a remembered filter and uses bounded pages", as
       )?.[1]?.limit,
   ).toBe(1000);
 });
-it("reveals hidden files by enabling hidden entries before paging", async () => {
-  const hidden = entry(".hidden.txt");
-  vi.mocked(request).mockImplementation(async (op, args) =>
-    op === "file_info"
-      ? (hidden as any)
-      : op === "list_directory"
-        ? ({
-            path: "/files",
-            entries: args?.show_hidden ? [a, hidden] : [a],
-            total: args?.show_hidden ? 2 : 1,
-            snapshot: "hidden",
-            next_offset: args?.show_hidden ? 2 : 1,
-            warnings: [],
-            writable: true,
-          } as any)
-        : ({} as any),
-  );
-  const ui = await mount(
-    providers(
-      new ViewMemory(),
-      <FileBrowser {...props} reveal={{ path: hidden.path, at: 2 }} />,
-    ),
-  );
-  await settle();
-  expect(
-    ui.container.querySelector(`[data-path="${hidden.path}"]`),
-  ).not.toBeNull();
-  expect(props.onSelect).toHaveBeenCalledWith([
-    expect.objectContaining({ path: hidden.path }),
-  ]);
-});
+it.each([false, true])(
+  "reveals hidden files before selecting entries (mixed: %s)",
+  async (mixed) => {
+    const hidden = entry(".hidden.txt");
+    const paths = mixed ? [a.path, hidden.path] : [hidden.path];
+    vi.mocked(request).mockImplementation(async (op, args) =>
+      op === "file_info"
+        ? ((args?.path === a.path ? a : hidden) as any)
+        : op === "list_directory"
+          ? ({
+              path: "/files",
+              entries: args?.show_hidden ? [a, hidden] : [a],
+              total: args?.show_hidden ? 2 : 1,
+              snapshot: "hidden",
+              next_offset: args?.show_hidden ? 2 : 1,
+              warnings: [],
+              writable: true,
+            } as any)
+          : ({} as any),
+    );
+    const memory = new ViewMemory();
+    const ui = await mount(providers(memory, <FileBrowser {...props} />));
+    await ui.render(
+      providers(
+        memory,
+        <FileBrowser
+          {...props}
+          reveal={{ path: paths[0], at: 2, items: mixed ? paths : undefined }}
+        />,
+      ),
+    );
+    await settle();
+    expect(
+      ui.container.querySelector(`[data-path="${hidden.path}"]`),
+    ).not.toBeNull();
+    expect(props.onSelect.mock.lastCall?.[0]).toEqual(
+      expect.arrayContaining(mixed ? [a, hidden] : [hidden]),
+    );
+    expect(props.onSelect.mock.lastCall?.[0]).toHaveLength(paths.length);
+  },
+);
 it("translates plugin context labels while preserving plugin names", async () => {
   setLanguage("en");
   const app = appContext({

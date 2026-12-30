@@ -31,6 +31,9 @@ FileManager 聚焦 Linux 桌面工作流。以下分别记录已实现功能与�
 - [x] [文件浏览](docs/file-tools.zh-CN.md#文件管理主界面)支持拖动标签排序和多文件预览，扩展 Ctrl+K 快速切换的搜索范围（0.3.0）。
 - [x] [高级搜索](docs/file-tools.zh-CN.md#高级搜索)新增快捷搜索和结果分类筛选，重新定位目录时同步更新工作空间布局，支持收藏[远程目录](docs/remote-storage.zh-CN.md#管理连接和常用目录)（0.3.0）。
 - [x] [APT 依赖查询和软件包按需导出](docs/file-tools.zh-CN.md#软件包)、智能清理分组核对重复文件、任务详情和清空回收站前的清单确认（0.3.0）。
+- [x] [KDE 默认文件管理器与系统选择器](docs/file-tools.zh-CN.md#kde-默认文件管理器)支持启用和恢复，文件选择器保存尺寸与三种视图（0.3.1）。
+- [x] [限时局域网分享](docs/lan-transfer.md)、[云盘与 WebDAV](docs/remote-storage.zh-CN.md)、外接设备管理、清理快速检查、俄语与韩语界面（0.3.1）。
+
 - [ ] 确定并公布最低 glibc/WebKitGTK 构建基线。
 - [ ] 扩展 Ubuntu/Debian 软件包与 AppImage 安装测试。
 - [ ] 在 Fedora/openSUSE 构建并验证 RPM、依赖、SELinux 与 Portal。

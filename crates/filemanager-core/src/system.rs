@@ -145,7 +145,7 @@ pub fn info(core: &Core, args: &Value) -> Result<Value> {
         .and_then(|v| fs::read(v.path()).ok())
         .and_then(|v| v.get(4).copied())
         .map(|b| b == 1);
-    let disks = mounts()?;
+    let disks = crate::devices::volumes(false)?;
     let hardware = |path| {
         text(path).filter(|s| {
             !matches!(

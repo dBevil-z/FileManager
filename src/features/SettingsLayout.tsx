@@ -97,7 +97,7 @@ export function SettingsLayout({ groups }: { groups: Group[] }) {
           <input
             ref={search}
             aria-label={t("搜索设置")}
-            placeholder={t("搜索设置")}
+            placeholder={t("搜索")}
             value={query}
             onChange={(e) => {
               if (term && results.current) results.current.scrollTop = 0;

@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "filemanager"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cairo-rs",
  "filemanager-core",
@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "filemanager-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1704,6 +1704,7 @@ dependencies = [
  "libc",
  "opendal",
  "opendal-http-transport-reqwest",
+ "percent-encoding",
  "qrcode",
  "quick-xml",
  "regex",
@@ -1713,6 +1714,7 @@ dependencies = [
  "reqwest 0.12.28",
  "reqwest 0.13.5",
  "resvg",
+ "ring",
  "rquickjs",
  "rusqlite",
  "rustix",

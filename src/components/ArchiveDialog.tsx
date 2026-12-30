@@ -358,7 +358,7 @@ export function ArchiveDialog({
             {inspection.busy && <Loading />}
             {inspection.error && (
               <p role="alert" className="error-text">
-                {inspection.error}
+                {t(inspection.error)}
               </p>
             )}
             {inspection.result && (
@@ -445,7 +445,7 @@ export function ArchiveDialog({
         </p>
         {error && (
           <p role="alert" className="error-text">
-            {error}
+            {t(error)}
           </p>
         )}
       </form>

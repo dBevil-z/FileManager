@@ -166,7 +166,7 @@ export function AboutPage() {
             </div>
             {resources.error ? (
               <p role="alert" className="error-text">
-                {resources.error}
+                {t(resources.error)}
               </p>
             ) : (
               <dl>
@@ -301,6 +301,24 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
+              <h3>0.3.1 · FileManager</h3>
+              <ul>
+                <li>
+                  {t(
+                    "在 KDE 中将 FileManager 设为默认文件管理器和系统文件选择器，随时恢复原设置。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "用带有效期的局域网链接分享文件和文件夹，可设置密码并允许浏览器上传。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "通过 WebDAV 连接云盘，在远程目录和文件选择器中切换图标、列表或分栏视图。",
+                  )}
+                </li>
+              </ul>
               <h3>0.3.0 · FileManager</h3>
               <ul>
                 <li>

@@ -1,6 +1,6 @@
 [package]
 name = "filemanager-core"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.93"
 repository = "https://github.com/dBevil-z/FileManager"
@@ -15,6 +15,7 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+ring = "0.17"
 uuid = { version = "1", features = ["v4"] }
 walkdir = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "ico", "bmp", "tiff"] }
@@ -23,6 +24,7 @@ regex = "1"
 toml_edit = "0.22"
 tiny_http = "0.12"
 url = "2"
+percent-encoding = "2"
 zip = { version = "2", default-features = false, features = ["deflate", "aes-crypto"] }
 sevenz-rust2 = { version = "0.27.0", default-features = false, features = ["aes256", "compress"] }
 tar = "0.4"
@@ -37,7 +39,7 @@ futures-util = "0.3"
 http = "1"
 opendal = { version = "0.59.5", default-features = false, features = ["layers-timeout", "services-s3", "services-oss"] }
 opendal-http-transport-reqwest = { version = "0.59.5", default-features = false }
-remote-http = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+remote-http = { package = "reqwest", version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
 reqsign-aliyun-oss = "3.2"
 reqsign-aws-v4 = "3.3"
 reqsign-core = "3.2"

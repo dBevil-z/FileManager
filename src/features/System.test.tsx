@@ -53,6 +53,7 @@ const snapshot: SystemInfo = {
     {
       path: "/media/alice/private",
       name: "private-volume",
+      device: { kind: "external" },
       filesystem: "ext4",
       disk: { total: 100 * GiB, used: 95 * GiB, free: 5 * GiB },
     },
@@ -90,6 +91,7 @@ it("renders resource summaries, grouped device data and explicit security/power 
   expect(ui.container.innerHTML).not.toContain("alice");
   await click(button(ui.container, "存储"));
   expect(ui.container.textContent).toContain("空间紧张");
+  expect(ui.container.textContent).toContain("外接存储");
   await click(button(ui.container, "详细信息"));
   expect(ui.container.textContent).toContain("2560 × 1440");
   await click(button(ui.container, "复制摘要"));

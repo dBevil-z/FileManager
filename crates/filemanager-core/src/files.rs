@@ -25,6 +25,14 @@ pub struct Entry {
     pub modified: Option<f64>,
     pub created: Option<f64>,
     pub accessed: Option<f64>,
+    #[serde(default)]
+    pub mode: u32,
+    #[serde(default)]
+    pub allocated: u64,
+    #[serde(default)]
+    pub links: u64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub inode_text: Option<String>,
     pub inode: u64,
     pub device: u64,
     pub writable: bool,
@@ -105,6 +113,10 @@ pub(crate) fn entry_with_metadata(
         modified: seconds(meta.modified()),
         created: seconds(meta.created()),
         accessed: seconds(meta.accessed()),
+        mode: meta.mode() & 0o7777,
+        allocated: meta.blocks().saturating_mul(512),
+        links: meta.nlink(),
+        inode_text: (meta.ino() > (1 << 53) - 1).then(|| meta.ino().to_string()),
         inode: meta.ino(),
         device: meta.dev(),
         writable,
@@ -124,7 +136,7 @@ pub fn list(core: &Core, args: &Value) -> Result<Value> {
     } else {
         let snapshot = crate::directory_cache::Snapshot::scan(path.clone(), hidden)?;
         retained = args["paged"] == true
-            && offset_arg.saturating_add(limit as u64) < snapshot.names.len() as u64;
+            && offset_arg.saturating_add(limit as u64) < snapshot.len() as u64;
         if retained {
             core.directory_cache.lock().map_err(err)?.insert(snapshot)
         } else {
@@ -133,10 +145,10 @@ pub fn list(core: &Core, args: &Value) -> Result<Value> {
     };
     let mut entries = Vec::new();
     let mut warnings = snapshot.warnings.clone();
-    let total = snapshot.names.len();
+    let total = snapshot.len();
     let offset = offset_arg.min(total as u64) as usize;
     let next_offset = offset.saturating_add(limit).min(total);
-    for name in &snapshot.names[offset..next_offset] {
+    for name in snapshot.page(offset..next_offset) {
         match entry(&path.join(name)) {
             Ok(item) => entries.push(item),
             Err(e) if warnings.len() < 32 => warnings.push(e),

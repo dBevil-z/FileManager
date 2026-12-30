@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { useViewState } from "../hooks/useViewState";
 import { viewKey } from "../lib/view-memory";
-import { t } from "../i18n";
+import { getLocale, t } from "../i18n";
 import { useApp } from "../context";
 import { request, desktop, errorText } from "../api";
 import { useAsync } from "../hooks/useAsync";
@@ -208,7 +208,7 @@ export function Workspaces({ id }: { id: string }) {
   );
   if (sort === "name")
     list.sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { numeric: true }),
+      a.name.localeCompare(b.name, getLocale(), { numeric: true }),
     );
   if (sort === "items")
     list.sort(
@@ -824,7 +824,7 @@ function WorkspaceDetail({ workspace: w }: { workspace: Workspace }) {
     });
   }
   const tabs = [
-    ["all", t("所有项目")],
+    ["all", t("全部项目")],
     ["folders", t("文件夹")],
     ["image", t("图像")],
     ["pdf", t("文档")],

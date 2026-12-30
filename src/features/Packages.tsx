@@ -49,7 +49,6 @@ const tabs = [
   ["caches", "软件缓存", Database],
 ] as const;
 const pageSize = 100;
-const names = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
 export function Packages() {
   const app = useApp();
@@ -84,7 +83,12 @@ export function Packages() {
       counts.set(p.manager, (counts.get(p.manager) || 0) + 1);
     return counts;
   }, [source]);
+  const locale = getLocale();
   const items = useMemo(() => {
+    const names = new Intl.Collator(locale, {
+      numeric: true,
+      sensitivity: "base",
+    });
     const words = query.toLowerCase().trim().split(/\s+/);
     const rows = source.filter((p) => {
       if (
@@ -110,15 +114,16 @@ export function Packages() {
       return words.every((word) => text.includes(word));
     });
     const byName = (a: SoftwarePackage, b: SoftwarePackage) =>
-      names.compare(a.name, b.name) || a.manager.localeCompare(b.manager);
+      names.compare(a.name, b.name) ||
+      a.manager.localeCompare(b.manager, locale);
     return rows.sort((a, b) => {
       if (sort === "size")
         return (b.size ?? -1) - (a.size ?? -1) || byName(a, b);
       if (sort === "manager")
-        return a.manager.localeCompare(b.manager) || byName(a, b);
+        return a.manager.localeCompare(b.manager, locale) || byName(a, b);
       return sort === "desc" ? byName(b, a) : byName(a, b);
     });
-  }, [source, manager, cause, query, sort]);
+  }, [source, manager, cause, query, sort, locale]);
   const last = Math.max(0, Math.ceil(items.length / pageSize) - 1);
   const current = Math.min(last, Math.max(0, Math.floor(page) || 0));
   const visible = items.slice(current * pageSize, (current + 1) * pageSize);
@@ -185,7 +190,7 @@ export function Packages() {
         <div className="pkg-stats">
           <div>
             <strong>
-              {data ? groups.installed.length.toLocaleString(getLocale()) : "—"}
+              {data ? groups.installed.length.toLocaleString(locale) : "—"}
             </strong>
             {t("已安装软件包")}
           </div>
@@ -273,7 +278,7 @@ export function Packages() {
                     ? " · " + t("安装类型")
                     : ""}
               </strong>{" "}
-              {e.error}
+              {t(e.error)}
             </p>
           ))}
         </div>

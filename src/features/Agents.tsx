@@ -1,7 +1,7 @@
 import { DevHeader, DevSearch, matchTerms } from "./DevTools";
 import { displayPath } from "../lib/files";
 import { useViewState } from "../hooks/useViewState";
-import { t } from "../i18n";
+import { getLocale, t } from "../i18n";
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -570,6 +570,10 @@ function ConfigEditor({
     </Modal>
   );
 }
+function usageLabel(name: string) {
+  return name === "未知项目" || name === "未知模型" ? t(name) : name;
+}
+
 function Usage() {
   const app = useApp();
   const [period, setPeriod] = useViewState("agents:usage:period", 30);
@@ -587,10 +591,10 @@ function Usage() {
     [period, provider, project, app.refresh],
   );
   const v = load.data;
-  const max = Math.max(
-    1,
-    ...(v?.days || []).map((d: any) => d.input + d.output),
-  );
+  const days = (v?.days || [])
+    .filter((d: any) => d.name !== "未知日期")
+    .slice(-31);
+  const max = Math.max(1, ...days.map((d: any) => d.input + d.output));
   return (
     <>
       <div className="page-toolbar">
@@ -616,7 +620,7 @@ function Usage() {
         </Select>
         <div className="flex-1" />
         {project && (
-          <Button title={project} onClick={() => setProject("")}>
+          <Button title={usageLabel(project)} onClick={() => setProject("")}>
             <X size={12} />
             {t("取消项目筛选")}
           </Button>
@@ -649,7 +653,9 @@ function Usage() {
           <div className="stat-grid">
             <div className="stat-card">
               <span>{t("总 Token")}</span>
-              <strong>{Number(v.totals.total).toLocaleString()}</strong>
+              <strong>
+                {Number(v.totals.total).toLocaleString(getLocale())}
+              </strong>
               <small>
                 {v.totals.sessions}
                 {t(" 次会话")}
@@ -657,7 +663,9 @@ function Usage() {
             </div>
             <div className="stat-card">
               <span>{t("缓存读取")}</span>
-              <strong>{Number(v.totals.cache_read).toLocaleString()}</strong>
+              <strong>
+                {Number(v.totals.cache_read).toLocaleString(getLocale())}
+              </strong>
               <small>{t("包含在输入统计中")}</small>
             </div>
             <div className="stat-card">
@@ -673,22 +681,19 @@ function Usage() {
             </div>
           </div>
           <div className="usage-chart">
-            {v.days
-              .filter((d: any) => d.name !== t("未知日期"))
-              .slice(-31)
-              .map((d: any, i: number, arr: any[]) => (
-                <div
-                  key={d.name}
-                  style={{
-                    height: `${Math.max(2, ((d.input + d.output) / max) * 100)}%`,
-                  }}
-                  title={`${d.name} · ${(d.input + d.output).toLocaleString()} Token`}
-                >
-                  {(arr.length < 10 || i % 5 === 0) && (
-                    <small>{d.name.slice(5)}</small>
-                  )}
-                </div>
-              ))}
+            {days.map((d: any, i: number, arr: any[]) => (
+              <div
+                key={d.name}
+                style={{
+                  height: `${Math.max(2, ((d.input + d.output) / max) * 100)}%`,
+                }}
+                title={`${d.name} · ${(d.input + d.output).toLocaleString(getLocale())} Token`}
+              >
+                {(arr.length < 10 || i % 5 === 0) && (
+                  <small>{d.name.slice(5)}</small>
+                )}
+              </div>
+            ))}
           </div>
           <div className="page-tabs" style={{ marginTop: 38 }}>
             {[
@@ -723,16 +728,16 @@ function Usage() {
                       setProject(project ? "" : r.name);
                   }}
                 >
-                  <td title={r.name}>{r.name}</td>
-                  <td>{r.input.toLocaleString()}</td>
-                  <td>{r.output.toLocaleString()}</td>
-                  <td>{r.cache_read.toLocaleString()}</td>
+                  <td title={usageLabel(r.name)}>{usageLabel(r.name)}</td>
+                  <td>{r.input.toLocaleString(getLocale())}</td>
+                  <td>{r.output.toLocaleString(getLocale())}</td>
+                  <td>{r.cache_read.toLocaleString(getLocale())}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           <p className="inline-warning" style={{ marginTop: 25 }}>
-            {v.note}
+            {v.note && t(v.note)}
             {v.malformed
               ? t(" · 已跳过 {0} 条损坏或未完成的记录。", v.malformed)
               : ""}
@@ -808,7 +813,7 @@ function Prices({
             ...new Set([...models.map((m) => m.name), ...Object.keys(prices)]),
           ].map((model) => (
             <tr key={model}>
-              <td title={model}>{model}</td>
+              <td title={usageLabel(model)}>{usageLabel(model)}</td>
               {["input", "output", "cache_read", "cache_write"].map((key) => (
                 <td key={key}>
                   <input
@@ -1165,7 +1170,7 @@ function McpEditor({
           )}
         </p>
       )}
-      {error && <p className="inline-warning">{error}</p>}
+      {error && <p className="inline-warning">{t(error)}</p>}
     </Modal>
   );
 }

@@ -321,7 +321,7 @@ export function TidyRules({
       )}
       {error && (
         <p className="error-text" role="alert">
-          {error}
+          {t(error)}
         </p>
       )}
     </Modal>

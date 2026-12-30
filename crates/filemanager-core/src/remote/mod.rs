@@ -1,4 +1,6 @@
 mod batch;
+pub(super) mod cloud_auth;
+mod cloud_files;
 mod ftp;
 mod local_compare;
 mod nas;
@@ -10,6 +12,7 @@ mod profile;
 mod sftp;
 mod smb;
 mod sync;
+mod webdav;
 
 use crate::{Core, Result, err, jobs, paths, str_arg};
 use profile::{Config, Provider, Secret};
@@ -34,6 +37,8 @@ const CHUNK: usize = 256 * 1024;
 #[derive(Default)]
 pub(super) struct State {
     profiles: Mutex<profile::Profiles>,
+    login: Mutex<Option<cloud_auth::Login>>,
+    renew: Mutex<()>,
     writes: Mutex<()>,
     pages: Mutex<pagination::Pages>,
     previews: Mutex<preview::Previews>,
@@ -46,6 +51,7 @@ pub(super) struct State {
 struct Entry {
     name: String,
     path: String,
+    kind: &'static str,
     is_dir: bool,
     size: Option<u64>,
     modified: Option<i64>,
@@ -101,6 +107,7 @@ impl Listing {
             self.retain_entry(Entry {
                 name: name.into(),
                 path,
+                kind: crate::files::kind(Path::new(name), is_dir),
                 is_dir,
                 size: size.filter(|_| !is_dir),
                 modified,
@@ -255,6 +262,8 @@ enum Backend {
     Sftp(sftp::Client),
     Smb(Box<smb::Client>),
     Ftp(Box<ftp::Client>),
+    Webdav(Box<webdav::Client>),
+    Cloud(Box<cloud_files::Client>),
 }
 
 impl Backend {
@@ -264,6 +273,8 @@ impl Backend {
             Self::Sftp(client) => client.ensure_dir(path),
             Self::Smb(client) => client.ensure_dir(path).await,
             Self::Ftp(client) => client.ensure_dir(path).await,
+            Self::Cloud(_) => Err("此连接为只读".into()),
+            Self::Webdav(client) => client.ensure_dir(path).await,
         }
     }
     async fn connect(core: &Core, config: &Config, secret: &Secret) -> Result<Self> {
@@ -280,6 +291,14 @@ impl Backend {
             Provider::Smb { .. } => smb::Client::connect(config, secret)
                 .await
                 .map(|client| Self::Smb(Box::new(client))),
+            Provider::Alipan { .. } | Provider::Baidu { .. } => {
+                cloud_files::Client::connect(config, secret)
+                    .await
+                    .map(|c| Self::Cloud(Box::new(c)))
+            }
+            Provider::Webdav { .. } => {
+                webdav::Client::connect(config, secret).map(|client| Self::Webdav(Box::new(client)))
+            }
             Provider::Ftp { .. } => ftp::Client::connect(config, secret)
                 .await
                 .map(|f| Self::Ftp(Box::new(f))),
@@ -292,6 +311,8 @@ impl Backend {
             Self::Sftp(client) => client.list(dir, limit),
             Self::Smb(client) => client.list(dir, limit).await,
             Self::Ftp(client) => client.list(dir, limit).await,
+            Self::Cloud(client) => client.list(dir, limit).await,
+            Self::Webdav(client) => client.list(dir, limit).await,
         }
     }
 
@@ -301,6 +322,8 @@ impl Backend {
             Self::Sftp(client) => client.mkdir(path),
             Self::Smb(client) => client.mkdir(path).await,
             Self::Ftp(client) => client.mkdir(path).await,
+            Self::Cloud(_) => Err("此连接为只读".into()),
+            Self::Webdav(client) => client.mkdir(path).await,
         }
     }
 
@@ -310,6 +333,9 @@ impl Backend {
             Self::Sftp(client) => client.delete(path, is_dir),
             Self::Smb(client) => client.delete(path, is_dir).await,
             Self::Ftp(client) => client.delete(path, is_dir).await,
+            // WebDAV DELETE can recursively remove a collection, even if it just replaced a file.
+            Self::Cloud(_) => Err("此连接为只读".into()),
+            Self::Webdav(_) => Err("请在云盘服务中删除文件或目录".into()),
         }
     }
 
@@ -319,6 +345,8 @@ impl Backend {
             Self::Sftp(client) => client.upload(path, file, meta),
             Self::Smb(client) => client.upload(path, file, meta).await,
             Self::Ftp(client) => client.upload(path, file, meta).await,
+            Self::Cloud(_) => Err("此连接为只读".into()),
+            Self::Webdav(client) => client.upload(path, file, meta).await,
         }
     }
 
@@ -328,6 +356,8 @@ impl Backend {
             Self::Sftp(client) => client.download(path, file, mode),
             Self::Smb(client) => client.download(path, file, mode).await,
             Self::Ftp(client) => client.download(path, file, mode).await,
+            Self::Cloud(client) => client.download(path, file, mode).await,
+            Self::Webdav(client) => client.download(path, file, mode).await,
         }
     }
 }

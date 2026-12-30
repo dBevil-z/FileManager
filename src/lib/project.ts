@@ -1,11 +1,25 @@
+import { getLocale } from "../i18n";
+
 export const project = {
   repository: "https://github.com/dBevil-z/FileManager",
   author: "https://github.com/dBevil-z",
   issues: "https://github.com/dBevil-z/FileManager/issues/new/choose",
   releases: "https://github.com/dBevil-z/FileManager/releases",
   latest: "https://github.com/dBevil-z/FileManager/releases/latest",
-  guide: "https://github.com/dBevil-z/FileManager/blob/main/README.zh-CN.md",
-  roadmap: "https://github.com/dBevil-z/FileManager/blob/main/ROADMAP.zh-CN.md",
+  get guide() {
+    return (
+      this.repository +
+      "/blob/main/" +
+      (getLocale() === "zh-CN" ? "README.zh-CN.md" : "README.md")
+    );
+  },
+  get roadmap() {
+    return (
+      this.repository +
+      "/blob/main/" +
+      (getLocale() === "zh-CN" ? "ROADMAP.zh-CN.md" : "ROADMAP.md")
+    );
+  },
 } as const;
 
 export function repository(url: string) {

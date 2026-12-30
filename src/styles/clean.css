@@ -6,7 +6,7 @@
   overflow: auto;
 }
 .clean-home {
-  --meter: clamp(128px, 19vh, 216px);
+  --meter: clamp(108px, 15vh, 164px);
   padding-bottom: 24px;
 }
 .clean-hero {
@@ -15,8 +15,8 @@
   display: flex;
   align-items: center;
   flex-direction: column;
-  gap: 14px;
-  padding: clamp(19px, 4.4vh, 64px) 0 16px;
+  gap: 10px;
+  padding: clamp(15px, 2.4vh, 36px) 0 14px;
 }
 .clean-bay {
   --sky: #122441;
@@ -201,6 +201,63 @@
 .clean-tools h2 {
   font-size: 15px;
   font-weight: 600;
+}
+.clean-overview {
+  margin-bottom: 22px;
+}
+.clean-overview header {
+  flex-wrap: wrap;
+}
+.clean-overview header span,
+.clean-overview p,
+.clean-samples button {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.clean-overview header b {
+  margin-inline-start: 12px;
+  font-weight: 550;
+  color: var(--clean-ink);
+}
+.clean-overview p {
+  margin: 10px 0;
+}
+.clean-samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 10px;
+}
+.clean-samples > div {
+  min-width: 0;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+}
+.clean-samples button {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.clean-samples button:hover,
+.clean-samples .clean-sample-heading {
+  color: var(--text);
+}
+.clean-samples button:hover {
+  background: var(--hover);
+}
+.clean-sample-heading strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.clean-samples .flex-1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .clean-receipt,
 .clean-rules,

@@ -129,8 +129,19 @@ impl Diagnostics {
 pub fn watch(main: tauri::WebviewWindow) {
     let mut missed = 0;
     let mut handled = false;
+    let mut trim_pending = true;
     glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
         let state = main.state::<crate::NativeState>();
+        let expired = main.state::<Core>().release_expired_directory_snapshots();
+        let busy = state
+            .memory_busy
+            .swap(false, std::sync::atomic::Ordering::Relaxed);
+        // Reclaim once after the last burst, off the GTK thread.
+        if expired || (trim_pending && !busy) {
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            tauri::async_runtime::spawn_blocking(|| unsafe { libc::malloc_trim(0) });
+        }
+        trim_pending = busy;
         let polled = state
             .main_polled
             .swap(false, std::sync::atomic::Ordering::Relaxed);

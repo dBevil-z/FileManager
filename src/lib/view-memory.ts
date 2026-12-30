@@ -230,7 +230,7 @@ function pathBytes(path: string): string | null {
     return null;
   }
 }
-function withinFolder(path: string, root: string) {
+export function withinFolder(path: string, root: string) {
   const child = pathBytes(path),
     parent = pathBytes(root);
   return Boolean(

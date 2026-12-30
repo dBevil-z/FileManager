@@ -14,13 +14,13 @@
 
 Find a recent document, organize files side by side and save the tabs and panes in a workspace. Reopen the project to pick up where you left off.
 
-[**Download 0.3.0**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.0) · [What’s new](docs/releases/v0.3.0.md) · [Changelog](CHANGELOG.md) · [Upgrade guide](docs/releases.md)
+[**Download 0.3.1**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.1) · [What’s new](docs/releases/v0.3.1.md) · [Changelog](CHANGELOG.md) · [Upgrade guide](docs/releases.md)
 
 ![Folder tabs, breadcrumbs, illustrations and a live preview in the file browser](docs/screenshots/filemanager-main.png)
 
-<p align="center"><em>Native FileManager 0.3.0 windows with sample files and paths.</em></p>
+<p align="center"><em>Native FileManager 0.3.1 windows with sample files and paths.</em></p>
 
-[File browser](#file-browser) · [Advanced Search](#advanced-search) · [Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+[File browser](#file-browser) · [File picker](#pick-files-in-other-apps) · [LAN sharing](#share-files-on-your-lan) · [Advanced Search](#advanced-search) · [Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
 
 ## File browser
 
@@ -32,6 +32,22 @@ Find a recent document, organize files side by side and save the tabs and panes 
 A workspace groups folders and links while keeping the files in place. Save the layout to restore tabs and the right pane together. When a folder moves, relink it to update the saved layout.
 
 ![Design studio workspace with project folders and a saved split layout](docs/screenshots/filemanager-workspace.png)
+
+Right-click the list header to show extensions, creation and access times, permissions, hard links, inode and allocated space. Drag a maximized window from the gap between the path bar and tools. The sidebar and Locations separate local drives, removable storage and MTP phones. Drive actions use udisks2. Unlock your phone and enable USB file transfer before mounting it with go-mtpfs and FUSE.
+
+## Pick files in other apps
+
+On KDE, select **Settings → Default file manager → Use FileManager**. Apps that use the desktop portal can now open FileManager when you attach a document or save a file. Click any folder in the path, or press `Alt+←` and `Alt+→` to go back and forward. Drag an edge to resize. The picker remembers its size and view after a restart.
+
+![The picker showing folder breadcrumbs, navigation controls and an icon grid](docs/screenshots/filemanager-picker.png)
+
+Choose **Use KDE file chooser** for a single request or **Restore previous settings** in Settings to switch back. Finish screen sharing first because switching restarts the portal. Apps with private dialogs keep using them. [Scope and recovery](docs/file-tools.md#kde-default-file-manager)
+
+## Share files on your LAN
+
+Right-click files or folders and choose **Create LAN sharing link…**. Review the plugin permissions on first use. Scan the QR code or copy the link. Links default to downloads only and expire after 30 minutes. Set a temporary password, change the expiry or allow uploads to a chosen folder. Folders download as ZIP archives. Minimize the panel to keep sharing or close the main window to stop. HTTP is unencrypted, so use a trusted LAN only. [Sharing and uploads](docs/lan-transfer.en.md)
+
+![Browser transfer page in Chinese, with shared downloads on the left and a drop zone for uploads on the right](docs/screenshots/lan-browser.png)
 
 ## Advanced Search
 
@@ -56,18 +72,20 @@ Search can use an existing `plocate` index. Press Enter to scan directories even
 | File operations      | Copy, move, duplicate, batch rename and regex presets, links, conflict review, cancellation, persistent undo, and Trash. Browse ZIP/7z/TAR/TAR.GZ archives, extract selected members and create password-protected ZIP/7z. |
 | Preview and writing  | Inspect images, PDF pages, media, text, and supported office documents. Edit Markdown with split preview, local images, and unsaved-change protection.                              |
 | Project organization | Group files, folders, and links into reference-based workspaces. Manage bookmarks, collections, tags, and favourites.                                                               |
-| Storage tools        | Review downloads, organize by category, inspect duplicates and large files, and browse installed packages. Cleanup remains a reviewed action.                                       |
-| Remote storage       | Browse, preview and transfer files over NAS (SMB), MinIO, S3-compatible storage, Alibaba Cloud OSS, SFTP, FTP, and explicit FTPS. Inspect volumes and manage parity and accounts on the local Docker NAS. See the [connection guide](docs/remote-storage.md). |
+| Storage tools | Browse internal drives, removable drives and MTP phones separately. Smart Clean previews large files, old downloads, installers, recordings and known caches before manual review. |
+| Remote storage       | Connect Aliyun Drive through a local CloudDrive2 installation. With an approved developer app, sign in directly to Aliyun Drive or Baidu Netdisk by QR for read-only access. WebDAV supports Nutstore, Nextcloud and OpenList. Browse, preview and transfer files over NAS (SMB), MinIO, S3-compatible storage, Alibaba Cloud OSS, SFTP, FTP, and explicit FTPS. Inspect volumes and manage parity and accounts on the local Docker NAS. See the [connection guide](docs/remote-storage.md). |
 | Developer tools      | Inspect Git status, open terminals and editors, manage local AI project/MCP configuration, review supported usage logs, and inspect local services.                                 |
 | Personalization      | Choose six light/dark skins, folder colours and symbols, a system theme, shortcuts, and reduced motion.                                                                             |
-| Desktop integration  | Use Drop Shelf, the system tray, optional login startup, CLI/deep links, and KDE KRunner/D-Bus integration.                                                                         |
+| Desktop integration  | Opt into the KDE default file manager and file chooser, tray, login startup, CLI, KRunner and D-Bus. New profiles leave automatic Drop Shelf triggers off.                                                                         |
 | Extensions           | Install, review, enable, update, or remove local plugins. Launch tools from the plugin center or a file's context menu.                                                             |
-
-The installable **LAN Transfer** plugin generates a QR code before choosing files. Add or remove shared files on the desktop at any time; connected browsers automatically sync only that explicit list without rescanning. Download selected files as a ZIP or upload into the chosen receive folder. See [LAN transfer](docs/lan-transfer.md).
 
 The context menu also supports batch image conversion and PDF merging and splitting. Save rules to organize downloads. See the [feature matrix](docs/features.md) and [file tools guide](docs/file-tools.md).
 
 ### Choose which copies to keep
+
+Smart Clean checks common folders and caches when you open it. Review up to three of the largest files in each category. Select a file to locate it or a category for a closer look.
+
+![Quick scan showing the space used by each category](docs/screenshots/filemanager-overview.png)
 
 In Smart Clean, select folders and scan for duplicates by content. In each group, choose **Keep instead** to change the retained copy. After confirmation, FileManager checks the files again before moving the selected copies to Trash.
 
@@ -76,6 +94,10 @@ In Smart Clean, select folders and scan for duplicates by content. In each group
 Moving files to Trash does not immediately free up space. Review results and operation history in Task Center, or search Trash by original path and restore a batch to another folder. Check the list before emptying Trash. Permanent deletion cannot be undone.
 
 ### Remote files and packages
+
+Use the same icons, list and columns controls in local folders, the file picker, cloud drives and remote storage such as MinIO. Remote icons indicate file types without downloading thumbnails. If you already use CloudDrive2 for Aliyun Drive or Baidu Netdisk, connect with its WebDAV address and credentials.
+
+![Remote storage options for cloud drives, object storage, NAS and file servers](docs/screenshots/filemanager-remote.png)
 
 - **Remote storage** — Pin connections, save remote folders and jump to a relative path. Select uploads across folders. Folder comparisons flag selections outside the current page. Review per-file reports and retry failed transfers in Task Center. [Connection guide](docs/remote-storage.md)
 - **Packages** — Filter by source, version or size. Inspect upgrade candidates in the local APT index, dependencies and installed files. Export a CSV or an installation script for manual review and execution. [Export rules](docs/file-tools.md#packages)
@@ -95,6 +117,8 @@ With navigation memory enabled, page positions and filters survive restarts. Rem
 Use **Settings → Browsing and restore** to disable this behavior or reset menu positions. Inactive pages release their previews. Durable UI snapshots are limited to 256 KiB / 256 entries; remote list metadata is cached for at most four minutes, four locations, and 2 MiB. Credentials and server cursors are never written into UI snapshots.
 
 ### Make it yours
+
+Choose **Settings → Appearance → Interface language** to switch between Simplified Chinese, English, Japanese, German, French, Spanish, Russian and Korean. The change takes effect immediately and is saved for the next launch.
 
 Six coordinated skins: **Iris, Graphite, Ocean, Forest, Sand, and Rose**. Each supports light and dark mode, with custom accents and folder styles.
 
@@ -124,8 +148,8 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.3.0_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.3.0_amd64.AppImage --appimage-extract-and-run`.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.3.1_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.3.1_amd64.AppImage --appimage-extract-and-run`.
 - Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 
 Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc baseline or guarantee every Linux distribution. `SHA256SUMS` and version-bound updater signatures accompany each release.
@@ -156,12 +180,14 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.3.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.1_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.3.0_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.3.0_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.1_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.1_amd64.AppImage
 ```
+
+On KDE, open **Settings → Default file manager** after installation and select **Use FileManager**. Select **Restore previous settings** before uninstalling. [Desktop integration and file dialogs](docs/file-tools.md#kde-default-file-manager)
 
 After building, run `pnpm clean:build` to preview disk usage and `pnpm clean:build --apply` to remove intermediate files. The release executable and installers are preserved. [Cleanup details](CONTRIBUTING.md#clean-local-builds)
 
@@ -180,7 +206,7 @@ Choose one installation method to avoid duplicate launchers. Search for **FileMa
 | `Space`             | Quick preview             | `F2`             | Rename          |
 | `F5` / `F6`         | Copy / move between panes | `Ctrl+Alt+Space` | Drop Shelf      |
 
-Some shortcuts can be customized in Settings. `Control+Alt+E` shows the main window while the app is running in the background; login startup is available in Settings. Win+E is commonly owned by Dolphin and is not taken over. Conflicts are shown as inactive in Settings, where you can choose another combination. On Wayland, bind `filemanager` in system shortcuts; a system binding can also launch the app when it is not running. Global shortcuts and drag-and-drop depend on the desktop session.
+Some shortcuts can be customized in Settings. `Control+Alt+E` shows the main window while the app is running in the background; login startup is available in Settings. Win+E moves to FileManager only if you enable KDE integration and Dolphin owns the shortcut. Conflicts are shown as inactive in Settings, where you can choose another combination. On Wayland, bind `filemanager` in system shortcuts; a system binding can also launch the app when it is not running. Global shortcuts and drag-and-drop depend on the desktop session.
 
 ## Plugins
 

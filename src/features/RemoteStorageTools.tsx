@@ -532,11 +532,9 @@ export function SyncPreview({
           planRef.current = result.result.plan_id;
           setSummary(result.result);
         } else
-          setError(
-            t(result?.error || "扫描已结束，预览结果不可用，请重新扫描"),
-          );
+          setError(result?.error || "扫描已结束，预览结果不可用，请重新扫描");
       })
-      .catch((e) => mounted.current && setError(t(errorText(e))))
+      .catch((e) => mounted.current && setError(errorText(e)))
       .finally(() => mounted.current && setJobId(null));
   }, [jobId, jobStatus, profile.id]);
   function releasePlan() {
@@ -573,7 +571,7 @@ export function SyncPreview({
       jobRef.current = result.id;
       setJobId(result.id);
     } catch (e) {
-      if (mounted.current) setError(t(errorText(e)));
+      if (mounted.current) setError(errorText(e));
     } finally {
       if (mounted.current) setStarting(false);
     }
@@ -615,7 +613,7 @@ export function SyncPreview({
               }
               onClick={() =>
                 void request("job_cancel", { id: jobId }).catch((e) =>
-                  setError(t(errorText(e))),
+                  setError(errorText(e)),
                 )
               }
             >
@@ -662,7 +660,7 @@ export function SyncPreview({
                       discardPreview();
                     }
                   })
-                  .catch((e) => setError(t(errorText(e))))
+                  .catch((e) => setError(errorText(e)))
               }
             >
               <FolderOpen size={15} aria-hidden="true" />
@@ -694,7 +692,7 @@ export function SyncPreview({
       </form>
       {error && (
         <p role="alert" className="remote-form-error">
-          {error}
+          {t(error)}
         </p>
       )}
       {active && (

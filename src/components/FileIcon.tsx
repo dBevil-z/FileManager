@@ -103,6 +103,64 @@ export function GlassFolder({
 export { clearPreviewCache, loadPreview } from "../lib/previews";
 export type { PreviewData } from "../lib/previews";
 import { loadPreview, type PreviewData } from "../lib/previews";
+
+function fileColor(kind: string) {
+  return { "--file-color": kindColors[kind] || "#9c9ca6" } as CSSProperties;
+}
+
+function DocumentIcon({
+  kind,
+  extension,
+  large,
+}: {
+  kind: string;
+  extension: string;
+  large: boolean;
+}) {
+  const Icon = icons[kind] || File;
+  return (
+    <div className={`document-icon ${large ? "large" : ""}`}>
+      <Icon size={large ? 36 : 19} strokeWidth={1.4} />
+      {large && <span>{extension.toUpperCase() || "FILE"}</span>}
+    </div>
+  );
+}
+
+// Remote names must never trigger local launcher or thumbnail lookups.
+export function RemoteFileIcon({
+  entry,
+  large = false,
+}: {
+  entry: { name: string; is_dir: boolean; kind?: string };
+  large?: boolean;
+}) {
+  const { settings } = useApp();
+  const kind = entry.is_dir ? "folder" : (entry.kind ?? "file");
+  const dot = entry.name.lastIndexOf(".");
+  return (
+    <div
+      aria-hidden="true"
+      className={`file-visual ${entry.is_dir ? "is-folder" : ""}`}
+      style={fileColor(kind)}
+    >
+      {entry.is_dir ? (
+        <GlassFolder
+          name={entry.name}
+          color={settings.folderColor}
+          style={settings.folderStyle}
+          small={!large}
+        />
+      ) : (
+        <DocumentIcon
+          kind={kind}
+          extension={dot > 0 ? entry.name.slice(dot + 1) : ""}
+          large={large}
+        />
+      )}
+    </div>
+  );
+}
+
 export function FileIcon({
   entry,
   thumbnail = false,
@@ -190,15 +248,12 @@ export function FileIcon({
     thumbnail,
     settings.thumbnailMode,
   ]);
-  const Icon = icons[entry.kind] || File;
   const custom = catalog.folderStyles[entry.path];
   return (
     <div
       ref={ref}
       className={`file-visual ${folder ? "is-folder" : ""} ${className}`}
-      style={
-        { "--file-color": kindColors[entry.kind] || "#9c9ca6" } as CSSProperties
-      }
+      style={fileColor(entry.kind)}
     >
       {folder ? (
         <GlassFolder
@@ -234,10 +289,11 @@ export function FileIcon({
           <pre>{preview.text.text.slice(0, 1400)}</pre>
         </div>
       ) : (
-        <div className={`document-icon ${thumbnail ? "large" : ""}`}>
-          <Icon size={thumbnail ? 36 : 19} strokeWidth={1.4} />
-          {thumbnail && <span>{entry.extension.toUpperCase() || "FILE"}</span>}
-        </div>
+        <DocumentIcon
+          kind={entry.kind}
+          extension={entry.extension}
+          large={thumbnail}
+        />
       )}
       {entry.is_symlink && (
         <span className="link-mark">

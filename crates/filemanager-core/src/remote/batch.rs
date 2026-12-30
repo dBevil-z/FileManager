@@ -237,10 +237,13 @@ pub(super) fn scan_local(root: &Path) -> Result<BTreeMap<String, Snapshot>> {
 
 pub(super) async fn scan_remote(
     core: &Core,
+    args: &Value,
     config: &profile::Config,
-    secret: &profile::Secret,
+    secret: &mut profile::Secret,
     root: &str,
 ) -> Result<BTreeMap<String, Snapshot>> {
+    let id = str_arg(args, "id")?;
+    let revision = args["revision"].as_u64().ok_or("批量传输需要连接版本号")?;
     let mut map = BTreeMap::new();
     let mut pending = vec![(root.to_owned(), 0)];
     while let Some((dir, depth)) = pending.pop() {
@@ -248,8 +251,9 @@ pub(super) async fn scan_remote(
         if depth > DEPTH {
             return Err("目录层级超过 64 层，请选择较小的范围".into());
         }
+        profile::renew_batch(core, id, revision, secret)?;
         let mut reader = Reader::open(core, config, secret, &dir).await?;
-        while let Some(step) = reader.next().await? {
+        while let Some(step) = reader.next_in_scan(core, id, revision, secret).await? {
             if map.len() >= MAX_ENTRIES {
                 return Err("扫描超过 100,000 项，请选择较小的范围".into());
             }
@@ -318,7 +322,7 @@ impl Transfer {
         core: &Core,
         args: &Value,
         config: &profile::Config,
-        secret: &profile::Secret,
+        secret: &mut profile::Secret,
     ) -> Result<Self> {
         let upload = match str_arg(args, "direction")? {
             "upload" => true,
@@ -448,7 +452,9 @@ impl Transfer {
                 })?;
                 if is_dir {
                     covered.push(path.clone());
-                    for (relative, snapshot) in scan_remote(core, config, secret, &path).await? {
+                    for (relative, snapshot) in
+                        scan_remote(core, args, config, secret, &path).await?
+                    {
                         let is_dir = snapshot.kind == "directory";
                         add(Item {
                             remote: format!("{path}{relative}{}", if is_dir { "/" } else { "" }),
@@ -592,7 +598,7 @@ fn execute(
     let _slot = upload.then(|| write_slot(&core.remote)).transpose()?;
     let id = str_arg(args, "id")?;
     let revision = args["revision"].as_u64().ok_or("批量传输需要连接版本号")?;
-    let (config, secret) = profile::scoped(core, args, upload)?;
+    let (config, mut secret) = profile::scoped(core, args, upload)?;
     if config.lists_buckets() {
         return Err("请先选择 Bucket，再操作桶内文件".into());
     }
@@ -650,7 +656,7 @@ fn execute(
         }
         plan
     } else {
-        let plan = block(Transfer::plan(core, args, &config, &secret))?;
+        let plan = block(Transfer::plan(core, args, &config, &mut secret))?;
         // Keep the exact original upload paths for failure-only retry.
         root_paths = plan
             .roots
@@ -702,15 +708,23 @@ fn execute(
                 break;
             }
             // A profile edited or removed during a batch stops subsequent items.
-            if let Err(error) = profile::load(core, id, Some(revision), upload) {
-                report.items.push(ItemResult {
-                    path: item.remote.clone(),
-                    is_dir: item.is_dir,
-                    status: "failed",
-                    bytes: 0,
-                    error: Some(error),
-                });
-                break;
+            match profile::check_batch(core, id, revision, upload, &mut secret) {
+                Ok(false) => (),
+                Ok(true) => backend = None,
+                Err(_) if check_cancel().is_err() => {
+                    cancelled = true;
+                    break;
+                }
+                Err(error) => {
+                    report.items.push(ItemResult {
+                        path: item.remote.clone(),
+                        is_dir: item.is_dir,
+                        status: "failed",
+                        bytes: 0,
+                        error: Some(error),
+                    });
+                    break;
+                }
             }
             PROGRESS.with(|p| {
                 p.set(Some((

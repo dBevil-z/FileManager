@@ -1,5 +1,6 @@
 use crate::{Core, Result, err, files, paths, process, str_arg};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use image::{ImageDecoder, metadata::Orientation};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -57,7 +58,7 @@ pub fn mime(p: &Path) -> &'static str {
         _ => "application/octet-stream",
     }
 }
-pub(crate) fn image_preview(path: &Path, output: &Path, thumbnail: bool) -> Result<Value> {
+fn image_decoder(path: &Path) -> Result<impl ImageDecoder> {
     let mut reader = image::ImageReader::open(path)
         .map_err(err)?
         .with_guessed_format()
@@ -66,37 +67,46 @@ pub(crate) fn image_preview(path: &Path, output: &Path, thumbnail: bool) -> Resu
     limits.max_alloc = Some(96 * 1024 * 1024);
     limits.max_image_width = Some(12000);
     limits.max_image_height = Some(12000);
-    reader.limits(limits);
-    let mut img = reader.decode().map_err(err)?;
-    if let Ok(file) = fs::File::open(path) {
-        if let Ok(exif) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) {
-            if let Some(orientation) = exif
-                .get_field(exif::Tag::Orientation, exif::In::PRIMARY)
-                .and_then(|f| f.value.get_uint(0))
-            {
-                img = match orientation {
-                    2 => img.fliph(),
-                    3 => img.rotate180(),
-                    4 => img.flipv(),
-                    5 => img.rotate90().fliph(),
-                    6 => img.rotate90(),
-                    7 => img.rotate270().fliph(),
-                    8 => img.rotate270(),
-                    _ => img,
-                };
-            }
-        }
+    if reader.format() == Some(image::ImageFormat::Jpeg) {
+        // The JPEG decoder buffers the compressed input before checking pixel limits.
+        let input = reader.into_inner();
+        limits
+            .clone()
+            .reserve(input.get_ref().metadata().map_err(err)?.len())
+            .map_err(err)?;
+        reader = image::ImageReader::with_format(input, image::ImageFormat::Jpeg);
     }
-    let (w, h) = (img.width(), img.height());
-    let rgb = if thumbnail {
-        img.thumbnail(320, 240)
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().map_err(err)?;
+    // Keep ImageReader::decode's allocation guard when using the decoder
+    // directly to get EXIF orientation before allocating the pixel buffer.
+    limits.reserve(decoder.total_bytes()).map_err(err)?;
+    decoder.set_limits(limits).map_err(err)?;
+    Ok(decoder)
+}
+
+fn oriented_size((width, height): (u32, u32), orientation: Orientation) -> (u32, u32) {
+    if matches!(orientation.to_exif(), 5..=8) {
+        (height, width)
     } else {
-        img.thumbnail(1000, 800)
+        (width, height)
     }
-    .to_rgb8();
+}
+
+pub(crate) fn image_preview(path: &Path, output: &Path, thumbnail: bool) -> Result<Value> {
+    let mut decoder = image_decoder(path)?;
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let (w, h) = oriented_size(decoder.dimensions(), orientation);
+    // Swap the bounds for quarter turns, then rotate only the small image.
+    let bounds = if thumbnail { (320, 240) } else { (1000, 800) };
+    let (max_w, max_h) = oriented_size(bounds, orientation);
+    let mut small = image::DynamicImage::from_decoder(decoder)
+        .map_err(err)?
+        .thumbnail(max_w, max_h);
+    small.apply_orientation(orientation);
     let f = fs::File::create(output).map_err(err)?;
     image::codecs::jpeg::JpegEncoder::new_with_quality(f, 85)
-        .encode_image(&image::DynamicImage::ImageRgb8(rgb))
+        .encode_image(&small.into_rgb8())
         .map_err(err)?;
     Ok(json!({"width":w,"height":h}))
 }
@@ -155,7 +165,9 @@ pub fn get(core: &Core, args: &Value) -> Result<Value> {
             }
         }
     } else if kind == "image" {
-        if let Ok((w, h)) = image::image_dimensions(&path) {
+        if let Ok(mut decoder) = image_decoder(&path) {
+            let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+            let (w, h) = oriented_size(decoder.dimensions(), orientation);
             metadata = json!({"width":w,"height":h});
         }
     }
@@ -535,6 +547,91 @@ impl Drop for Reclaim {
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         unsafe {
             libc::malloc_trim(0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageEncoder, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
+
+    #[test]
+    fn rejects_oversized_jpeg_before_buffering_the_source() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("large.jpg");
+        let file = fs::File::create(&path).unwrap();
+        JpegEncoder::new(&file)
+            .encode_image(&RgbImage::new(1, 1))
+            .unwrap();
+        file.set_len(96 * 1024 * 1024 + 1).unwrap();
+        assert!(image_decoder(&path).is_err());
+    }
+
+    #[test]
+    fn exif_orientations_keep_dimensions_and_correct_corners_on_cache_hit() {
+        let t = tempfile::tempdir().unwrap();
+        let core = Core::with_paths(
+            t.path().join("data"),
+            t.path().into(),
+            t.path().join("trash"),
+        )
+        .unwrap();
+        let [a, b, c, d] = [24u8, 84, 156, 224];
+        let source = RgbImage::from_fn(640, 320, |x, y| {
+            let shade = match (x < 320, y < 160) {
+                (true, true) => a,
+                (false, true) => b,
+                (true, false) => c,
+                (false, false) => d,
+            };
+            Rgb([shade; 3])
+        });
+        for (orientation, corners) in [
+            (1, [a, b, c, d]),
+            (2, [b, a, d, c]),
+            (3, [d, c, b, a]),
+            (4, [c, d, a, b]),
+            (5, [a, c, b, d]),
+            (6, [c, a, d, b]),
+            (7, [d, b, c, a]),
+            (8, [b, d, a, c]),
+        ] {
+            let path = t.path().join(format!("{orientation}.jpg"));
+            let mut encoder = JpegEncoder::new(fs::File::create(&path).unwrap());
+            // A little-endian IFD with one SHORT, tag 0x0112 (orientation).
+            let mut exif =
+                b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\0\0\0\0\0\0\0\0".to_vec();
+            exif[18] = orientation;
+            encoder.set_exif_metadata(exif).unwrap();
+            encoder.encode_image(&source).unwrap();
+            let args = json!({"path":path,"thumbnail":true});
+            let first = get(&core, &args).unwrap();
+            let cached = get(&core, &args).unwrap();
+            let (w, h) = if orientation >= 5 {
+                (320, 640)
+            } else {
+                (640, 320)
+            };
+            assert_eq!(first["metadata"], json!({"width":w,"height":h}));
+            assert_eq!(cached["metadata"], first["metadata"]);
+            let file = resolve(&core, cached["thumbnail"].as_str().unwrap()).unwrap();
+            let result = image::open(file).unwrap().into_rgb8();
+            let (w, h) = if orientation >= 5 {
+                (120, 240)
+            } else {
+                (320, 160)
+            };
+            assert_eq!(result.dimensions(), (w, h));
+            for ((x, y), shade) in [(8, 8), (w - 8, 8), (8, h - 8), (w - 8, h - 8)]
+                .into_iter()
+                .zip(corners)
+            {
+                assert!(
+                    result.get_pixel(x, y)[0].abs_diff(shade) <= 4,
+                    "orientation {orientation}"
+                );
+            }
         }
     }
 }

@@ -20,7 +20,12 @@ import { useApp, type AppContextValue } from "../context";
 import { useAsync } from "../hooks/useAsync";
 import { errorText, request } from "../api";
 import { getLocale, t } from "../i18n";
-import { formatBytes, shortDate } from "../lib/files";
+import {
+  formatBytes,
+  shortDate,
+  undoMessage,
+  type UndoResult,
+} from "../lib/files";
 import {
   Button,
   Empty,
@@ -121,6 +126,9 @@ function needsConfirmation(job: Job) {
 function operation(job: Job) {
   return t(operations[job.op] || job.op);
 }
+function currentItem(job: Job) {
+  return job.op === "clean_scan" && job.current ? t(job.current) : job.current;
+}
 function timestamp(time: number) {
   return new Date(time).toLocaleString(getLocale());
 }
@@ -130,7 +138,7 @@ function TaskHeader({ stats }: { stats: [string, number][] }) {
     <header className="dev-header">
       {stats.map(([name, count]) => (
         <div key={name}>
-          <strong>{count.toLocaleString()}</strong>
+          <strong>{count.toLocaleString(getLocale())}</strong>
           {name}
         </div>
       ))}
@@ -290,7 +298,7 @@ function TaskDetails({ job }: { job: Job }) {
         <span>{job.id}</span>
       </div>
       {job.current && !paths.some(([, path]) => path === job.current) && (
-        <div className="tasks-current">{job.current}</div>
+        <div className="tasks-current">{currentItem(job)}</div>
       )}
       {counts && (
         <div className="tasks-tools">
@@ -356,7 +364,7 @@ function TaskDetails({ job }: { job: Job }) {
       )}
       {result.error && (
         <div className="tasks-tools">
-          <span className="error-text">{result.error}</span>
+          <span className="error-text">{t(result.error)}</span>
           <Button onClick={() => void result.refresh()}>{t("重新尝试")}</Button>
         </div>
       )}
@@ -437,7 +445,7 @@ export function TaskRow({
   }[state];
   const summary = job.error
     ? t(job.error)
-    : job.current ||
+    : currentItem(job) ||
       job.details?.first_path ||
       job.details?.path ||
       job.details?.name;
@@ -514,15 +522,9 @@ export async function undoOperation(app: AppContextValue, item: HistoryItem) {
         return;
       }
     }
-    const result = await request<{ conflicts: string[]; message?: string }>(
-      "undo",
-      { id: item.id },
-    );
+    const result = await request<UndoResult>("undo", { id: item.id });
     app.refreshAll();
-    app.notify(
-      result.conflicts.join("；") || t(result.message || "已撤销"),
-      result.conflicts.length > 0,
-    );
+    app.notify(undoMessage(result), result.conflicts.length > 0);
   } catch (error) {
     app.notify(errorText(error), true);
     app.refreshAll();
@@ -559,7 +561,7 @@ export function TaskCenter() {
             operation(job),
             job.id,
             t(needsConfirmation(job) ? "待确认" : statuses[job.status]),
-            job.current,
+            currentItem(job),
             job.error && t(job.error),
             ...Object.values(job.details || {}),
           ].join(" "),

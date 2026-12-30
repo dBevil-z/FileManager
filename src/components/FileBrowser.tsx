@@ -16,6 +16,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Mail,
+  Wifi,
   Smartphone,
   ClipboardCopy,
   CopyPlus,
@@ -28,8 +29,6 @@ import {
   Puzzle,
   AppWindow,
   FolderSearch,
-  Grid2X2,
-  List,
   Columns3,
   PanelRight,
   Search,
@@ -82,8 +81,11 @@ import {
   kindLabel,
   normalizePath,
   shortDate,
+  undoMessage,
+  type UndoResult,
 } from "../lib/files";
 import { FileIcon, GlassFolder, SymbolGrid } from "./FileIcon";
+import { FileViewSwitch, type FileView } from "./FileViewSwitch";
 import { BatchToolsDialog } from "./BatchToolsDialog";
 import { TidyRules } from "./TidyRules";
 import { NewFileDialog, templates } from "./NewFileDialog";
@@ -103,17 +105,142 @@ import {
   Field,
   type MenuItem,
 } from "./ui";
-type View = "icons" | "list" | "columns";
+
 function fileSuffix(name: string) {
   const dot = name.lastIndexOf(".");
   return dot > 0 && dot < name.length - 1 ? name.slice(dot) : "";
 }
+const fields = [
+  ["modified", "修改日期", 120],
+  ["created", "创建时间", 120],
+  ["accessed", "最近访问", 120],
+  ["kind", "种类", 100],
+  ["extension", "扩展名", 80],
+  ["mode", "访问权限", 85],
+  ["links", "硬链接数", 80],
+  ["inode", "Inode", 112],
+  ["allocated", "占用空间", 96],
+  ["size", "大小", 84],
+] as const;
+type ListField = (typeof fields)[number];
+const defaultFields = [
+  "size",
+  "modified",
+  "kind",
+  "extension",
+  "created",
+  "mode",
+];
+const descendingFirst = (key: string) =>
+  ["size", "modified", "accessed", "created", "allocated", "links"].includes(
+    key,
+  );
+
+function ListFields({ close }: { close: () => void }) {
+  const app = useApp();
+  const [chosen, setChosen] = useState(
+    app.settings.listFields ?? defaultFields,
+  );
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal
+      title={t("列表字段")}
+      icon={<Columns3 size={16} />}
+      onClose={() => {
+        if (!busy) close();
+      }}
+      footer={
+        <>
+          <Button disabled={busy} onClick={() => setChosen(defaultFields)}>
+            {t("恢复默认")}
+          </Button>
+          <Button disabled={busy} onClick={close}>
+            {t("取消")}
+          </Button>
+          <Button
+            tone="primary"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              void app
+                .updateSettings({ listFields: chosen })
+                .then(close, () => setBusy(false));
+            }}
+          >
+            {t("保存")}
+          </Button>
+        </>
+      }
+    >
+      <p className="muted">
+        {t("名称始终显示。空间不足时优先显示最近勾选的字段。")}
+      </p>
+      <div className="list-fields">
+        {fields.map(([key, label]) => (
+          <label key={key}>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={chosen.includes(key)}
+              onChange={(e) =>
+                setChosen(
+                  e.target.checked
+                    ? [key, ...chosen]
+                    : chosen.filter((k) => k !== key),
+                )
+              }
+            />
+            {t(label)}
+          </label>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+function fieldContent(entry: Entry, key: ListField[0]) {
+  switch (key) {
+    case "modified":
+    case "accessed":
+    case "created": {
+      const date = entry[key];
+      return (
+        <span
+          title={
+            date ? new Date(date * 1000).toLocaleString(getLocale()) : undefined
+          }
+        >
+          {shortDate(date)}
+        </span>
+      );
+    }
+    case "kind":
+      return (
+        <>
+          <i style={{ background: kindColors[entry.kind] }} />
+          {kindLabel(entry)}
+        </>
+      );
+    case "extension":
+      return (!entry.is_dir && entry.extension) || "—";
+    case "inode":
+      return entry.inode_text ?? entry.inode;
+    case "mode":
+      return entry.mode?.toString(8).padStart(4, "0") ?? "—";
+    case "allocated":
+    case "size":
+      return formatBytes(entry[key]);
+    default:
+      return entry[key] ?? "—";
+  }
+}
 const FileItemContent = memo(function FileItemContent({
   entry,
   icons,
+  visible,
 }: {
   entry: Entry;
   icons: boolean;
+  visible: ListField[];
 }) {
   return (
     <>
@@ -128,23 +255,11 @@ const FileItemContent = memo(function FileItemContent({
             : formatBytes(entry.size)}
         </div>
       ) : (
-        <>
-          <span
-            className="file-date"
-            title={
-              entry.modified
-                ? new Date(entry.modified * 1000).toLocaleString(getLocale())
-                : undefined
-            }
-          >
-            {shortDate(entry.modified)}
+        visible.map(([key]) => (
+          <span className={"file-meta file-" + key} key={key}>
+            {fieldContent(entry, key)}
           </span>
-          <span className="file-kind">
-            <i style={{ background: kindColors[entry.kind] }} />
-            {kindLabel(entry)}
-          </span>
-          <span className="file-size">{formatBytes(entry.size)}</span>
-        </>
+        ))
       )}
     </>
   );
@@ -157,7 +272,7 @@ type BrowserProps = {
   onActivate: () => void;
   onSelect: (entries: Entry[]) => void;
   onListing?: (entries: Entry[]) => void;
-  reveal?: { path: string; at: number } | null;
+  reveal?: { path: string; at: number; items?: string[] } | null;
   dual?: boolean;
   showPreview: boolean;
   togglePreview: () => void;
@@ -185,9 +300,9 @@ export function FileBrowser({
     app.settings.newFileTemplates.includes(template.id),
   );
   const scope = viewKey("folder", memoryKey, path);
-  const [view, setView] = useViewState<View>(
+  const [view, setView] = useViewState<FileView>(
     scope + ":view",
-    () => (localStorage.getItem("filemanager-view") as View) || "icons",
+    () => (localStorage.getItem("filemanager-view") as FileView) || "icons",
   );
   const [hidden, setHidden] = useViewState(
     scope + ":hidden",
@@ -208,14 +323,12 @@ export function FileBrowser({
       const stored = localStorage.getItem("filemanager-browser-descending");
       return stored === null ||
         sort !== localStorage.getItem("filemanager-browser-sort")
-        ? sort === "size" || sort === "modified"
+        ? descendingFirst(sort)
         : stored === "true";
     },
   );
   function changeSort(key: string) {
-    setDescending(
-      key === sort ? !descending : key === "modified" || key === "size",
-    );
+    setDescending(key === sort ? !descending : descendingFirst(key));
     setSort(key);
   }
   const [group, setGroup] = useViewState(
@@ -277,6 +390,20 @@ export function FileBrowser({
   const scroll = useRef<HTMLDivElement>(null);
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
+  const preference = app.settings.listFields;
+  const visible = useMemo(() => {
+    let available = width - 235;
+    const shown = new Set<string>();
+    for (const key of Array.isArray(preference) ? preference : defaultFields) {
+      const field = fields.find(([id]) => id === key);
+      if (!field || shown.has(key) || field[2] + 8 > available) continue;
+      shown.add(key);
+      available -= field[2] + 8;
+    }
+    return fields.filter(([key]) => shown.has(key));
+  }, [width, preference]);
+  const editFields = () =>
+    app.showModal(<ListFields close={() => app.showModal(null)} />);
   const stamp = useRef("");
   const load = useDirectoryListing(path, hidden, app.refresh);
   const { pageError, loadingMore } = load;
@@ -297,7 +424,13 @@ export function FileBrowser({
     void request<Entry>("file_info", { path: reveal.path })
       .then((entry) => {
         if (!alive) return;
-        if (entry.hidden) setHidden(true);
+        if (
+          entry.hidden ||
+          reveal.items?.some((p) =>
+            basename(readablePath(p, "")).startsWith("."),
+          )
+        )
+          setHidden(true);
         setRevealReady(reveal.at);
       })
       .catch((e) => {
@@ -318,10 +451,11 @@ export function FileBrowser({
       !current ||
       current.path !== path ||
       current.show_hidden !== hidden ||
-      current.entries.some((entry) => entry.path === reveal.path) ||
       directoryOffset(current) >= current.total
     )
       return;
+    const loaded = new Set(current.entries.map((entry) => entry.path));
+    if ((reveal.items ?? [reveal.path]).every((p) => loaded.has(p))) return;
     void load.loadMore();
   }, [reveal, revealReady, active, load.loading, load.data, path, hidden]);
   useViewScroll(
@@ -688,18 +822,9 @@ export function FileBrowser({
   }
   async function undo() {
     try {
-      const result = await request<{
-        conflicts: string[];
-        count: number;
-        message?: string;
-      }>("undo");
+      const result = await request<UndoResult>("undo");
       app.refreshAll();
-      app.notify(
-        result.conflicts.length
-          ? result.conflicts.join("；")
-          : result.message || t("已撤销 {0} 项", result.count),
-        result.conflicts.length > 0,
-      );
+      app.notify(undoMessage(result), result.conflicts.length > 0);
     } catch (e) {
       app.notify(String(e), true);
     }
@@ -1091,6 +1216,12 @@ export function FileBrowser({
           },
           { separator: true, label: "" },
           {
+            label: t("创建局域网分享链接…"),
+            icon: <Wifi size={15} />,
+            action: () =>
+              app.runPlugin("official.lan-transfer", paths, directory),
+          },
+          {
             label: t("压缩…"),
             icon: <FileArchive size={15} />,
             action: () =>
@@ -1244,7 +1375,10 @@ export function FileBrowser({
           },
         ];
     const extensions = app.plugins.filter(
-      (p) => p.enabled && p.manifest.placements.includes("context"),
+      (p) =>
+        p.enabled &&
+        p.manifest.placements.includes("context") &&
+        !(target && p.manifest.id === "official.lan-transfer"),
     );
     if (extensions.length)
       menuItems.push(
@@ -1298,12 +1432,17 @@ export function FileBrowser({
     if (
       !reveal ||
       !active ||
+      revealReady !== reveal.at ||
+      load.data?.path !== path ||
+      load.data.show_hidden !== hidden ||
       revealed.current === reveal.at ||
       !entryIndexes.has(reveal.path)
     )
       return;
+    const items = reveal.items ?? [reveal.path];
+    if (load.more && items.some((item) => !entryIndexes.has(item))) return;
     revealed.current = reveal.at;
-    setSelected([reveal.path]);
+    setSelected(items.filter((item) => entryIndexes.has(item)));
     setAnchor(reveal.path);
     if (virtualized) {
       scrollToEntry(entries[entryIndexes.get(reveal.path)!], "center");
@@ -1318,7 +1457,20 @@ export function FileBrowser({
         node?.scrollIntoView({ block: "nearest" });
       });
     }
-  }, [active, reveal, entryIndexes, entries, scrollToEntry, virtualized, view]);
+  }, [
+    active,
+    reveal,
+    revealReady,
+    entryIndexes,
+    entries,
+    scrollToEntry,
+    virtualized,
+    view,
+    load.more,
+    load.data,
+    path,
+    hidden,
+  ]);
   function drag(event: React.DragEvent, entry: Entry) {
     const paths = selection.some((item) => item.path === entry.path)
       ? selection.map((item) => item.path)
@@ -1455,6 +1607,7 @@ export function FileBrowser({
               key={locale}
               entry={entry}
               icons={layout === "icons"}
+              visible={visible}
             />
             <input
               className="file-check"
@@ -1484,6 +1637,12 @@ export function FileBrowser({
   return (
     <section
       className={`browser-pane ${active ? "active-pane" : ""}`}
+      style={
+        {
+          "--list-fields":
+            "minmax(0, 1fr) " + visible.map(([, , w]) => w + "px").join(" "),
+        } as React.CSSProperties
+      }
       data-columns={
         width < 330
           ? "name"
@@ -1523,28 +1682,13 @@ export function FileBrowser({
         </button>
       )}
       <div className="browser-tools" role="group" aria-label={t("文件工具栏")}>
-        <div className="segmented">
-          {(
-            [
-              ["icons", Grid2X2, t("图标视图")],
-              ["list", List, t("列表视图")],
-              ["columns", Columns3, t("分栏视图")],
-            ] as const
-          ).map(([value, Icon, label]) => (
-            <IconButton
-              key={value}
-              label={label}
-              active={view === value}
-              aria-pressed={view === value}
-              onClick={() => {
-                setView(value);
-                localStorage.setItem("filemanager-view", value);
-              }}
-            >
-              <Icon size={15} />
-            </IconButton>
-          ))}
-        </div>
+        <FileViewSwitch
+          view={view}
+          onChange={(value) => {
+            setView(value);
+            localStorage.setItem("filemanager-view", value);
+          }}
+        />
         {width >= 420 && (
           <>
             <span className="toolbar-separator" />
@@ -1662,6 +1806,16 @@ export function FileBrowser({
                       { label: "", separator: true },
                     ]
                   : []),
+                ...(view === "list"
+                  ? [
+                      {
+                        label: t("列表字段"),
+                        icon: <Columns3 size={15} />,
+                        action: editFields,
+                      },
+                      { label: "", separator: true },
+                    ]
+                  : []),
                 ...[
                   ["name", t("按名称排序")],
                   ["modified", t("按修改日期排序")],
@@ -1771,7 +1925,22 @@ export function FileBrowser({
       )}
       {insights && <Insights path={path} listing={load.data} />}
       {view === "list" && (
-        <div className="list-heading" role="row">
+        <div
+          className="list-heading"
+          role="row"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            editFields();
+          }}
+        >
+          <IconButton
+            className="list-fields-button"
+            label={t("列表字段")}
+            onClick={editFields}
+          >
+            <Columns3 size={13} />
+          </IconButton>
           <input
             type="checkbox"
             aria-label={allSelected ? t("取消全选") : t("全选")}
@@ -1788,9 +1957,7 @@ export function FileBrowser({
           />
           {[
             ["name", t("名称")],
-            ["modified", t("修改日期")],
-            ["kind", t("种类")],
-            ["size", t("大小")],
+            ...visible.map(([key, label]) => [key, t(label)]),
           ].map(([key, label]) => (
             <div
               role="columnheader"
@@ -1804,8 +1971,8 @@ export function FileBrowser({
                   : undefined
               }
             >
-              <button onClick={() => changeSort(key)}>
-                {label}
+              <button title={label} onClick={() => changeSort(key)}>
+                <span>{label}</span>
                 {sort === key && (
                   <ArrowUp
                     size={13}
@@ -3046,7 +3213,7 @@ function Share({ entry, close }: { entry: Entry; close: () => void }) {
       {load.loading ? (
         <Loading />
       ) : load.error ? (
-        <p className="inline-warning">{load.error}</p>
+        <p className="inline-warning">{t(load.error)}</p>
       ) : load.data?.length ? (
         load.data.map((device) => (
           <Button

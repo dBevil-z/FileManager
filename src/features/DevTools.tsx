@@ -1,4 +1,5 @@
 import { Braces, Puzzle, Search } from "lucide-react";
+import { getLocale } from "../i18n";
 import "../styles/dev-tools.css";
 
 export function DevHeader({
@@ -13,7 +14,7 @@ export function DevHeader({
     <header className="dev-header">
       {stats?.map(([name, total]) => (
         <div key={name}>
-          <strong>{total.toLocaleString()}</strong>
+          <strong>{total.toLocaleString(getLocale())}</strong>
           {name}
         </div>
       ))}

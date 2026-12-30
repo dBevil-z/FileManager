@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, ffi::OsString, os::unix::process::CommandExt, path::Path};
 use tauri::{Emitter, Manager};
 
+mod file_manager;
+pub use file_manager::sync_file_manager;
+
 /// Normalize paths before the single-instance plugin reads process arguments.
 /// AppRun changes directory to find its bundled WebKit helpers; OWD is only
 /// used for resolving user paths, never as a new process working directory.
@@ -217,6 +220,23 @@ struct Runner {
     core: Core,
     app: tauri::AppHandle,
 }
+
+fn matches_page(labels: &crate::Labels, name: &str, page: &str, query: &str) -> bool {
+    let (alias, sidebar) = match page {
+        "workspace" => ("workspaces", "所有工作空间"),
+        "bookmarks" => (page, "所有书签"),
+        "favourites" => (page, "收藏"),
+        _ => (page, name),
+    };
+    format!(
+        "{name} {alias} {} {}",
+        labels.get(name),
+        labels.get(sidebar)
+    )
+    .to_lowercase()
+    .contains(query)
+}
+
 #[zbus::interface(name = "org.kde.krunner1")]
 impl Runner {
     #[zbus(name = "Actions")]
@@ -234,6 +254,11 @@ impl Runner {
             return Vec::new();
         }
         let query = query.trim();
+        let settings = self
+            .core
+            .request(json!({"op":"catalog_get","args":{"namespace":"settings"}}))
+            .unwrap_or(Value::Null);
+        let labels = crate::Labels::new(&settings["data"]);
         let mut result = Vec::new();
         let mut push = |route: Value, text: String, icon: &str, score: f64| {
             result.push((
@@ -248,46 +273,42 @@ impl Runner {
         if query.is_empty() {
             push(
                 json!({}),
-                "打开 FileManager".into(),
+                labels.get("打开 {0}").replace("{0}", "FileManager"),
                 "system-file-manager",
                 1.0,
             );
         }
         for (name, page) in [
-            ("位置 places", "places"),
-            ("收藏目录 favourites", "favourites"),
-            ("工作空间 workspaces", "workspace"),
-            ("书签 bookmarks", "bookmarks"),
-            ("远程存储 remote", "remote"),
-            ("智能清理 clean", "clean"),
-            ("校验清单核对 checksums", "checksums"),
-            ("插件中心 plugins", "plugins"),
-            ("关于本机 system", "system"),
-            ("关于 FileManager about", "about"),
-            ("软件包 packages", "packages"),
-            ("设置 settings", "settings"),
-            ("任务中心 tasks", "tasks"),
-            ("回收站 trash", "trash"),
+            ("位置", "places"),
+            ("收藏目录", "favourites"),
+            ("工作空间", "workspace"),
+            ("书签", "bookmarks"),
+            ("远程存储", "remote"),
+            ("智能清理", "clean"),
+            ("校验清单核对", "checksums"),
+            ("插件中心", "plugins"),
+            ("关于本机", "system"),
+            ("关于 FileManager", "about"),
+            ("软件包", "packages"),
+            ("设置", "settings"),
+            ("任务中心", "tasks"),
+            ("回收站", "trash"),
             ("AI Agents", "agents"),
         ] {
-            if name.to_lowercase().contains(query) {
+            if matches_page(&labels, name, page, query) {
                 push(
                     if page == "workspace" {
                         json!({"page":{"type":"workspace","id":"all"}})
                     } else {
                         json!({"page":{"type":page}})
                     },
-                    format!("FileManager · {name}"),
+                    format!("FileManager · {}", labels.get(name)),
                     "system-file-manager",
                     0.8,
                 );
             }
         }
         if let Ok(catalog) = self.core.request(json!({"op":"catalog_get"})) {
-            let settings = self
-                .core
-                .request(json!({"op":"catalog_get","args":{"namespace":"settings"}}))
-                .unwrap_or(Value::Null);
             if let Some(workspaces) = catalog["data"]["workspaces"]
                 .as_array()
                 .filter(|_| settings["data"]["indexWorkspaces"] != false)
@@ -306,7 +327,11 @@ impl Runner {
                 {
                     push(
                         json!({"page":{"type":"workspace","id":w["id"]}}),
-                        format!("工作空间 · {}", w["name"].as_str().unwrap_or("")),
+                        format!(
+                            "{} · {}",
+                            labels.get("工作空间"),
+                            w["name"].as_str().unwrap_or("")
+                        ),
                         "folder",
                         0.9,
                     );
@@ -329,7 +354,11 @@ impl Runner {
                 {
                     push(
                         json!({"page":{"type":"bookmarks","id":collection["id"]}}),
-                        format!("集合 · {}", collection["name"].as_str().unwrap_or("")),
+                        format!(
+                            "{} · {}",
+                            labels.get("集合"),
+                            collection["name"].as_str().unwrap_or("")
+                        ),
                         "bookmarks",
                         0.85,
                     );
@@ -350,7 +379,11 @@ impl Runner {
                 {
                     push(
                         json!({"url":b["url"]}),
-                        format!("书签 · {}", b["title"].as_str().unwrap_or("")),
+                        format!(
+                            "{} · {}",
+                            labels.get("书签"),
+                            b["title"].as_str().unwrap_or("")
+                        ),
                         "internet-web-browser",
                         0.7,
                     );
@@ -358,21 +391,15 @@ impl Runner {
             }
         }
         if !query.is_empty() {
-            for place in files::places(&self.core)
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|p| {
-                    p["name"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_lowercase()
-                        .contains(query)
-                })
-            {
+            for place in files::places(&self.core).as_array().into_iter().flatten() {
+                let name = place["name"].as_str().unwrap_or("");
+                let label = labels.get(name);
+                if !name.contains(query) && !label.to_lowercase().contains(query) {
+                    continue;
+                }
                 push(
                     json!({"path":place["path"]}),
-                    format!("FileManager · {}", place["name"].as_str().unwrap_or("")),
+                    format!("FileManager · {label}"),
                     "folder",
                     0.8,
                 );
@@ -399,8 +426,71 @@ impl Runner {
 struct Actions {
     app: tauri::AppHandle,
 }
+
+pub fn desktop_settings(app: &tauri::AppHandle, args: &Value) -> Result<Value, String> {
+    use filemanager_core::err;
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    let op = args["operation"]
+        .as_str()
+        .filter(|v| matches!(*v, "status" | "enable" | "disable"))
+        .ok_or("Unknown desktop operation")?;
+    let mut child = Command::new("/usr/bin/python3")
+        .args([
+            "-I",
+            "-c",
+            include_str!("../../scripts/desktop-integration.py"),
+            op,
+        ])
+        .arg(std::env::current_exe().map_err(err)?)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(err)?;
+    if let Some(mut pipe) = child.stdin.take() {
+        if op == "enable" {
+            // The helper may reject activation before consuming the backend.
+            let _ = pipe.write_all(include_bytes!("../../scripts/filemanager-portal.py"));
+        }
+    }
+    let result = child.wait_with_output().map_err(err)?;
+    let reveal = sync_file_manager(app);
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned());
+    }
+    let mut status: Value = serde_json::from_slice(&result.stdout).map_err(err)?;
+    status["reveal"] = json!(reveal.as_deref().unwrap_or("disabled"));
+    Ok(status)
+}
 #[zbus::interface(name = "io.filemanager.Actions")]
 impl Actions {
+    #[zbus(name = "Choose")]
+    async fn choose(
+        &self,
+        token: &str,
+        input: &str,
+        #[zbus(connection)] connection: &zbus::Connection,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<String> {
+        crate::chooser::authorize(connection, &header).await?;
+        Ok(crate::chooser::choose(&self.app, token, input).await)
+    }
+
+    #[zbus(name = "CancelChooser")]
+    async fn cancel_chooser(
+        &self,
+        token: &str,
+        #[zbus(connection)] connection: &zbus::Connection,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> zbus::fdo::Result<()> {
+        crate::chooser::authorize(connection, &header).await?;
+        crate::chooser::cancel(&self.app, token);
+        Ok(())
+    }
+
     #[zbus(name = "Open")]
     fn open(&self, path: &str) {
         route(&self.app, json!({"path":path}));
@@ -455,9 +545,9 @@ pub fn start_dbus(app: &tauri::AppHandle) {
             .and_then(|b| b.build());
         match result {
             Ok(connection) => {
-                let _connection = connection;
-                loop {
-                    std::thread::park();
+                app.manage(connection);
+                if let Err(error) = sync_file_manager(&app) {
+                    eprintln!("FileManager1: {error}");
                 }
             }
             Err(e) => eprintln!("KRunner session bus: {e}"),
@@ -468,6 +558,18 @@ pub fn start_dbus(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runner_matches_sidebar_text_and_legacy_aliases() {
+        let ru = crate::Labels::new(&json!({"language": "ru"}));
+        for term in ["все рабочие пространства", "workspaces", "工作空间"]
+        {
+            assert!(matches_page(&ru, "工作空间", "workspace", term));
+        }
+        assert!(matches_page(&ru, "收藏目录", "favourites", "избранное"));
+        let ko = crate::Labels::new(&json!({"language": "ko"}));
+        assert!(matches_page(&ko, "书签", "bookmarks", "모든 북마크"));
+    }
+
     #[test]
     fn process_arguments_keep_paths_absolute_and_leave_queries_and_urls_intact() {
         use std::os::unix::ffi::OsStringExt;

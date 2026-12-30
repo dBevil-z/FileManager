@@ -247,6 +247,106 @@ fn exported_reports_do_not_overwrite_and_remain_undoable() {
 }
 
 #[test]
+fn cleanup_overview_samples_common_folders_without_reading_duplicates_or_traversing_links() {
+    let (t, core) = setup();
+    for dir in [
+        "Downloads",
+        "Desktop",
+        "Documents",
+        "Videos",
+        ".cache/pip",
+        ".cache/other",
+    ] {
+        fs::create_dir_all(t.path().join(dir)).unwrap();
+    }
+    let mb = 1024 * 1024;
+    for (dir, size) in [
+        ("Downloads", 2),
+        ("Desktop", 3),
+        ("Videos", 4),
+        ("Documents", 5),
+    ] {
+        fs::File::create(t.path().join(dir).join("large.bin"))
+            .unwrap()
+            .set_len(size * mb)
+            .unwrap();
+    }
+    old(&t.path().join("Downloads/old"), "same");
+    old(&t.path().join("Downloads/package.deb"), "same");
+    fs::write(t.path().join(".cache/pip/cache"), "cache").unwrap();
+    fs::write(t.path().join(".cache/other/private.deb"), "unknown").unwrap();
+    fs::hard_link(
+        t.path().join("Downloads/large.bin"),
+        t.path().join("Documents/copy"),
+    )
+    .unwrap();
+    symlink(
+        t.path().join(".cache/other"),
+        t.path().join("Downloads/alias"),
+    )
+    .unwrap();
+    symlink(t.path().join(".cache/other"), t.path().join(".cache/uv")).unwrap();
+    let report = call(&core, "clean_scan", json!({"overview":true,"large_mb":1}));
+    let categories = report["categories"].as_array().unwrap();
+    assert_eq!(categories.len(), 4);
+    let cat = |id: &str| categories.iter().find(|c| c["id"] == id).unwrap();
+    assert_eq!(cat("large")["count"], 4);
+    assert_eq!(cat("large")["size"], 14 * mb);
+    assert_eq!(cat("large")["files"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        cat("large")["files"][0]["path"],
+        json!(t.path().join("Documents/large.bin"))
+    );
+    assert_eq!(cat("large")["files"][2]["size"], 3 * mb);
+    assert_eq!(cat("installers")["count"], 1);
+    assert_eq!(cat("caches")["count"], 1);
+    assert_eq!(cat("old")["count"], 1);
+    let focused = call(
+        &core,
+        "clean_scan",
+        json!({"category":"large","large_mb":1}),
+    );
+    assert_eq!(
+        focused["categories"][0]["items"].as_array().unwrap().len(),
+        4
+    );
+    fs::create_dir(t.path().join(".config")).unwrap();
+    fs::write(
+        t.path().join(".config/user-dirs.dirs"),
+        "XDG_DOWNLOAD_DIR=\"$HOME\"",
+    )
+    .unwrap();
+    let home_disabled = call(&core, "clean_scan", json!({"overview":true,"large_mb":99}));
+    let categories = home_disabled["categories"].as_array().unwrap();
+    assert_eq!(categories.len(), 1);
+    assert_eq!(categories[0]["id"], "caches");
+}
+
+#[test]
+fn cleanup_overview_jobs_are_hidden_and_consumed_once() {
+    let (_t, core) = setup();
+    let job = call(
+        &core,
+        "job_start",
+        json!({"op":"clean_scan","args":{"overview":true}}),
+    );
+    assert_eq!(call(&core, "jobs", json!({})), json!([]));
+    let args = json!({"result_id":job["id"],"only_requested":true,"consume":true});
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = &call(&core, "jobs", args.clone())[0];
+        if state["status"] == "done" {
+            assert_eq!(state["result"]["categories"], json!([]));
+            assert_eq!(call(&core, "jobs", args), json!([]));
+            break;
+        }
+        assert_ne!(state["status"], "failed", "{state}");
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn focused_cleanup_checks_overlapping_rules_and_thresholds() {
     let (t, core) = setup();
     let downloads = t.path().join("Downloads");
@@ -413,4 +513,23 @@ fn cleanup_checks_exact_metadata_after_a_json_round_trip() {
     set_time(modified);
     call(&core, "clean_apply", args);
     assert!(!file.exists());
+}
+
+#[test]
+fn cleanup_never_offers_a_cache_alias_outside_the_allowlist() {
+    let (t, core) = setup();
+    let cache = t.path().join(".cache/pip");
+    let docs = t.path().join("Documents");
+    fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    fs::create_dir(&docs).unwrap();
+    fs::write(docs.join("report.txt"), "work").unwrap();
+    symlink(&docs, &cache).unwrap();
+    for args in [
+        json!({"category":"caches"}),
+        json!({"category":"caches","roots":[cache]}),
+    ] {
+        let report = call(&core, "clean_scan", args);
+        assert_eq!(report["categories"][0]["items"], json!([]));
+        assert_eq!(report["errors"], json!([cache]));
+    }
 }

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FileIcon } from "./FileIcon";
-import { desktop } from "../api";
+import { FileIcon, RemoteFileIcon } from "./FileIcon";
+import { desktop, request } from "../api";
 import { ViewMemory } from "../lib/view-memory";
 import type { Entry } from "../types";
 import { installViewDOM, mount, providers, settle } from "../test/view-ui";
@@ -28,6 +28,51 @@ afterEach(() => {
 beforeEach(() => {
   installViewDOM();
   vi.mocked(desktop).mockReset();
+  vi.mocked(request).mockReset();
+});
+
+it("uses local type icons and badges remotely without resolving local paths", async () => {
+  const sheet = {
+    ...entry,
+    name: "预算.2026.XlsX",
+    extension: "xlsx",
+    kind: "spreadsheet",
+  };
+  const { container } = await mount(
+    providers(
+      new ViewMemory(),
+      <>
+        <FileIcon entry={sheet} />
+        <RemoteFileIcon entry={sheet} />
+        <RemoteFileIcon entry={sheet} large />
+        <RemoteFileIcon
+          entry={{ name: "photo.jpg", is_dir: false, kind: "image" }}
+          large
+        />
+        <RemoteFileIcon entry={entry} large />
+        <RemoteFileIcon entry={{ name: ".env", is_dir: false }} large />
+        <RemoteFileIcon entry={{ name: "项目.zip", is_dir: true }} />
+      </>,
+    ),
+  );
+  const [local, remote] =
+    container.querySelectorAll<HTMLElement>(".file-visual");
+  expect(remote.innerHTML).toBe(local.innerHTML);
+  expect(remote.style.getPropertyValue("--file-color")).toBe(
+    local.style.getPropertyValue("--file-color"),
+  );
+  expect(remote.querySelector(".lucide-file-spreadsheet")).not.toBeNull();
+  expect(container.querySelector(".lucide-file-image")).not.toBeNull();
+  expect(
+    [...container.querySelectorAll(".document-icon.large span")].map(
+      (e) => e.textContent,
+    ),
+  ).toEqual(["XLSX", "JPG", "DESKTOP", "FILE"]);
+  expect(
+    container.querySelector(".is-folder .glass-folder.small"),
+  ).not.toBeNull();
+  expect(desktop).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
 });
 it("shows desktop icons even with thumbnails disabled and falls back when loading fails", async () => {
   vi.mocked(desktop).mockResolvedValue("data:image/png;base64,icon");
@@ -96,7 +141,6 @@ it("releases an offscreen thumbnail and reloads it when visible again", async ()
       unobserve() {}
     },
   );
-  const { request } = await import("../api");
   vi.mocked(request).mockResolvedValue({ thumbnail: "thumbnail-media-id" });
   const image = {
     ...entry,

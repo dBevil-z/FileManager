@@ -272,7 +272,7 @@ function BatchDialog({
                   </small>
                   {result && (
                     <span className={result.error ? "trash-error" : ""}>
-                      {result.error ||
+                      {(result.error && t(result.error)) ||
                         (path
                           ? t("已恢复到 {0}", displayPath(path, ""))
                           : t("已永久删除"))}

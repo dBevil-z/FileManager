@@ -484,3 +484,53 @@ it("copies or removes selected Shelf references without changing files or droppi
   ).toEqual([root + "/keep.txt", "/new"]);
   expect(app.operate).not.toHaveBeenCalled();
 });
+
+async function desktopRoute(payload: unknown) {
+  const action = vi.mocked(listen).mock.calls.find(
+    ([name]) => name === "filemanager-route",
+  )![1];
+  await act(async () => {
+    action({ event: "filemanager-route", id: 1, payload });
+  });
+  await act(async () => vi.dynamicImportSettled());
+}
+
+it("selects files in their folders across tabs without launching a path", async () => {
+  const { container } = await mount(<App />);
+  const target = "/tmp/New";
+  const other = "/tmp/Elsewhere";
+  await desktopRoute({
+    folders: [
+      { path: target, items: [target + "/final-folder", target + "/other-folder"] },
+      { path: other, items: [other + "/final-folder"] },
+    ],
+  });
+  const selected = () => [...container.querySelectorAll(".file-item.selected")].map(
+    (el) => el.getAttribute("data-path"),
+  );
+  expect(selected().sort()).toEqual([target + "/final-folder", target + "/other-folder"]);
+  await click([...container.querySelectorAll(".folder-tab [role=tab]")].find(el => el.textContent?.includes("Elsewhere"))!);
+  expect(selected()).toEqual([other + "/final-folder"]);
+  expect(desktop).not.toHaveBeenCalledWith("open", expect.anything());
+});
+
+it("shows FileManager1 metadata without invoking a file opener or previewing the target", async () => {
+  const { container } = await mount(<App />);
+  const path = "/tmp/sample.sh";
+  const mock = vi.mocked(request);
+  const original = mock.getMockImplementation()!;
+  mock.mockImplementation(async (op, args) => {
+    if (op === "file_info") {
+      return {
+        path, name: "sample.sh", kind: "code", size: 501,
+        created: null, modified: null, writable: false,
+      } as any;
+    }
+    return original(op,args);
+  });
+  await desktopRoute({properties:[path]});
+  expect(container.querySelector(".modal")?.textContent).toContain("sample.sh");
+  expect(container.querySelector(".modal")?.textContent).toContain("501 B");
+  expect(desktop).not.toHaveBeenCalledWith("open", expect.anything());
+  expect(request).not.toHaveBeenCalledWith("preview", expect.objectContaining({path}));
+});

@@ -116,6 +116,10 @@ function pluginLabel(
   m: PluginManifest,
   key: "name" | "category" | "description",
 ) {
+  if (m.id === "official.lan-transfer" && key === "description")
+    return t(
+      "用临时链接或二维码分享文件和文件夹。可设置密码、有效期和上传权限。",
+    );
   return m.id.startsWith("official.") ? t(m[key]) : m[key];
 }
 
@@ -321,7 +325,9 @@ export function PluginsPage() {
                       </button>
                     ))}
                   </div>
-                  {item.error && <p className="inline-warning">{item.error}</p>}
+                  {item.error && (
+                    <p className="inline-warning">{t(item.error)}</p>
+                  )}
                   <div className="plugin-card-bottom">
                     {item.installed ? (
                       <>
@@ -421,7 +427,7 @@ export function PluginsPage() {
     </div>
   );
 }
-function InstallReview({
+export function InstallReview({
   info,
   source,
   close,
@@ -807,7 +813,7 @@ export function PluginRunner({
             <pre className="plugin-report-preview">
               {report.content.slice(0, 24000)}
               {report.content.length > 24000
-                ? "\n… 预览已截断；导出包含完整内容。"
+                ? t("\n… 预览已截断；导出包含完整内容。")
                 : ""}
             </pre>
           )}
@@ -830,7 +836,11 @@ function PluginHelp({ close }: { close: () => void }) {
           "插件包是仅包含 manifest.json 和 main.js 的 ZIP 文件，扩展名为 .fmp。模板与完整 API 说明位于项目 plugins/template 和 docs/plugins.md。",
         )}
       </p>
-      <pre className="plugin-report-preview">{`function main(context, api) {\n  return {\n    title: '我的插件',\n    columns: ['名称', '字节'],\n    rows: context.selection.map(f => [f.name, f.size])\n  };\n}`}</pre>
+      <pre className="plugin-report-preview">
+        {t(
+          `function main(context, api) {\n  return {\n    title: '我的插件',\n    columns: ['名称', '字节'],\n    rows: context.selection.map(f => [f.name, f.size])\n  };\n}`,
+        )}
+      </pre>
       <p className="muted">
         {t(
           "API v1 为同步任务模型。可返回表格、摘要和报告；UI、导出和文件授权由宿主管理。JS 无 DOM、Node.js、网络与系统命令。",

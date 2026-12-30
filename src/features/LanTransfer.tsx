@@ -1,18 +1,34 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
+  Archive,
   ArrowDownToLine,
   ArrowUpFromLine,
+  Clock3,
+  Copy,
+  Eye,
+  EyeOff,
+  File,
+  Files,
   FolderOpen,
+  History,
+  Inbox,
+  Link2,
+  LoaderCircle,
+  LockKeyhole,
+  PanelBottomClose,
+  Plus,
   QrCode,
   RefreshCw,
-  Plus,
-  X,
+  ShieldAlert,
+  Square,
   Wifi,
+  WifiOff,
+  X,
 } from "lucide-react";
 import { request, errorText } from "../api";
 import { useApp } from "../context";
 import { getLocale, t } from "../i18n";
-import { formatBytes } from "../lib/files";
+import { basename, formatBytes, displayPath } from "../lib/files";
 import { Button, Field, IconButton, Modal, Select } from "../components/ui";
 import { useAsync } from "../hooks/useAsync";
 import "../styles/transfer-dialogs.css";
@@ -28,16 +44,27 @@ type Transfer = {
   status: "running" | "done" | "failed" | "cancelled";
   error?: string;
 };
-type SharedFile = { id: string; name: string; path: string; size: number };
+type SharedFile = {
+  folder?: boolean;
+  id: string;
+  name: string;
+  path: string;
+  size: number;
+};
 type Status = { active: boolean; transfers: Transfer[]; files: SharedFile[] };
 
 export function LanTransfer({
   plugin,
+  selection: initialSelection = [],
+  minimized,
+  minimize,
   directory,
   close,
 }: {
   plugin: string;
   selection?: string[];
+  minimized?: boolean;
+  minimize?: () => void;
   directory: string;
   close: () => void;
 }) {
@@ -56,6 +83,13 @@ export function LanTransfer({
     (place) => place.id === "downloads",
   )?.path;
   const [destination, setDestination] = useState(downloads || directory);
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const passwordError = useId();
+  const [minutes, setMinutes] = useState(30);
+  const [selection, setSelection] = useState(initialSelection);
+  const [upload, setUpload] = useState(!selection.length);
+  const invalidPassword = password !== "" && [...password.trim()].length < 6;
   const [session, setSession] = useState<Session | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
@@ -65,6 +99,11 @@ export function LanTransfer({
   const submitting = useRef(false);
   const completed = useRef(new Set<string>());
   const shareRevision = useRef(0);
+  function updateStatus(value: Status) {
+    setStatus(value);
+    // Expiry clears the server list. Reconfigure from the last active list, including Shelf edits.
+    if (value.active) setSelection(value.files.map((file) => file.path));
+  }
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -82,7 +121,7 @@ export function LanTransfer({
         const revision = shareRevision.current;
         const value = await request<Status>("lan_status", { id: session.id });
         if (disposed) return;
-        if (revision === shareRevision.current) setStatus(value);
+        if (revision === shareRevision.current) updateStatus(value);
         let received = false;
         for (const transfer of value.transfers) {
           if (
@@ -114,7 +153,8 @@ export function LanTransfer({
       network.loading ||
       network.error ||
       !bind ||
-      !destination.trim()
+      invalidPassword ||
+      (upload && !destination.trim())
     )
       return;
     submitting.current = true;
@@ -124,12 +164,18 @@ export function LanTransfer({
       const value = await request<Session>("lan_start", {
         plugin,
         bind,
-        destination,
+        ...(upload ? { destination } : {}),
+        upload_enabled: upload,
+        paths: selection,
+        minutes,
+        ...(password ? { password } : {}),
       });
       if (!mounted.current) {
         await request("lan_stop", { id: value.id });
         return;
       }
+      setPassword("");
+      setShowPassword(false);
       sessionRef.current = value;
       setSession(value);
       setStatus({ active: true, transfers: [], files: [] });
@@ -169,7 +215,6 @@ export function LanTransfer({
         ? await app.pickFiles({
             multiple: true,
             limit: 256,
-            filesOnly: true,
             initial: directory,
           })
         : [];
@@ -186,7 +231,7 @@ export function LanTransfer({
         remove,
       });
       if (mounted.current && sessionRef.current?.id === current.id)
-        setStatus(value);
+        updateStatus(value);
     } catch (e) {
       if (mounted.current) setError(errorText(e));
     } finally {
@@ -196,6 +241,14 @@ export function LanTransfer({
     }
   }
   const running = Boolean(session && status?.active);
+  const shared = status?.files ?? [];
+  const transfers = status?.transfers ?? [];
+  const protectedLink = !!session && !session.url.includes("#");
+  const zipHint = t("文件夹按 ZIP 下载，跳过隐藏项、符号链接和子挂载点。");
+  useEffect(() => {
+    if (minimized && status && !status.active) close();
+  }, [minimized, status, close]);
+  if (minimized) return null;
   return (
     <Modal
       title={t("局域网传输")}
@@ -206,306 +259,471 @@ export function LanTransfer({
         if (!busy) void stop(true);
       }}
       footer={
-        session ? (
-          <>
-            <Button disabled={busy} onClick={() => void stop(true)}>
-              {t("停止并关闭")}
-            </Button>
-            <Button disabled={busy} onClick={() => void stop()}>
-              {t("重新设置")}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button disabled={busy} onClick={close}>
-              {t("取消")}
-            </Button>
-            <Button
-              tone="primary"
-              disabled={
-                busy ||
-                network.loading ||
-                !!network.error ||
-                !bind ||
-                !destination.trim()
-              }
-              onClick={() => void start()}
-            >
-              {busy ? t("正在生成…") : t("生成二维码")}
-            </Button>
-          </>
-        )
+        <>
+          {error && (
+            <p role="alert" className="error-text lan-error">
+              {t(error)}
+            </p>
+          )}
+          {session ? (
+            <>
+              <Button
+                className="lan-end"
+                disabled={busy}
+                onClick={() => void stop(true)}
+              >
+                <Square size={13} />
+                {t("停止并关闭")}
+              </Button>
+              <Button disabled={busy} onClick={() => void stop()}>
+                {t("重新设置")}
+              </Button>
+              {running && minimize && (
+                <Button disabled={busy} tone="primary" onClick={minimize}>
+                  <PanelBottomClose size={15} />
+                  {t("收起并继续分享")}
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="lan-notice">
+                <ShieldAlert size={16} />
+                {t("请仅在可信局域网使用。HTTP 未加密，请勿复用常用密码。")}
+              </p>
+              <Button disabled={busy} onClick={close}>
+                {t("取消")}
+              </Button>
+              <Button
+                tone="primary"
+                disabled={
+                  busy ||
+                  network.loading ||
+                  !!network.error ||
+                  !bind ||
+                  invalidPassword ||
+                  (upload && !destination.trim())
+                }
+                onClick={() => void start()}
+              >
+                {busy ? (
+                  <LoaderCircle className="spin" size={15} />
+                ) : selection.length ? (
+                  <Link2 size={15} />
+                ) : (
+                  <QrCode size={15} />
+                )}
+                {busy
+                  ? t("正在生成…")
+                  : selection.length
+                    ? t("创建分享链接")
+                    : t("生成二维码")}
+              </Button>
+            </>
+          )}
+        </>
       }
     >
       {session ? (
         <>
-          <div className="lan-session">
-            <div className={`lan-qr ${running ? "" : "inactive"}`}>
-              <img
-                alt={t("扫码连接传输")}
-                src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(session.qr_svg)}`}
-              />
-            </div>
-            <div className="lan-session-copy">
-              <span className={`lan-state ${running ? "active" : ""}`}>
-                <Wifi size={14} />
-                {running ? t("等待设备连接 / 传输中") : t("传输已停止或到期")}
-              </span>
-              <h3>{t("手机扫码，双向传文件")}</h3>
-              <p className="muted">
-                {t("手机和电脑连接同一 Wi-Fi 或局域网，扫码后用浏览器打开。")}
-              </p>
-              <code className="lan-address">{session.url.split("#")[0]}</code>
-              <Button
-                disabled={!running}
-                onClick={() => void app.saveText(session.url)}
-              >
-                {t("复制完整链接")}
-              </Button>
-              <p className="muted">
-                {t(
-                  "有效至 {0}，关闭此窗口后停止。",
-                  new Date(session.expires_at).toLocaleTimeString(getLocale()),
-                )}
-              </p>
-            </div>
-          </div>
-          <div className="lan-destination-summary">
-            <ArrowDownToLine size={15} />
-            <span>
-              {t("接收位置")}：{destination}
-            </span>
-          </div>
-          <div className="lan-shared-heading">
-            <h3>
-              {t("共享文件")} ({status?.files.length || 0})
-              {!!status?.files.length && (
-                <small className="muted">
-                  {" "}
-                  ·{" "}
-                  {formatBytes(
-                    status.files.reduce((sum, file) => sum + file.size, 0),
-                  )}
-                </small>
-              )}
-            </h3>
-            <div>
-              <Button
-                disabled={busy || !running}
-                onClick={() => void changeShared([], true)}
-              >
-                <Plus size={14} />
-                {t("添加文件")}
-              </Button>
-              <Button
-                disabled={busy || !running || !status?.files.length}
-                onClick={() =>
-                  void changeShared(status!.files.map((file) => file.id))
-                }
-              >
-                {t("清空共享")}
-              </Button>
-            </div>
-          </div>
-          <p className="muted">
-            {t(
-              "手机仅能看到下方共享文件，可随时添加或移除，无需重新扫码。文件夹请先压缩后添加。",
-            )}
-          </p>
-          <div className="lan-file-list">
-            {!status?.files.length ? (
-              <p className="muted">
-                {t("尚未共享文件，点击“添加文件”后手机即可下载。")}
-              </p>
-            ) : (
-              status.files.map((file) => (
-                <div key={file.id}>
-                  <span>
-                    <strong>{file.name}</strong>
-                    <small title={file.path}>
-                      {file.path} · {formatBytes(file.size)}
-                    </small>
-                  </span>
-                  <Button
-                    disabled={busy || !running}
-                    onClick={() => void changeShared([file.id])}
-                  >
-                    <X size={13} />
-                    {t("移除")}
-                  </Button>
+          <aside className="lan-side lan-connect">
+            <strong className="lan-state" role="status" data-active={running}>
+              {running ? t("等待设备连接 / 传输中") : t("传输已停止或到期")}
+            </strong>
+            {running ? (
+              <>
+                <div className="lan-qr">
+                  <img
+                    alt={t("扫码连接传输")}
+                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(session.qr_svg)}`}
+                  />
                 </div>
-              ))
-            )}
-          </div>
-          <h3 className="lan-log-heading">{t("传输记录")}</h3>
-          <div className="lan-transfers" aria-live="polite">
-            {!status?.transfers.length ? (
-              <p className="muted">
-                {t("添加共享文件后，手机可选择下载，也可向电脑上传。")}
-              </p>
+                <p>
+                  {t("手机和电脑连接同一 Wi-Fi 或局域网，扫码后用浏览器打开。")}
+                </p>
+                <code className="lan-address" data-protected={protectedLink}>
+                  {session.url.split("#")[0]}
+                  {!protectedLink && "#…"}
+                </code>
+                <Button onClick={() => void app.saveText(session.url)}>
+                  <Copy size={15} />
+                  {t("复制完整链接")}
+                </Button>
+                {protectedLink && (
+                  <p className="lan-protected">
+                    <LockKeyhole size={14} />
+                    {t("已启用密码，请单独告知对方。")}
+                  </p>
+                )}
+              </>
             ) : (
-              status.transfers
-                .slice()
-                .reverse()
-                .map((transfer) => (
-                  <div className="lan-transfer-row" key={transfer.id}>
-                    {transfer.direction === "upload" ? (
-                      <ArrowDownToLine size={17} />
-                    ) : (
-                      <ArrowUpFromLine size={17} />
+              <WifiOff size={46} />
+            )}
+          </aside>
+          <div className="lan-main">
+            {running && (
+              <>
+                <div className="lan-summary">
+                  <h3>{t(upload ? "手机扫码，双向传文件" : "仅允许下载")}</h3>
+                  <p>
+                    <Clock3 size={14} />
+                    {t(
+                      "有效至 {0}，关闭此窗口后停止。",
+                      new Date(session.expires_at).toLocaleString(getLocale()),
+                    )}
+                  </p>
+                  {upload && (
+                    <p title={destination}>
+                      <Inbox size={14} />
+                      <span>
+                        {t("接收位置")} ·{" "}
+                        {displayPath(destination, app.boot.home)}
+                      </span>
+                    </p>
+                  )}
+                </div>
+                <section>
+                  <div className="lan-shared-heading">
+                    <h3>
+                      {t("共享文件")} ({shared.length})
+                    </h3>
+                    {!!shared.length && (
+                      <small>
+                        {formatBytes(
+                          shared.reduce((sum, file) => sum + file.size, 0),
+                        )}
+                      </small>
                     )}
                     <div>
-                      <strong>{transfer.name}</strong>
-                      <small>
-                        {transfer.error ||
-                          `${formatBytes(transfer.bytes)} / ${formatBytes(transfer.total)}`}
-                      </small>
-                      {transfer.status === "running" && (
-                        <progress
-                          value={transfer.bytes}
-                          max={transfer.total || 1}
-                        />
+                      <Button
+                        disabled={busy}
+                        onClick={() => void changeShared([], true)}
+                      >
+                        <Plus size={14} />
+                        {t("添加文件")}
+                      </Button>
+                      {!!shared.length && (
+                        <Button
+                          disabled={busy}
+                          onClick={() =>
+                            void changeShared(shared.map((file) => file.id))
+                          }
+                        >
+                          {t("清空共享")}
+                        </Button>
                       )}
                     </div>
-                    <span>
-                      {t(
-                        {
-                          running: "进行中",
-                          done: "已完成",
-                          failed: "失败",
-                          cancelled: "已取消",
-                        }[transfer.status],
-                      )}
-                    </span>
                   </div>
-                ))
+                  {shared.length ? (
+                    <ul
+                      className="lan-list"
+                      aria-label={t("共享文件")}
+                      tabIndex={0}
+                    >
+                      {shared.map((file) => (
+                        <li key={file.id}>
+                          {file.folder ? (
+                            <FolderOpen size={19} />
+                          ) : (
+                            <File size={18} />
+                          )}
+                          <div>
+                            <strong title={file.name}>
+                              {file.name}
+                              {file.folder && " · ZIP"}
+                            </strong>
+                            <small title={file.path}>
+                              {displayPath(file.path, app.boot.home)}
+                            </small>
+                          </div>
+                          <small>{formatBytes(file.size)}</small>
+                          <IconButton
+                            label={t("移除")}
+                            disabled={busy}
+                            onClick={() => void changeShared([file.id])}
+                          >
+                            <X size={15} />
+                          </IconButton>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="lan-empty">
+                      <Files size={20} />
+                      {t("尚未共享文件，点击“添加文件”后手机即可下载。")}
+                    </p>
+                  )}
+                  {shared.some((file) => file.folder) && (
+                    <p className="lan-hint">{zipHint}</p>
+                  )}
+                </section>
+              </>
             )}
+            <TransferHistory transfers={transfers} running={running} />
           </div>
         </>
       ) : (
         <>
-          <div className="lan-intro">
-            <QrCode size={30} />
-            <div>
-              <h3>{t("同一网络，扫码互传")}</h3>
-              <p className="muted">
-                {t(
-                  "无需手机安装应用，浏览器即可下载和上传。会话 30 分钟后自动停止。",
-                )}
-              </p>
-            </div>
-          </div>
-          <Field
-            label={t("局域网地址")}
-            hint={t("优先选择当前 Wi-Fi 或有线网卡，其他设备需能访问此地址。")}
-          >
-            <div className="lan-network">
-              <Select
-                value={bind || ""}
-                disabled={busy || network.loading}
-                onChange={(e) => setAddress(e.target.value)}
-              >
-                <option value="" disabled>
-                  {t("选择可用网卡")}
-                </option>
-                {interfaces.map((item) => (
-                  <option value={item.address} key={item.address}>
-                    {item.address} · {item.name}
-                  </option>
-                ))}
-              </Select>
-              <IconButton
-                disabled={busy || network.loading}
-                label={t("刷新网卡")}
-                onClick={() => {
-                  setError("");
-                  void network.refresh();
-                }}
-              >
-                <RefreshCw
-                  size={15}
-                  className={network.loading ? "spin" : ""}
-                />
-              </IconButton>
-            </div>
-          </Field>
-          {network.error ? (
-            <p role="alert" className="error-text">
-              {network.error}
-            </p>
-          ) : (
-            !network.loading &&
-            !interfaces.length && (
-              <p className="inline-warning">
-                {t("未发现可用的局域网地址，请先连接 Wi-Fi 或有线网络。")}
-              </p>
-            )
-          )}
-          <Field label={t("接收位置")}>
-            <div className="archive-destination">
-              <input
-                name="receive-directory"
-                value={destination}
-                disabled={busy}
-                onChange={(e) => setDestination(e.target.value)}
-              />
-              <Button
-                disabled={busy}
-                onClick={async () => {
-                  const selected = await app.pickFiles({
-                    directories: true,
-                    multiple: false,
-                    initial: destination,
-                  });
-                  if (selected[0]) setDestination(selected[0]);
-                }}
-              >
-                <FolderOpen size={14} />
-                {t("选择文件夹")}
-              </Button>
-            </div>
-            {downloads && directory && downloads !== directory && (
-              <div className="lan-shortcuts">
-                <Button
-                  disabled={busy || destination === directory}
-                  title={directory}
-                  onClick={() => setDestination(directory)}
+          <aside className="lan-side">
+            {selection.length ? (
+              <>
+                <h3>
+                  <Files size={18} />
+                  {t("已选择 {0} 项", selection.length)}
+                </h3>
+                <ul
+                  className="lan-list lan-selection"
+                  tabIndex={0}
+                  aria-label={t("共享文件")}
                 >
-                  {t("当前目录")}
-                </Button>
-                <Button
-                  disabled={busy || destination === downloads}
-                  title={downloads}
-                  onClick={() => setDestination(downloads)}
-                >
-                  {t("下载目录")}
-                </Button>
+                  {selection.map((path) => {
+                    const display = displayPath(path, app.boot.home);
+                    const name = basename(display);
+                    return (
+                      <li key={path}>
+                        <div>
+                          <strong title={name}>{name}</strong>
+                          <small title={path}>{display}</small>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p className="lan-archive">
+                  <Archive size={15} />
+                  {zipHint}
+                </p>
+              </>
+            ) : (
+              <div className="lan-intro">
+                <QrCode size={40} />
+                <h3>{t("同一网络，扫码互传")}</h3>
+                <p>{t("生成二维码后，随时添加共享文件")}</p>
               </div>
             )}
-          </Field>
-          <div className="lan-share-info">
-            <FolderOpen size={22} />
-            <div>
-              <h3>{t("生成二维码后，随时添加共享文件")}</h3>
-              <p className="muted">
-                {t(
-                  "先生成二维码，手机扫码等待；再在电脑上添加需要传输的文件，共享清单会自动同步。",
-                )}
+          </aside>
+          <div className="lan-main">
+            <h3>
+              <LockKeyhole size={17} />
+              {t("访问权限")}
+            </h3>
+            <Field
+              label={t("局域网地址")}
+              hint={t(
+                "优先选择当前 Wi-Fi 或有线网卡，其他设备需能访问此地址。",
+              )}
+            >
+              <div className="lan-network">
+                <Select
+                  value={bind || ""}
+                  disabled={busy || network.loading}
+                  onChange={(e) => setAddress(e.target.value)}
+                >
+                  <option value="" disabled>
+                    {t("选择可用网卡")}
+                  </option>
+                  {interfaces.map((item) => (
+                    <option value={item.address} key={item.address}>
+                      {item.address} · {item.name}
+                    </option>
+                  ))}
+                </Select>
+                <IconButton
+                  disabled={busy || network.loading}
+                  label={t("刷新网卡")}
+                  onClick={() => {
+                    setError("");
+                    void network.refresh();
+                  }}
+                >
+                  <RefreshCw
+                    size={15}
+                    className={network.loading ? "spin" : ""}
+                  />
+                </IconButton>
+              </div>
+            </Field>
+            {network.error ? (
+              <p role="alert" className="error-text">
+                {t(network.error)}
               </p>
-              <p className="muted">
-                {t(
-                  "手机只能下载你手动添加且仍在共享清单中的文件。你可以随时添加、移除或清空共享文件。",
-                )}
-              </p>
+            ) : (
+              !network.loading &&
+              !interfaces.length && (
+                <p className="inline-warning">
+                  {t("未发现可用的局域网地址，请先连接 Wi-Fi 或有线网络。")}
+                </p>
+              )
+            )}
+            <div className="lan-options">
+              <Field label={t("访问密码（可选）")}>
+                <div className="lan-password">
+                  <input
+                    name="lan-password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    maxLength={64}
+                    value={password}
+                    disabled={busy}
+                    placeholder={t("6 至 64 个字符")}
+                    aria-invalid={invalidPassword}
+                    aria-describedby={
+                      invalidPassword ? passwordError : undefined
+                    }
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <IconButton
+                    disabled={busy}
+                    label={t(showPassword ? "隐藏密码" : "显示密码")}
+                    onClick={() => setShowPassword(!showPassword)}
+                  >
+                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </IconButton>
+                </div>
+              </Field>
+              <Field label={t("有效期")}>
+                <Select
+                  value={minutes}
+                  disabled={busy}
+                  onChange={(e) => setMinutes(Number(e.target.value))}
+                >
+                  {[5, 15, 30, 60, 240, 1440].map((m) => (
+                    <option key={m} value={m}>
+                      {m < 60 ? t("{0} 分钟", m) : t("{0} 小时", m / 60)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
             </div>
+            {invalidPassword && (
+              <p role="alert" className="error-text" id={passwordError}>
+                {t("访问密码需为 6 至 64 个字符")}
+              </p>
+            )}
+            <label className="lan-upload">
+              <Inbox size={16} />
+              {t("允许浏览器上传文件")}
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={upload}
+                onChange={(e) => setUpload(e.target.checked)}
+              />
+            </label>
+            {upload && (
+              <Field label={t("接收位置")}>
+                <div className="archive-destination">
+                  <input
+                    name="receive-directory"
+                    value={destination}
+                    disabled={busy}
+                    onChange={(e) => setDestination(e.target.value)}
+                  />
+                  <Button
+                    disabled={busy}
+                    onClick={async () => {
+                      const selected = await app.pickFiles({
+                        directories: true,
+                        multiple: false,
+                        initial: destination,
+                      });
+                      if (selected[0]) setDestination(selected[0]);
+                    }}
+                  >
+                    <FolderOpen size={14} />
+                    {t("选择文件夹")}
+                  </Button>
+                </div>
+                {downloads && directory && downloads !== directory && (
+                  <div className="lan-shortcuts">
+                    <Button
+                      disabled={busy || destination === directory}
+                      title={directory}
+                      onClick={() => setDestination(directory)}
+                    >
+                      {t("当前目录")}
+                    </Button>
+                    <Button
+                      disabled={busy || destination === downloads}
+                      title={downloads}
+                      onClick={() => setDestination(downloads)}
+                    >
+                      {t("下载目录")}
+                    </Button>
+                  </div>
+                )}
+              </Field>
+            )}
           </div>
         </>
       )}
-      {error && (
-        <p role="alert" className="error-text">
-          {error}
+    </Modal>
+  );
+}
+
+function TransferHistory({
+  transfers,
+  running,
+}: {
+  transfers: Transfer[];
+  running: boolean;
+}) {
+  return (
+    <section>
+      <h3>
+        {t("传输记录")}
+        {!!transfers.length && ` (${transfers.length})`}
+      </h3>
+      {transfers.length ? (
+        <ul
+          className="lan-list"
+          tabIndex={0}
+          aria-label={t("传输记录")}
+          aria-live="polite"
+        >
+          {transfers
+            .slice()
+            .reverse()
+            .map((transfer) => (
+              <li key={transfer.id} data-status={transfer.status}>
+                {transfer.direction === "upload" ? (
+                  <ArrowDownToLine size={17} aria-label={t("上传文件")} />
+                ) : (
+                  <ArrowUpFromLine size={17} aria-label={t("下载")} />
+                )}
+                <div>
+                  <strong title={transfer.name}>{transfer.name}</strong>
+                  <small>
+                    {(transfer.error && t(transfer.error)) ||
+                      `${formatBytes(transfer.bytes)} / ${formatBytes(transfer.total)}`}
+                  </small>
+                  {running && transfer.status === "running" && (
+                    <progress
+                      aria-label={transfer.name}
+                      value={transfer.bytes}
+                      max={transfer.total || 1}
+                    />
+                  )}
+                </div>
+                <span>
+                  {t(
+                    {
+                      running: running ? "进行中" : "传输已停止或到期",
+                      done: "已完成",
+                      failed: "失败",
+                      cancelled: "已取消",
+                    }[transfer.status],
+                  )}
+                </span>
+              </li>
+            ))}
+        </ul>
+      ) : (
+        <p className="lan-empty">
+          <History size={18} />
+          {t("暂无传输记录")}
         </p>
       )}
-    </Modal>
+    </section>
   );
 }

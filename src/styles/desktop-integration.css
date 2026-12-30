@@ -1,0 +1,18 @@
+.desktop-integration .setting-row > svg {
+  color: var(--pref-ink);
+}
+.desktop-integration .badge {
+  font-size: 11px;
+  gap: 4px;
+  padding: 4px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.desktop-integration .badge[data-active="true"] {
+  color: var(--pref-ink);
+  background: var(--selected);
+}
+.desktop-integration .inline-warning {
+  margin: 12px 18px 0;
+  overflow-wrap: anywhere;
+}

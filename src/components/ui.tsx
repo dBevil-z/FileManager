@@ -96,7 +96,7 @@ export function ErrorState({
     <div className="error-state">
       <AlertCircle size={22} />
       <strong>{t("无法完成操作")}</strong>
-      <p>{error}</p>
+      <p>{t(error)}</p>
       {retry && <Button onClick={retry}>{t("重新尝试")}</Button>}
     </div>
   );
@@ -105,7 +105,10 @@ export function Modal({
   title,
   children,
   onClose,
+  onEscape = onClose,
   wide = false,
+  defaultExpanded = false,
+  onExpandedChange,
   icon,
   footer,
   className,
@@ -113,16 +116,23 @@ export function Modal({
   title: string;
   children: ReactNode;
   onClose: () => void;
+  onEscape?: () => void;
   wide?: boolean;
+  defaultExpanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   icon?: ReactNode;
   footer?: ReactNode;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  function toggleExpanded() {
+    setExpanded(!expanded);
+    onExpandedChange?.(!expanded);
+  }
   const [previous] = useState(() => document.activeElement);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const closeRef = useRef(onEscape);
+  closeRef.current = onEscape;
   useEffect(() => {
     const dialog = ref.current!;
     const top = () =>
@@ -199,17 +209,14 @@ export function Modal({
           <span className="dialog-mark" aria-hidden="true">
             {icon ?? <PanelsTopLeft size={16} />}
           </span>
-          <h2
-            title={title}
-            onDoubleClick={wide ? () => setExpanded((v) => !v) : undefined}
-          >
+          <h2 title={title} onDoubleClick={wide ? toggleExpanded : undefined}>
             {title}
           </h2>
           {wide && (
             <IconButton
               label={t(expanded ? "还原窗口大小" : "展开对话框")}
               aria-pressed={expanded}
-              onClick={() => setExpanded((v) => !v)}
+              onClick={toggleExpanded}
             >
               {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
             </IconButton>

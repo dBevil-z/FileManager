@@ -289,10 +289,7 @@ export function Shelf({
             </IconButton>
             <IconButton
               label={t("加入扫码共享")}
-              disabled={
-                sharing ||
-                selection.some((entry) => entry.is_dir || entry.is_symlink)
-              }
+              disabled={sharing || selection.some((entry) => entry.is_symlink)}
               onClick={() => void shareSelection()}
             >
               <QrCode size={15} />

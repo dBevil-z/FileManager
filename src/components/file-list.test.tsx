@@ -5,6 +5,7 @@ import { FileBrowser } from "./FileBrowser";
 import { request } from "../api";
 import { ViewMemory } from "../lib/view-memory";
 import {
+  appContext,
   button,
   click,
   installViewDOM,
@@ -177,3 +178,66 @@ it.each(["列表视图", "分栏视图"])(
     }
   },
 );
+
+it("passes the clicked folder to LAN sharing without opening the folder", async () => {
+  const app = appContext();
+  const { container } = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />, app),
+  );
+  await click(
+    container.querySelector('[data-path="/files/Project"]'),
+    "contextmenu",
+  );
+  await click(button(container, "创建局域网分享链接…"));
+  expect(app.runPlugin).toHaveBeenCalledWith(
+    "official.lan-transfer",
+    [folder.path],
+    "/files",
+  );
+});
+
+it("renders configured metadata, sorts by disk usage and opens the field chooser from the heading", async () => {
+  const app = appContext();
+  app.settings = {
+    ...app.settings,
+    listFields: ["mode", "allocated", "links", "extension", "inode"],
+  };
+  vi.mocked(request).mockImplementation(async (op, args) => {
+    if (op !== "list_directory") return {};
+    const entries = [
+      {
+        ...small,
+        extension: "txt",
+        allocated: 4096,
+        mode: 420,
+        links: 1,
+        inode_text: "9007199254740993",
+      },
+      {
+        ...big,
+        extension: "log",
+        allocated: 8192,
+        mode: 384,
+        links: 2,
+        inode_text: "9007199254740992",
+      },
+    ];
+    return { path: args?.path, entries, total: 2, writable: true };
+  });
+  const { container } = await mount(
+    providers(new ViewMemory(), <FileBrowser {...props} />, app),
+  );
+  expect(container.querySelector(".file-mode")?.textContent).toBe("0644");
+  expect(container.querySelector(".file-extension")?.textContent).toBe("txt");
+  expect(container.querySelector(".file-links")?.textContent).toBe("1");
+  expect(container.querySelector(".sort-kind")).toBeNull();
+  expect(container.querySelector(".file-inode")?.textContent).toBe(
+    "9007199254740993",
+  );
+  await click(button(container, "Inode"));
+  expect(names(container)).toEqual([big.path, small.path]);
+  await click(button(container, "占用空间"));
+  expect(names(container)).toEqual([big.path, small.path]);
+  await click(container.querySelector(".list-heading"), "contextmenu");
+  expect(app.showModal).toHaveBeenCalledOnce();
+});

@@ -46,6 +46,10 @@ fn browser_clients_send_receive_keep_both_and_undo_received_files() {
     assert!(s["qr_svg"].as_str().unwrap().contains("<svg"));
     let http = client();
     let page = http.get(base).send().unwrap();
+    assert_eq!(page.headers()["referrer-policy"], "same-origin");
+    let policy = page.headers()["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("frame-src 'self'"));
+    assert!(policy.contains("frame-ancestors 'none'"));
     assert!(page.text().unwrap().contains("局域网传输"));
     assert_eq!(
         http.get(format!("{base}api/files"))
@@ -137,15 +141,21 @@ fn receiver_checks_names_origins_and_selected_file_identity() {
         .unwrap();
     fs::rename(&path, c.home_dir.join("original.txt")).unwrap();
     fs::write(&path, "replaced").unwrap();
+    let url = format!(
+        "{base}api/download/{}",
+        listing["files"][0]["id"].as_str().unwrap()
+    );
+    let r = http.get(&url).bearer_auth(token).send().unwrap();
+    assert_eq!(r.status(), 409);
     let r = http
-        .get(format!(
-            "{base}api/download/{}",
-            listing["files"][0]["id"].as_str().unwrap()
-        ))
-        .bearer_auth(token)
+        .post(url)
+        .body(format!("token={token}"))
         .send()
         .unwrap();
-    assert!(!r.status().is_success());
+    assert_eq!(r.status(), 409);
+    let policy = r.headers()["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("frame-ancestors 'self'"));
+    assert!(r.json::<Value>().unwrap()["error"].is_string());
     call(&c, "lan_stop", json!({"id":s["id"]}));
 }
 
@@ -313,4 +323,139 @@ fn closing_the_main_window_stops_all_sessions() {
             false
         );
     }
+}
+
+#[test]
+fn protected_link_hides_secret_and_checks_upload_permissions_and_expiration() {
+    let (_t, c) = setup();
+    let file = c.home_dir.join("report.txt");
+    fs::write(&file, "report").unwrap();
+    let args = json!({"plugin":"official.lan-transfer","bind":"127.0.0.1","paths":[file],
+        "minutes":5,"password":"123456","upload_enabled":false});
+    for (key, value) in [
+        ("minutes", json!(0)),
+        ("minutes", json!(1441)),
+        ("password", json!("short")),
+        ("upload_enabled", json!("no")),
+    ] {
+        let mut bad = args.clone();
+        bad[key] = value;
+        assert!(c.request(json!({"op":"lan_start","args":bad})).is_err());
+    }
+    let session = call(&c, "lan_start", args);
+    let base = session["url"].as_str().unwrap();
+    assert!(!base.contains('#') && !session.to_string().contains("123456"));
+    assert!((290000..=300000).contains(
+        &(session["expires_at"].as_i64().unwrap() - chrono::Utc::now().timestamp_millis())
+    ));
+    let http = client();
+    let unlock = |password: &str| {
+        http.post(format!("{base}api/unlock"))
+            .body(password.to_owned())
+            .send()
+            .unwrap()
+    };
+    assert_eq!(
+        http.get(format!("{base}api/files"))
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(unlock("wrong").status(), 403);
+    let auth: Value = unlock("123456").json().unwrap();
+    let token = auth["token"].as_str().unwrap();
+    let list: Value = http
+        .get(format!("{base}api/files"))
+        .bearer_auth(token)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(list["upload_enabled"], false);
+    let url = format!(
+        "{base}api/download/{}",
+        list["files"][0]["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        http.get(&url)
+            .query(&[("token", token)])
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        http.post(&url)
+            .body(format!("token={token}"))
+            .send()
+            .unwrap()
+            .text()
+            .unwrap(),
+        "report"
+    );
+    assert_eq!(
+        http.post(format!("{base}api/upload?name=test"))
+            .bearer_auth(token)
+            .body("no")
+            .send()
+            .unwrap()
+            .status(),
+        403
+    );
+    assert!(!c.home_dir.join("test").exists());
+    for _ in 0..3 {
+        assert_eq!(unlock("wrong").status(), 403);
+    }
+    assert_eq!(unlock("wrong").status(), 429);
+    call(&c, "lan_stop", json!({"id":session["id"]}));
+}
+
+#[test]
+fn folder_zip_only_contains_selected_visible_regular_files_and_empty_directories() {
+    use std::os::unix::fs::symlink;
+    let (_t, c) = setup();
+    let dir = c.home_dir.join("共享");
+    fs::create_dir_all(dir.join("sub/empty")).unwrap();
+    fs::write(dir.join("sub/a.txt"), "before").unwrap();
+    fs::write(dir.join(".hidden"), "secret").unwrap();
+    symlink(&c.home_dir, dir.join("link")).unwrap();
+    let session = start(&c, json!([dir]));
+    let (base, token) = session["url"].as_str().unwrap().split_once('#').unwrap();
+    let http = client();
+    let list: Value = http
+        .get(format!("{base}api/files"))
+        .bearer_auth(token)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let folder = &list["files"][0];
+    assert_eq!(folder["folder"], true);
+    assert_eq!(folder["size"], 6);
+    assert!(folder.get("path").is_none());
+    fs::write(dir.join("later"), "secret").unwrap();
+    let download = || {
+        http.get(format!(
+            "{base}api/download/{}",
+            folder["id"].as_str().unwrap()
+        ))
+        .bearer_auth(token)
+        .send()
+        .unwrap()
+    };
+    let response = download();
+    assert_eq!(response.status(), 200);
+    let bytes = response.bytes().unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    assert_eq!(zip.len(), 4);
+    assert!(zip.by_name("共享/sub/empty/").unwrap().is_dir());
+    assert_eq!(
+        std::io::read_to_string(zip.by_name("共享/sub/a.txt").unwrap()).unwrap(),
+        "before"
+    );
+    fs::rename(dir.join("sub"), dir.join("old")).unwrap();
+    symlink(dir.join("old"), dir.join("sub")).unwrap();
+    assert_eq!(download().status(), 409);
+    call(&c, "lan_stop", json!({"id":session["id"]}));
 }

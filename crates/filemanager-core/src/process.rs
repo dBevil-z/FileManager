@@ -9,22 +9,41 @@ use std::{
     time::{Duration, Instant},
 };
 pub const GRAPHICS_MARKER: &str = "FILEMANAGER_WEBKIT_OVERRIDE";
+pub const DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+pub const RUNTIME_MARKER: &str = "FILEMANAGER_RUNTIME_DEFAULTS";
+pub const RUNTIME_DEFAULTS: [(&str, &str); 3] = [
+    ("WEBKIT_SKIA_GPU_PAINTING_THREADS", "1"),
+    ("TOKIO_WORKER_THREADS", "4"),
+    ("JSC_useJIT", "false"),
+];
+
+pub fn runtime_overrides() -> impl Iterator<Item = &'static str> {
+    let managed = std::env::var(RUNTIME_MARKER).unwrap_or_default();
+    RUNTIME_DEFAULTS
+        .into_iter()
+        .map(|(key, _)| key)
+        .filter(move |key| managed.split(',').any(|k| k == *key))
+        .chain([RUNTIME_MARKER])
+}
 
 // Files, terminals and editors opened from FileManager should keep the desktop GPU.
 pub fn graphics_overrides() -> impl Iterator<Item = &'static str> {
-    let managed = std::env::var_os(GRAPHICS_MARKER).is_some();
+    let managed = std::env::var_os(GRAPHICS_MARKER);
     [
         GRAPHICS_MARKER,
         "WEBKIT_WEB_RENDER_DEVICE_FILE",
         "WEBKIT_DISABLE_COMPOSITING_MODE",
+        DMABUF,
     ]
     .into_iter()
-    .filter(move |_| managed)
+    .filter(move |key| {
+        managed.is_some() && (*key != DMABUF || managed.as_deref() == Some(OsStr::new(DMABUF)))
+    })
 }
 
 fn external(program: &str) -> Command {
     let mut cmd = Command::new(program);
-    for key in graphics_overrides() {
+    for key in graphics_overrides().chain(runtime_overrides()) {
         cmd.env_remove(key);
     }
     cmd

@@ -63,7 +63,7 @@ it("starts an explicitly configured session, shows its QR and stops it on close"
       memory,
       <LanTransfer
         plugin="official.lan-transfer"
-        selection={["/files/report.txt"]}
+        selection={[]}
         directory="/files"
         close={close}
       />,
@@ -86,6 +86,9 @@ it("starts an explicitly configured session, shows its QR and stops it on close"
     plugin: "official.lan-transfer",
     bind: "192.168.1.2",
     destination: "/received",
+    paths: [],
+    minutes: 30,
+    upload_enabled: true,
   });
   expect(ui.container.querySelector('img[alt="扫码连接传输"]')).not.toBeNull();
   expect(ui.container.textContent).toContain("192.168.1.2:1234");
@@ -158,7 +161,6 @@ it("lets the desktop add and remove shared files after QR creation without resta
   expect(pickFiles).toHaveBeenCalledWith({
     multiple: true,
     limit: 256,
-    filesOnly: true,
     initial: "/files",
   });
   expect(rpc).toHaveBeenCalledWith("lan_share", {
@@ -238,4 +240,142 @@ it("refreshes the local file list once when several phone uploads finish in one 
   );
   await click(button(container, "生成二维码"));
   expect(app.refreshAll).toHaveBeenCalledTimes(1);
+});
+
+it("starts the context selection read-only with an optional password and expiry", async () => {
+  const { container } = await mount(
+    providers(
+      memory,
+      <LanTransfer
+        plugin="official.lan-transfer"
+        directory="/files"
+        selection={["/files/project", "/files/report.txt"]}
+        close={vi.fn()}
+      />,
+    ),
+  );
+  expect(container.textContent).toContain("/files/project");
+  expect(container.querySelector('[name="receive-directory"]')).toBeNull();
+  const field = container.querySelector<HTMLInputElement>(
+    '[name="lan-password"]',
+  )!;
+  await input(field, "short");
+  expect(button(container, "创建分享链接").disabled).toBe(true);
+  await input(field, "123456");
+  await click(button(container, "创建分享链接"));
+  expect(rpc).toHaveBeenCalledWith("lan_start", {
+    plugin: "official.lan-transfer",
+    bind: "192.168.1.2",
+    upload_enabled: false,
+    minutes: 30,
+    password: "123456",
+    paths: ["/files/project", "/files/report.txt"],
+  });
+  expect(container.textContent).toContain("仅允许下载");
+  expect(container.textContent).not.toContain("123456");
+});
+
+it("masks a private link on screen, copies the full URL and clears password visibility when resetting", async () => {
+  const app = appContext();
+  const { container } = await mount(
+    providers(
+      memory,
+      <LanTransfer
+        plugin="official.lan-transfer"
+        directory="/files"
+        close={vi.fn()}
+      />,
+      app,
+    ),
+  );
+  const password = () =>
+    container.querySelector<HTMLInputElement>('[name="lan-password"]')!;
+  await click(button(container, "显示密码"));
+  expect(password().type).toBe("text");
+  await click(button(container, "生成二维码"));
+  expect(container.textContent).not.toContain("#secret");
+  await click(button(container, "复制完整链接"));
+  expect(app.saveText).toHaveBeenCalledWith("http://192.168.1.2:1234/#secret");
+  await click(button(container, "重新设置"));
+  expect(password().type).toBe("password");
+});
+
+it("recreates a link with the revised share list, keeping removed files private", async () => {
+  const original = rpc.getMockImplementation()!;
+  const first = "/files/private.txt";
+  const next = "/files/report.txt";
+  let paths = [first];
+  rpc.mockImplementation(async (op, args) => {
+    if (op === "lan_share") paths = args?.add as string[];
+    if (op === "lan_status" || op === "lan_share")
+      return {
+        active: true,
+        files: paths.map((path) => ({ id: path, name: path, path, size: 1 })),
+        transfers: [],
+      };
+    return original(op, args);
+  });
+  const { container } = await mount(
+    providers(
+      memory,
+      <LanTransfer
+        plugin="official.lan-transfer"
+        directory="/files"
+        selection={[first]}
+        close={vi.fn()}
+      />,
+      appContext({ pickFiles: async () => [next] }),
+    ),
+  );
+  await click(button(container, "创建分享链接"));
+  await click(button(container, "移除"));
+  await click(button(container, "添加文件"));
+  await click(button(container, "重新设置"));
+  expect(container.textContent).not.toContain(first);
+  expect(container.textContent).toContain(next);
+  await click(button(container, "创建分享链接"));
+  expect(
+    rpc.mock.calls.filter(([op]) => op === "lan_start").at(-1)?.[1],
+  ).toMatchObject({ paths: [next], upload_enabled: false });
+});
+
+it("hides inactive links and sharing controls but preserves the transfer history", async () => {
+  const original = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args) =>
+    op === "lan_status"
+      ? {
+          active: false,
+          files: [],
+          transfers: [
+            {
+              id: "1",
+              name: "received.txt",
+              direction: "upload",
+              bytes: 3,
+              total: 3,
+              status: "done",
+            },
+          ],
+        }
+      : original(op, args),
+  );
+  const { container } = await mount(
+    providers(
+      memory,
+      <LanTransfer
+        plugin="official.lan-transfer"
+        directory="/files"
+        close={vi.fn()}
+        minimize={vi.fn()}
+      />,
+    ),
+  );
+  await click(button(container, "生成二维码"));
+  expect(container.textContent).toContain("传输已停止或到期");
+  expect(container.textContent).toContain("received.txt");
+  expect(container.querySelector("img")).toBeNull();
+  expect(container.textContent).not.toMatch(
+    /复制完整链接|收起并继续分享|添加文件|192\.168/,
+  );
+  expect(button(container, "重新设置").disabled).toBe(false);
 });

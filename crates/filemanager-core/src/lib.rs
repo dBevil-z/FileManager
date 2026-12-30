@@ -4,6 +4,7 @@ mod batch_tools;
 pub mod catalog;
 pub mod checksums;
 pub mod clean;
+mod devices;
 mod directory_cache;
 pub use directory_cache::STALE as STALE_DIRECTORY;
 mod file_copy;
@@ -113,9 +114,13 @@ impl Core {
     pub fn request(&self, input: Value) -> Result<Value> {
         let op = str_arg(&input, "op")?;
         let args = input.get("args").cloned().unwrap_or_else(|| json!({}));
+        let submitted = input["lan_generation"]
+            .as_u64()
+            .unwrap_or_else(|| lan::generation(self));
         let mutating = matches!(
             op,
             "operate"
+                | "device_action"
                 | "lan_start"
                 | "batch_tools"
                 | "compare_apply"
@@ -148,12 +153,16 @@ impl Core {
         jobs::mark_running();
         match op {
             "lan_interfaces" => lan::interfaces(),
-            "lan_start" => lan::start(self, &args),
+            "lan_start" => lan::start(self, &args, submitted),
             "lan_active_session" => lan::active_session(self),
             "lan_status" => lan::status(self, &args),
             "lan_share" => lan::share(self, &args),
             "lan_stop" => lan::stop(self, &args),
             "lan_stop_all" => lan::stop_all(self),
+            "remote_cloud_start" => remote::cloud_auth::start(self, &args),
+            "remote_cloud_poll" => remote::cloud_auth::poll(self, &args),
+            "remote_cloud_cancel" => remote::cloud_auth::cancel(self, &args),
+            "remote_cloud_finish" => remote::cloud_auth::finish(self, &args),
             "remote_profiles" => remote::profiles(self),
             "remote_save" => remote::save(self, &args),
             "remote_remove" => remote::remove(self, &args),
@@ -210,7 +219,9 @@ impl Core {
             "markdown_image" => preview::markdown_image(self, &args),
             "resource_usage" => system::resources(),
             "system_info" => system::info(self, &args),
+            "mounts" if args["devices"] == true => devices::volumes(true),
             "mounts" => system::mounts(),
+            "device_action" => devices::action(&args),
             "git_status" => process::git(self, &args),
             "desktop_action" => process::desktop(self, &args),
             "clear_cache" => preview::clear_cache(self),

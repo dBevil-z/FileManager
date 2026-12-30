@@ -3,6 +3,7 @@ import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { UpdatePanel } from "./Updates";
 import { desktop } from "../api";
+import { setLanguage } from "../i18n";
 import {
   appContext,
   boot,
@@ -48,6 +49,24 @@ beforeEach(() => {
       } as any;
     return { ok: true } as any;
   });
+});
+
+it("translates native update errors without rewriting upstream diagnostics", async () => {
+  await setLanguage("ko");
+  try {
+    rpc.mockRejectedValueOnce("已有更新操作正在进行");
+    const ui = await mount(providers(new ViewMemory(), <UpdatePanel />));
+    expect(ui.container.querySelector('[role="alert"]')?.textContent).toBe(
+      "이미 업데이트가 진행 중입니다.",
+    );
+    rpc.mockRejectedValueOnce("HTTP 503 · release.json");
+    await click(ui.container.querySelector(".update-panel .button"));
+    expect(ui.container.querySelector('[role="alert"]')?.textContent).toBe(
+      "HTTP 503 · release.json",
+    );
+  } finally {
+    setLanguage("zh-CN");
+  }
 });
 
 it("checks on demand and shows the current version or a real newer release", async () => {

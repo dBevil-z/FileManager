@@ -215,6 +215,18 @@ pub async fn action(
     args: Value,
 ) -> Result<Value> {
     match action.as_str() {
+        "desktop_integration" if window.label() == "main" => {
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::integration::desktop_settings(&app, &args)
+            })
+            .await
+            .map_err(err)?
+        }
+        "chooser_request" | "chooser_ready" | "chooser_result"
+            if window.label().starts_with("chooser-") =>
+        {
+            crate::chooser::action(&window, &action, args)
+        }
         "manage_nas" if window.label() == "main" => {
             tauri::async_runtime::spawn_blocking(move || core.manage_nas(&args))
                 .await
@@ -249,7 +261,7 @@ pub async fn action(
                 let response = dialog.run();
                 let result = if response == gtk::ResponseType::Ok {
                     let context = gtk::gio::AppLaunchContext::new();
-                    for key in process::graphics_overrides() {
+                    for key in process::graphics_overrides().chain(process::runtime_overrides()) {
                         context.unsetenv(key);
                     }
                     dialog
@@ -709,10 +721,14 @@ pub fn refresh_tray(app: &tauri::AppHandle) -> Result<()> {
         return Ok(());
     };
     let menu = Menu::new(app).map_err(err)?;
+    let labels = crate::Labels::new(&*app.state::<NativeState>().settings.lock().map_err(err)?);
     let item =
         |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>).map_err(err);
-    menu.append(&item("open", "打开 FileManager")?)
-        .map_err(err)?;
+    menu.append(&item(
+        "open",
+        &labels.get("打开 {0}").replace("{0}", "FileManager"),
+    )?)
+    .map_err(err)?;
     menu.append(&item("shelf", "Drop Shelf")?).map_err(err)?;
     menu.append(&PredefinedMenuItem::separator(app).map_err(err)?)
         .map_err(err)?;
@@ -726,8 +742,11 @@ pub fn refresh_tray(app: &tauri::AppHandle) -> Result<()> {
             .enumerate()
         {
             let id = format!("place-{i}");
-            menu.append(&item(&id, p["name"].as_str().unwrap_or("文件夹"))?)
-                .map_err(err)?;
+            menu.append(&item(
+                &id,
+                labels.get(p["name"].as_str().unwrap_or("文件夹")),
+            )?)
+            .map_err(err)?;
             actions.insert(id, json!({"path":p["path"]}));
         }
     }
@@ -740,8 +759,11 @@ pub fn refresh_tray(app: &tauri::AppHandle) -> Result<()> {
             .enumerate()
         {
             let id = format!("workspace-{i}");
-            menu.append(&item(&id, w["name"].as_str().unwrap_or("工作空间"))?)
-                .map_err(err)?;
+            menu.append(&item(
+                &id,
+                w["name"].as_str().unwrap_or(labels.get("工作空间")),
+            )?)
+            .map_err(err)?;
             actions.insert(id, json!({"page":{"type":"workspace","id":w["id"]}}));
         }
     }
@@ -765,14 +787,14 @@ pub fn refresh_tray(app: &tauri::AppHandle) -> Result<()> {
             let id = format!("recent-{i}");
             menu.append(&item(
                 &id,
-                &format!(
-                    "最近：{}",
-                    e["name"]
+                &labels.get("最近：{0}").replace(
+                    "{0}",
+                    &e["name"]
                         .as_str()
-                        .unwrap_or("文件")
+                        .unwrap_or(labels.get("文件"))
                         .chars()
                         .take(32)
-                        .collect::<String>()
+                        .collect::<String>(),
                 ),
             )?)
             .map_err(err)?;
@@ -784,8 +806,9 @@ pub fn refresh_tray(app: &tauri::AppHandle) -> Result<()> {
     }
     menu.append(&PredefinedMenuItem::separator(app).map_err(err)?)
         .map_err(err)?;
-    menu.append(&item("settings", "设置…")?).map_err(err)?;
-    menu.append(&item("quit", "退出 FileManager")?)
+    menu.append(&item("settings", &format!("{}…", labels.get("设置")))?)
+        .map_err(err)?;
+    menu.append(&item("quit", labels.get("退出 FileManager"))?)
         .map_err(err)?;
     *app.state::<NativeState>()
         .tray_actions
@@ -891,6 +914,27 @@ fn read_file_clipboard(cb: &gtk::Clipboard) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn desktop_labels_follow_settings_and_preserve_unknown_text() {
+        for (language, settings) in [
+            ("zh-CN", "设置"),
+            ("en", "Settings"),
+            ("ru", "Настройки"),
+            ("ko", "설정"),
+            ("unknown", "设置"),
+        ] {
+            let labels = crate::Labels::new(&serde_json::json!({"language": language}));
+            assert_eq!(labels.get("设置"), settings);
+            assert_eq!(labels.get("AI Agents"), "AI Agents");
+            let recent = labels.get("最近：{0}").replace("{0}", "设计 {0}.pdf");
+            assert!(recent.contains("设计 {0}.pdf"));
+            if matches!(language, "en" | "ru" | "ko") {
+                assert_ne!(labels.get("退出 FileManager"), "退出 FileManager");
+                assert_ne!(labels.get("下载"), "下载");
+            }
+        }
+    }
+
     #[test]
     fn native_drag_advertises_only_the_requested_file_operation() {
         assert_eq!(super::drag_action(None).unwrap(), gdk::DragAction::COPY);

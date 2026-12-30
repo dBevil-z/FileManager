@@ -19,9 +19,44 @@ Open **Remote storage → Add connection** in the sidebar. Enter the server and 
 
 Search by name, address or protocol, pin connections or filter by read-only access and missing credentials. Choose a protocol to open its form. Use **All connections** to return from the browser or enter `filemanager remote` in KDE KRunner to open the list.
 
+- Choose icons, list or columns beside the filter, including on the MinIO and S3 bucket picker. The layout applies across remote connections. Switching views keeps the current folder and checked items. File icons use the same categories as local files without downloading remote thumbnails.
+- In columns, click a folder to open it on the right. Nearby parent folders stay on the left for quick navigation between siblings. Click a filename to preview it. In icons and columns, the ellipsis menu offers downloads and relative path copying.
 - Go to a folder relative to the starting folder, such as `projects/docs/`. Enter `/` to return to the start. Star a subfolder to add it to **Pinned folders**.
 - Each connection supports up to 12 pins per bucket. Pins stay separate when changing servers, accounts, shares or roots. Connection and folder pins use browsing memory and may be lost when it is disabled, reset or pruned.
 - Name and type filters and sorting apply to the loaded page and expanded child pages. Copying relative paths and downloading selected items includes checks from other pages and hidden results. Clear the selection before picking only visible items.
+
+## Connect Aliyun Drive through local CloudDrive2
+
+New connections under **Remote storage → Aliyun Drive** use CloudDrive2 by default. You don't need an Aliyun Drive developer app.
+
+1. [Install and start CloudDrive2](https://www.clouddrive2.com/help) separately on this computer. Select **Open CloudDrive2** to visit the [local dashboard](http://127.0.0.1:19798/). To keep drive credentials on this computer only, turn off [cloud sync](https://www.clouddrive2.com/privacy) when signing in.
+2. Under **Cloud storage → Add cloud storage**, select **Aliyun Drive Open** and authorize your drive. In [WebDAV settings](https://www.clouddrive2.com/features), enable the DAV server, allow CloudDrive account access and disable anonymous access. Set the account root to Aliyun Drive to limit access to that drive.
+3. In FileManager, enter your CloudDrive2 email and password or dedicated WebDAV credentials. Keep your Aliyun Drive password private. Select **Sign in and save**. **Read-only connection** is on by default. To upload, check that the server permits writes, then clear this option.
+
+The preset uses a fixed address, `http://127.0.0.1:19798/dav`. For a custom port or path, select **Cloud drive (WebDAV) → Other WebDAV service** and enter the full URL.
+
+## Sign in directly to Aliyun Drive or Baidu Netdisk
+
+Under **Remote storage**, choose **Aliyun Drive → Direct developer app connection** or **Baidu Netdisk**. Both options use the provider APIs directly without CloudDrive2 or OpenList.
+
+1. Provide credentials for an approved application with QR authorization and file access. FileManager ships without shared client secrets. Do not enter a personal cloud password.
+   - [Aliyun Drive developer portal](https://www.alipan.com/developer) provides a Client ID and Client Secret. This build uses confidential-client QR authorization, requests `user:base` and `file:all:read`, and opens the default drive.
+   - The [Baidu Netdisk developer portal](https://pan.baidu.com/union) provides an App Key and Secret Key. Below the sign-in form, the official guides cover [app creation](https://pan.baidu.com/union/doc/使用入门/创建应用/), [QR authorization](https://pan.baidu.com/union/doc/使用入门/接入授权/设备码模式授权/) and [folder permissions](https://pan.baidu.com/union/doc/使用入门/接入授权/目录授权/). FileManager requests `basic,netdisk`. Access depends on the application and the account grant.
+2. Generate the QR code, scan it with the provider’s mobile app and check the app name and requested permissions before approving. Once FileManager can read the root, select **Sign in and save**.
+3. Direct connections support browsing, previews and downloads. The database stores the label and app ID. App secrets and tokens stay in memory unless you opt into the system keyring. FileManager attempts to refresh expiring tokens. Edit the connection to authorize again if needed.
+4. Removing a connection deletes local configuration and saved credentials. Revoke the grant separately in the provider’s account settings.
+
+Provider limits may apply to access, download speed and traffic. Existing WebDAV connections remain available for uploads.
+
+## Connect a cloud drive with WebDAV
+
+Choose **Remote storage → Cloud drive (WebDAV)**. Enter the full HTTPS URL including the service path. Keep credentials in their separate fields. A local gateway can also use `http://127.0.0.1:port/dav/`. **Sign in and save** checks the starting folder first. Consider a read-only connection for your first test.
+
+- **Aliyun Drive and Baidu Netdisk**. Authorize [Aliyun Drive Open](https://doc.oplist.org/guide/drivers/aliyundrive_open) or [Baidu Netdisk](https://doc.oplist.org/guide/drivers/baidu) in your own OpenList instance. Enable [WebDAV read access](https://doc.oplist.org/guide/advanced/webdav) for a dedicated user and select the [local proxy WebDAV policy](https://doc.oplist.org/guide/drivers/common) on the storage. Enter the gateway address, such as `https://cloud.example.com/dav/`, and gateway credentials. Set the mount name in **Advanced settings → Starting folder** to open that drive directly. Keep cloud credentials and OAuth tokens out of FileManager. The gateway is separate software. Alibaba Cloud OSS has its own object storage connection.
+- **Nutstore**. The preset fills in `https://dav.jianguoyun.com/dav`. Use your account and an [app password](https://help.jianguoyun.com/?p=2064) generated in Security options.
+- **Nextcloud and other WebDAV services**. Paste the full URL and use the app password provided by your service. For [Nextcloud](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html), an example is `https://cloud.example.com/remote.php/dav/files/username/`.
+
+The client uses Basic authentication and blocks redirects. Directory pages come from one `PROPFIND` response, capped at 8 MiB. The service may impose its own item limits. Previews and downloads require file size metadata. Grant create, upload and rename permissions for uploads. FileManager stages the file in the destination folder, checks its size, then uses `MOVE` with `Overwrite: F`. Avoid concurrent writes to the same path if your gateway ignores this condition. Interruptions or missing strong ETags can leave `.filemanager-*` temporary files. Manage deletions in your cloud service to avoid recursive WebDAV directory deletion.
 
 ## Connect a NAS over SMB
 
@@ -78,11 +113,11 @@ Select **MinIO**. Use **Advanced settings** to set a bucket, region, starting fo
 
 The sign-in form verifies credentials before saving. Passwords follow the existing session/keyring choice. Enumeration uses S3 ListBuckets and server continuation tokens, bounded to 100,000 buckets and 4 MiB per XML response; connect directly to a bucket if those limits are exceeded. OSS still requires a named bucket and region. Bucket creation/deletion is outside this version.
 
-The endpoint contains only the scheme, host, and optional port. The starting folder is a bucket prefix for object stores. For SFTP and FTP/FTPS, leave it blank for the login directory or use an absolute path, including `/` for the server root. Enforce access restrictions through server permissions or bucket policies.
+Except for WebDAV, the endpoint contains only the scheme, host, and optional port. The starting folder is a bucket prefix for object stores. For SFTP and FTP/FTPS, leave it blank for the login directory or use an absolute path, including `/` for the server root. Enforce access restrictions through server permissions or bucket policies.
 
 Changing a previously filled endpoint, share, username or private key path clears draft passwords, passphrases and tokens. SQLite stores connection settings. Passwords, secret keys, tokens, and private key passphrases stay in memory unless you select **Remember credentials in the system keyring**. That option uses Linux Secret Service; without a working keyring, use the connection for the current run. HTTPS and FTPS use the system CA store.
 
-The Rust core manages connection state and protocol adapters. It uses OpenDAL for S3/OSS, a built-in SMB client for NAS shares, a dedicated SSH adapter for SFTP, and a dedicated FTP adapter for FTP/FTPS. The UI uses the existing Tauri interface and the job queue for transfers and cancellation. This feature runs inside the desktop app, with no separately deployed service or changes to the QuickJS plugin permission model. A separate service would make sense if shared connections, multiple users, or an independent API become requirements.
+The Rust core manages connection state and protocol adapters. It uses OpenDAL for S3/OSS, a built-in SMB client for NAS shares, a dedicated SSH adapter for SFTP, and a dedicated FTP adapter for FTP/FTPS. The UI uses the existing Tauri interface and the job queue for transfers and cancellation. The built-in WebDAV client requires a separate gateway for services lacking WebDAV support. QuickJS plugin permissions are unchanged. A separate service would make sense if shared connections, multiple users, or an independent API become requirements.
 
 Object uploads support up to 80,000 MiB (10,000 parts of 8 MiB each). It uses existing buckets and UTF-8 names. Downloads are staged locally and only published after the expected size is received; existing local names are preserved. Uploads check for existing names and use conditional writes or non-overwriting rename where supported. FTP lacks a portable conditional rename, and versioned OSS buckets ignore the no-overwrite condition ([PutObject](https://www.alibabacloud.com/help/en/oss/developer-reference/putobject), [CompleteMultipartUpload](https://www.alibabacloud.com/help/en/oss/developer-reference/completemultipartupload)). Avoid concurrent writes to the same path in those cases. Automatic sync execution, overwrite mirrors, resuming, implicit FTPS, and filesystem mounts are outside this version.
 

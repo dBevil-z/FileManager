@@ -1,5 +1,7 @@
-import { t, setLanguage, useLanguage } from "./i18n";
+import { getLocale, t, setLanguage, useLanguage } from "./i18n";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useReducer,
   useLayoutEffect,
@@ -35,6 +37,7 @@ import {
   Command,
   FileText,
   GitBranch,
+  Wifi,
   Activity,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -55,12 +58,17 @@ import {
   type Revision,
   type Settings,
 } from "./types";
-import { basename, isFolder, normalizePath, displayPath } from "./lib/files";
-import { PlacesPage } from "./features/Places";
+import {
+  basename,
+  isFolder,
+  normalizePath,
+  displayPath,
+  undoMessage,
+  type UndoResult,
+} from "./lib/files";
 import { QuickSwitcher } from "./components/QuickSwitcher";
 import { Sidebar } from "./components/Sidebar";
 import { FileBrowser, command } from "./components/FileBrowser";
-import { PreviewPane, Peek } from "./components/PreviewPane";
 import { FilePicker } from "./components/FilePicker";
 import {
   Button,
@@ -75,28 +83,19 @@ import { ArchiveDialog, canExtract } from "./components/ArchiveDialog";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { Workspaces, WorkspaceEditor } from "./features/Workspaces";
 import { Bookmarks, BookmarkEditor } from "./features/Bookmarks";
-import { Clean } from "./features/Clean";
-import { Packages } from "./features/Packages";
-import { TrashPage } from "./features/Trash";
-import { SystemPage } from "./features/System";
-import { Agents } from "./features/Agents";
-import { SettingsPage } from "./features/Settings";
-import { MarkdownEditor } from "./features/Markdown";
 import { Shelf } from "./features/Shelf";
 import { keyString, shortcutDefaults } from "./lib/shortcuts";
 import {
   PluginsPage,
+  InstallReview,
+  type PluginManifest,
   PluginRunner,
   type PluginCatalog,
 } from "./features/Plugins";
 import { GitChanges, type Repository } from "./components/GitChanges";
 import { TaskCenter, TaskRow, undoOperation } from "./features/TaskCenter";
 import { DirectoryCompare } from "./features/DirectoryCompare";
-import { AdvancedSearch } from "./features/AdvancedSearch";
-import { Checksums } from "./features/Checksums";
 import { StartupUpdatePrompt } from "./features/Updates";
-import { AboutPage } from "./features/About";
-import { RemoteStoragePage } from "./features/RemoteStorage";
 import { LanTransfer } from "./features/LanTransfer";
 import { tabsReducer, restoreTabs } from "./lib/tabs";
 import { clearPreviewCache } from "./lib/previews";
@@ -116,6 +115,7 @@ import {
   persistentPage,
   rememberMenu,
   resumeMenu,
+  withinFolder,
 } from "./lib/view-memory";
 import {
   ViewMemoryContext,
@@ -135,9 +135,69 @@ import {
   type RecentVisit,
 } from "./lib/search-history";
 
+const SystemPicker = lazy(() => import("./components/SystemPicker"));
+const Clean = lazy(() =>
+  import("./features/Clean").then((m) => ({ default: m.Clean })),
+);
+const Packages = lazy(() =>
+  import("./features/Packages").then((m) => ({ default: m.Packages })),
+);
+const TrashPage = lazy(() =>
+  import("./features/Trash").then((m) => ({ default: m.TrashPage })),
+);
+const SystemPage = lazy(() =>
+  import("./features/System").then((m) => ({ default: m.SystemPage })),
+);
+const Agents = lazy(() =>
+  import("./features/Agents").then((m) => ({ default: m.Agents })),
+);
+const SettingsPage = lazy(() =>
+  import("./features/Settings").then((m) => ({ default: m.SettingsPage })),
+);
+const MarkdownEditor = lazy(() =>
+  import("./features/Markdown").then((m) => ({ default: m.MarkdownEditor })),
+);
+const AdvancedSearch = lazy(() =>
+  import("./features/AdvancedSearch").then((m) => ({
+    default: m.AdvancedSearch,
+  })),
+);
+const Checksums = lazy(() =>
+  import("./features/Checksums").then((m) => ({ default: m.Checksums })),
+);
+const AboutPage = lazy(() =>
+  import("./features/About").then((m) => ({ default: m.AboutPage })),
+);
+const RemoteStoragePage = lazy(() =>
+  import("./features/RemoteStorage").then((m) => ({
+    default: m.RemoteStoragePage,
+  })),
+);
+const PlacesPage = lazy(() =>
+  import("./features/Places").then((m) => ({ default: m.PlacesPage })),
+);
+const PreviewPane = lazy(() =>
+  import("./components/PreviewPane").then((m) => ({ default: m.PreviewPane })),
+);
+const Peek = lazy(() =>
+  import("./components/PreviewPane").then((m) => ({ default: m.Peek })),
+);
+const FileProperties = lazy(() =>
+  import("./components/PreviewPane").then((m) => ({
+    default: m.FileProperties,
+  })),
+);
+
 export default function App() {
   useLanguage();
-  const boot = useAsync(() => request<Bootstrap>("bootstrap"), []);
+  const boot = useAsync(async (signal) => {
+    const data = await request<Bootstrap>("bootstrap");
+    if (!signal.aborted)
+      await setLanguage(
+        data.settings.data?.language ?? defaultSettings.language,
+      );
+    return data;
+  }, []);
   if (boot.error)
     return (
       <div className="app-start">
@@ -173,8 +233,9 @@ function DesktopSession({ boot }: { boot: Bootstrap }) {
 type HistoryLocation = { page: Page; menu: Page };
 function Desktop({ boot }: { boot: Bootstrap }) {
   const memory = useViewMemory();
-  const standalone =
-    new URLSearchParams(location.search).get("window") === "shelf";
+  const windowKind = new URLSearchParams(location.search).get("window");
+  const chooser = windowKind === "chooser";
+  const standalone = chooser || windowKind === "shelf";
   let initialPage: Page =
     boot.settings.data?.rememberNavigation !== false &&
     isPage(boot.session.data?.page)
@@ -244,6 +305,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       ?.closest<HTMLElement>(".folder-tab");
   }
   const tabsRef = useRef<HTMLDivElement>(null);
+  const pendingItems = useRef(new Map<string, string[]>());
   const closeTabMenu = useCallback(() => setTabMenu(null), []);
   useLayoutEffect(() => {
     const selected = tabsRef.current?.querySelector<HTMLElement>(
@@ -254,9 +316,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const activateTab = (id: string) => {
     const tab = folderTabs.items.find((t) => t.id === id);
     if (tab)
-      navigate({ type: "folder", path: tab.path }, undefined, undefined, () => {
-        tabAction({ type: "activate", id });
-      });
+      navigate(
+        { type: "folder", path: tab.path },
+        pendingItems.current.get(tab.path),
+        undefined,
+        () => {
+          pendingItems.current.delete(tab.path);
+          tabAction({ type: "activate", id });
+        },
+      );
   };
   const openTab = (path: string, duplicate = false) => {
     path = normalizePath(path, boot.home);
@@ -343,7 +411,9 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     ...boot.settings.data,
     repositoryUrl: migrateRepositoryUrl(boot.settings.data?.repositoryUrl),
   });
-  useEffect(() => setLanguage(settings.language), [settings.language]);
+  useLayoutEffect(() => {
+    void setLanguage(settings.language);
+  }, [settings.language]);
   const settingsRef = useRef(settings);
   const settingsRevision = useRef(boot.settings.revision);
   const settingsQueue = useRef(Promise.resolve());
@@ -397,8 +467,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       );
     }
   }, [settings.rememberRecentFolders]);
+  const [lan, setLan] = useState<{
+    plugin: string;
+    directory: string;
+    selection: string[];
+  } | null>(null);
+  const [lanHidden, setLanHidden] = useState(false);
   const [modal, setModal] = useState<ReactNode>(null);
   const [auxModal, setAuxModal] = useState<ReactNode>(null);
+  const [properties, setProperties] = useState<string[]>([]);
   const [toast, setToast] = useState<{
     message: string;
     error?: boolean;
@@ -448,7 +525,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const [shelf, setShelf] = useState(false);
   const [localShelfShortcut, setLocalShelfShortcut] = useState(!native);
   useEffect(() => {
-    if (!native) return;
+    if (!native || chooser) return;
     let active = true;
     void desktop<boolean>("shelf_shortcut_local")
       .then((local) => {
@@ -494,7 +571,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     };
   }, [showJobs]);
   const notify = useCallback(
-    (message: string, error = false) => setToast({ message, error }),
+    (message: string, error = false) =>
+      setToast({ message: error ? t(message) : message, error }),
     [],
   );
   const refreshAll = useCallback(() => {
@@ -505,13 +583,14 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const [reveal, setReveal] = useState<{
     right?: boolean;
     path: string;
+    items?: string[];
     parent: string;
     at: number;
   } | null>(null);
   const navigate = useCallback(
     (
       next: Page,
-      revealPath?: string,
+      revealPath?: string | string[],
       forcedMenu?: Page,
       onNavigate?: () => void,
     ) => {
@@ -546,9 +625,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         setPage(next);
         setFuture([]);
         setSelection([]);
+        const items = Array.isArray(revealPath) ? revealPath : undefined;
+        const target = typeof revealPath === "string" ? revealPath : items?.[0];
         setReveal(
-          next.type === "folder" && revealPath
-            ? { path: revealPath, parent: next.path, at: Date.now() }
+          next.type === "folder" && target
+            ? { path: target, items, parent: next.path, at: Date.now() }
             : null,
         );
       };
@@ -920,6 +1001,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     searchHistory,
   ]);
   useEffect(() => {
+    if (chooser) return;
     let polling = false;
     const poll = async () => {
       if (document.hidden || polling) return;
@@ -982,7 +1064,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     setShowGit(false);
   }, [page, activeFolder]);
   useEffect(() => {
-    if (page.type !== "folder") return;
+    if (chooser || page.type !== "folder") return;
     let alive = true;
     const path = activePane === 1 && dual ? rightPath : page.path;
     const refreshGit = () =>
@@ -1008,6 +1090,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     };
   }, [page, refresh, activePane, rightPath, dual]);
   useEffect(() => {
+    if (chooser) return;
     const k = (e: KeyboardEvent) => {
       if (e.isComposing || e.defaultPrevented) return;
       if (
@@ -1098,19 +1181,14 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         if (action === "search") setSwitcher((v) => !v);
         else if (action === "dual") setDual((v) => !v);
         else if (action === "undo" && page.type !== "folder") {
-          void request<{ conflicts: string[] }>("undo")
+          void request<UndoResult>("undo")
             .then(async (result) => {
               const latest = await request<Revision<Catalog>>("catalog_get");
               catalogRef.current = { ...emptyCatalog, ...latest.data };
               catalogRevision.current = latest.revision;
               setCatalog(catalogRef.current);
               refreshAll();
-              notify(
-                result.conflicts.length
-                  ? result.conflicts.join("；")
-                  : t("已撤销"),
-                !!result.conflicts.length,
-              );
+              notify(undoMessage(result), !!result.conflicts.length);
             })
             .catch((e) => notify(errorText(e), true));
         } else command(action);
@@ -1125,7 +1203,13 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         else setShelf((value) => !value);
         return;
       }
-      if (page.type === "folder" && dual && e.key === "Tab" && !modal) {
+      if (
+        page.type === "folder" &&
+        dual &&
+        e.key === "Tab" &&
+        !modal &&
+        (!lan || lanHidden)
+      ) {
         e.preventDefault();
         setActivePane((v) => 1 - v);
       }
@@ -1148,6 +1232,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     page,
     dual,
     modal,
+    lan,
+    lanHidden,
     selection,
     activePane,
     rightPath,
@@ -1158,7 +1244,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     folderTabs,
   ]);
   useEffect(() => {
-    if (!native) return;
+    if (!native || chooser) return;
     let alive = true;
     const unlisten: (() => void)[] = [];
     const reload = async () => {
@@ -1185,7 +1271,27 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     };
     const route = async (value: any) => {
       if (!value || standalone) return;
-      if (value.path && value.select) {
+      if (value.properties) {
+        setProperties(value.properties);
+      } else if (value.folders?.length) {
+        const [first, ...others]: { path: string; items: string[] }[] =
+          value.folders;
+        navigate(
+          { type: "folder", path: first.path },
+          first.items,
+          undefined,
+          () => {
+            tabAction({ type: "navigate", path: first.path });
+            pendingItems.current.clear();
+            for (const { path, items } of others) {
+              tabAction({ type: "open", path, id: crypto.randomUUID() });
+              if (items.length) pendingItems.current.set(path, items);
+            }
+            if (others.length)
+              tabAction({ type: "navigate", path: first.path });
+          },
+        );
+      } else if (value.path && value.select) {
         setActivePane(0);
         navigate({ type: "folder", path: value.path }, value.select);
       } else if (value.path) {
@@ -1244,7 +1350,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
       if (!standalone && alive) {
         await route(await desktop("initial_route"));
         const warnings = await desktop<string[]>("startup_warnings");
-        if (warnings.length && alive) notify(warnings.join("；"), true);
+        if (warnings.length && alive)
+          notify(warnings.map((warning) => t(warning)).join(" · "), true);
       }
     })().catch((e) => notify(errorText(e), true));
     return () => {
@@ -1330,6 +1437,12 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     page,
     activeMenu,
     switchMenu,
+    volumeUnmounted: (root) => {
+      const current = pageRef.current;
+      if (current.type === "folder" && withinFolder(current.path, root))
+        switchMenu({ type: "places" });
+      setRightPath((path) => (withinFolder(path, root) ? boot.home : path));
+    },
     resetViewMemory: () => {
       memory.clear();
       notify(t("已重置浏览位置，下次进入菜单时生效"));
@@ -1397,31 +1510,57 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     jobs,
     runPlugin: (id, selected, directory) => {
       const plugin = pluginCatalog.data?.plugins.find(
-        (p) => p.manifest.id === id && p.enabled,
+        (p) => p.manifest.id === id,
       );
-      if (!plugin) {
-        notify(t("插件未安装或已停用"), true);
+      if (plugin?.manifest.host_tool === "lan-transfer") {
+        const open = () => {
+          if (lan && selected?.length)
+            notify(t("请先停止当前分享，再创建新链接。"), true);
+          setLanHidden(false);
+          setLan(
+            (current) =>
+              current ?? {
+                plugin: id,
+                directory:
+                  directory ||
+                  (page.type === "folder" && activePane === 1 && dual
+                    ? rightPath
+                    : lastFolder.current),
+                selection: selected ?? [],
+              },
+          );
+        };
+        if (plugin.enabled) open();
+        else if (!plugin.installed && plugin.official) {
+          const source = { builtin: id };
+          void request<{
+            manifest: PluginManifest;
+            sha256: string;
+            script_bytes: number;
+          }>("plugin_inspect", source)
+            .then((info) =>
+              setModal(
+                <InstallReview
+                  info={info}
+                  source={source}
+                  close={() => setModal(null)}
+                  done={() => {
+                    setModal(null);
+                    refreshAll();
+                    open();
+                  }}
+                />,
+              ),
+            )
+            .catch((e) => notify(errorText(e), true));
+        } else {
+          notify(t("插件未安装或已停用"), true);
+          switchMenu({ type: "plugins" });
+        }
         return;
       }
-      if (plugin.manifest.host_tool === "lan-transfer") {
-        setModal(
-          <LanTransfer
-            plugin={id}
-            directory={
-              directory ||
-              (page.type === "folder" && activePane === 1 && dual
-                ? rightPath
-                : lastFolder.current)
-            }
-            selection={
-              selected ||
-              (page.type === "folder"
-                ? selection.map((entry) => entry.path)
-                : [])
-            }
-            close={() => setModal(null)}
-          />,
-        );
+      if (!plugin?.enabled) {
+        notify(t("插件未安装或已停用"), true);
         return;
       }
       setModal(
@@ -1542,10 +1681,16 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const running = jobs.filter(
     (j) => j.status === "running" || j.status === "queued",
   );
-  if (new URLSearchParams(location.search).get("window") === "shelf")
+  if (standalone)
     return (
       <AppContext.Provider value={context}>
-        <Shelf close={() => void getCurrentWindow().hide()} standalone />
+        {chooser ? (
+          <Suspense fallback={<Loading />}>
+            <SystemPicker />
+          </Suspense>
+        ) : (
+          <Shelf close={() => void getCurrentWindow().hide()} standalone />
+        )}
         {modal}
         {auxModal}
         {toast && (
@@ -1679,7 +1824,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 <b>{git.count}</b>
               </button>
             )}
-            {page.type !== "folder" && <div className="flex-1" />}
+            <div
+              className="window-drag-space"
+              data-tauri-drag-region
+              aria-hidden="true"
+            />
             {page.type === "folder" && (
               <>
                 <IconButton
@@ -1731,7 +1880,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               </>
             )}
             <IconButton
-              label="Drop Shelf (Ctrl Alt Space)"
+              label={`Drop Shelf (${settings.shelfShortcut})`}
               active={shelf}
               onClick={() => {
                 if (native) void desktop("shelf_toggle");
@@ -1744,11 +1893,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               label={t("撤销 (Ctrl Z)")}
               onClick={async () => {
                 try {
-                  const r = await request<{
-                    conflicts: string[];
-                    count: number;
-                    message?: string;
-                  }>("undo");
+                  const r = await request<UndoResult>("undo");
                   const c = await request<Revision<Catalog>>("catalog_get", {
                     namespace: "catalog",
                   });
@@ -1758,12 +1903,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                     setCatalog(catalogRef.current);
                   }
                   refreshAll();
-                  notify(
-                    r.conflicts.length
-                      ? r.conflicts.join("；")
-                      : r.message || t("已撤销 {0} 项", r.count),
-                    !!r.conflicts.length,
-                  );
+                  notify(undoMessage(r), !!r.conflicts.length);
                 } catch (e) {
                   notify(errorText(e), true);
                 }
@@ -2116,69 +2256,75 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                   )}
                 </div>
                 {preview && (
-                  <PreviewPane
-                    entry={selection[0]}
-                    selection={selection}
-                    folder={activeFolder}
-                    close={() => setPreview(false)}
-                  />
+                  <Suspense fallback={<Loading />}>
+                    <PreviewPane
+                      entry={selection[0]}
+                      selection={selection}
+                      folder={activeFolder}
+                      close={() => setPreview(false)}
+                    />
+                  </Suspense>
                 )}
               </>
-            ) : page.type === "search" ? (
-              <AdvancedSearch
-                key={pageKey(page)}
-                id={page.id}
-                initialQuery={page.query}
-                initialWorkspace={page.workspace}
-                initialFolder={page.folder}
-                folder={lastFolder.current}
-              />
-            ) : page.type === "places" || page.type === "favourites" ? (
-              <PlacesPage
-                key={page.type}
-                favourites={page.type === "favourites"}
-              />
-            ) : page.type === "tasks" ? (
-              <TaskCenter />
-            ) : page.type === "checksums" ? (
-              <Checksums />
-            ) : page.type === "workspace" ? (
-              <Workspaces id={page.id} />
-            ) : page.type === "bookmarks" ? (
-              <Bookmarks key={pageKey(page)} page={page} />
-            ) : page.type === "clean" ? (
-              <Clean
-                key={`${page.scope ?? ""}:${page.category ?? ""}`}
-                scope={page.scope}
-                initialCategory={page.category}
-              />
-            ) : page.type === "packages" ? (
-              <Packages />
-            ) : page.type === "plugins" ? (
-              <PluginsPage />
-            ) : page.type === "remote" ? (
-              <RemoteStoragePage key={remoteHome} />
-            ) : page.type === "about" ? (
-              <AboutPage />
-            ) : page.type === "agents" ? (
-              <Agents />
-            ) : page.type === "system" ? (
-              <SystemPage />
-            ) : page.type === "settings" ? (
-              <SettingsPage />
-            ) : page.type === "trash" ? (
-              <TrashPage />
             ) : (
-              <MarkdownEditor
-                key={page.path}
-                path={page.path}
-                back={
-                  page.from || {
-                    type: "folder",
-                    path: page.path.slice(0, page.path.lastIndexOf("/")),
-                  }
-                }
-              />
+              <Suspense key={page.type} fallback={<Loading />}>
+                {page.type === "search" ? (
+                  <AdvancedSearch
+                    key={pageKey(page)}
+                    id={page.id}
+                    initialQuery={page.query}
+                    initialWorkspace={page.workspace}
+                    initialFolder={page.folder}
+                    folder={lastFolder.current}
+                  />
+                ) : page.type === "places" || page.type === "favourites" ? (
+                  <PlacesPage
+                    key={page.type}
+                    favourites={page.type === "favourites"}
+                  />
+                ) : page.type === "tasks" ? (
+                  <TaskCenter />
+                ) : page.type === "checksums" ? (
+                  <Checksums />
+                ) : page.type === "workspace" ? (
+                  <Workspaces id={page.id} />
+                ) : page.type === "bookmarks" ? (
+                  <Bookmarks key={pageKey(page)} page={page} />
+                ) : page.type === "clean" ? (
+                  <Clean
+                    key={`${page.scope ?? ""}:${page.category ?? ""}`}
+                    scope={page.scope}
+                    initialCategory={page.category}
+                  />
+                ) : page.type === "packages" ? (
+                  <Packages />
+                ) : page.type === "plugins" ? (
+                  <PluginsPage />
+                ) : page.type === "remote" ? (
+                  <RemoteStoragePage key={remoteHome} />
+                ) : page.type === "about" ? (
+                  <AboutPage />
+                ) : page.type === "agents" ? (
+                  <Agents />
+                ) : page.type === "system" ? (
+                  <SystemPage />
+                ) : page.type === "settings" ? (
+                  <SettingsPage />
+                ) : page.type === "trash" ? (
+                  <TrashPage />
+                ) : (
+                  <MarkdownEditor
+                    key={page.path}
+                    path={page.path}
+                    back={
+                      page.from || {
+                        type: "folder",
+                        path: page.path.slice(0, page.path.lastIndexOf("/")),
+                      }
+                    }
+                  />
+                )}
+              </Suspense>
             )}
           </div>
           <footer className="app-status">
@@ -2186,6 +2332,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             <span>{t(page.type === "remote" ? "远程存储" : "本地文件")}</span>
             <span className="status-divider" />
             <span>FileManager {boot.version}</span>
+            {lan && lanHidden && (
+              <button
+                className="lan-resume"
+                onClick={() => setLanHidden(false)}
+              >
+                <Wifi size={13} />
+                {t("局域网传输")}
+              </button>
+            )}
             <div className="flex-1" />
             <button
               aria-expanded={showJobs}
@@ -2255,7 +2410,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             ) : (
               <p className="muted">{t("暂无后台任务")}</p>
             )}
-            {history.error && <p className="danger-text">{history.error}</p>}
+            {history.error && <p className="danger-text">{t(history.error)}</p>}
             {history.data?.items.some((item) =>
               ["running", "partial", "deferred"].includes(item.status),
             ) && (
@@ -2271,7 +2426,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                         {item.status === "running" &&
                           t("操作中断或仍在进行") + " · "}
                         {t(item.label)} ·{" "}
-                        {new Date(item.created).toLocaleString()}
+                        {new Date(item.created).toLocaleString(getLocale())}
                       </p>
                       <div>
                         <Button
@@ -2330,16 +2485,47 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           />
         )}
         <StartupUpdatePrompt
-          paused={!!(modal || auxModal || peek || switcher || shelf || showGit)}
+          paused={
+            !!(
+              modal ||
+              (lan && !lanHidden) ||
+              auxModal ||
+              peek ||
+              switcher ||
+              shelf ||
+              showGit
+            )
+          }
         />
+        {lan && (
+          <LanTransfer
+            {...lan}
+            minimized={lanHidden}
+            minimize={() => setLanHidden(true)}
+            close={() => {
+              setLan(null);
+              setLanHidden(false);
+            }}
+          />
+        )}
         {modal}
         {auxModal}
+        {properties.length > 0 && (
+          <Suspense fallback={<Loading />}>
+            <FileProperties
+              paths={properties}
+              close={() => setProperties([])}
+            />
+          </Suspense>
+        )}
         {peek && (
-          <Peek
-            {...peek}
-            close={() => setPeek(null)}
-            change={(entry) => setPeek((p) => p && { ...p, entry })}
-          />
+          <Suspense fallback={<Loading />}>
+            <Peek
+              {...peek}
+              close={() => setPeek(null)}
+              change={(entry) => setPeek((p) => p && { ...p, entry })}
+            />
+          </Suspense>
         )}
         {toast && (
           <div role="status" className={`toast ${toast.error ? "error" : ""}`}>

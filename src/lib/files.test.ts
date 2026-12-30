@@ -14,14 +14,16 @@ it.each([
   expect(normalizePath(path, "/home/demo")).toBe(expected);
 });
 
-it("uses one calendar day for all times today, including 12-hour locales", () => {
+it("uses one calendar day for all times today, including 12-hour locales", async () => {
   const time = new Date();
   try {
     for (const [language, today, file, group] of [
       ["en", "Today", "Images", "Images"],
+      ["ru", "Сегодня", "Изображения", "Изображения"],
+      ["ko", "오늘", "이미지", "이미지"],
       ["zh-CN", "今天", "图像", "图像"],
     ]) {
-      setLanguage(language);
+      await setLanguage(language);
       const early = time.setHours(2, 5, 0, 0) / 1000;
       const late = time.setHours(17, 32, 0, 0) / 1000;
       expect(shortDate(early, true)).toBe(today);

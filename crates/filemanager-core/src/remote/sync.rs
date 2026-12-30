@@ -129,7 +129,7 @@ pub(crate) fn preview(core: &Core, args: &Value) -> Result<Value> {
     if !matches!(direction, "upload" | "download") {
         return Err("传输方向无效".into());
     }
-    let (config, secret) = profile::scoped(core, args, false)?;
+    let (config, mut secret) = profile::scoped(core, args, false)?;
     if config.lists_buckets() {
         return Err("请先选择 Bucket，再操作桶内文件".into());
     }
@@ -138,7 +138,7 @@ pub(crate) fn preview(core: &Core, args: &Value) -> Result<Value> {
         .map_err(err)?;
     let local_identity = LocalDir::open(&local_dir)?.identity()?;
     let local = scan_local(&local_dir)?;
-    let remote = block(scan_remote(core, &config, &secret, path))?;
+    let remote = block(scan_remote(core, args, &config, &mut secret, path))?;
     // Never classify missing entries from a partial/truncated scan. A connection
     // edit during scanning also invalidates this comparison.
     profile::load(core, id, Some(revision), false)?;
@@ -203,7 +203,7 @@ pub(crate) fn page(core: &Core, args: &Value) -> Result<Value> {
 pub(crate) fn apply(core: &Core, args: &Value) -> Result<Value> {
     let id = str_arg(args, "id")?;
     let revision = args["revision"].as_u64().ok_or("同步需要连接版本号")?;
-    let (config, secret) = profile::scoped(core, args, false)?;
+    let (config, mut secret) = profile::scoped(core, args, false)?;
     let selected: BTreeSet<_> = strings(args, "selected")?.into_iter().collect();
     let (local_dir, local_identity, path, direction, expected) = {
         let mut plans = core.remote.plans.lock().map_err(err)?;
@@ -248,7 +248,7 @@ pub(crate) fn apply(core: &Core, args: &Value) -> Result<Value> {
     }
     let fresh = differences(
         scan_local(&root)?,
-        block(scan_remote(core, &config, &secret, &path))?,
+        block(scan_remote(core, args, &config, &mut secret, &path))?,
     );
     if upload && matches!(config.provider, profile::Provider::Smb { .. }) {
         // Sync selects files only. Check implicit parents before creating any of them.

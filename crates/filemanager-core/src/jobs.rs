@@ -166,6 +166,7 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         details.insert("selection_count".into(), json!(paths.len()));
     }
     let ephemeral = (op == "search" && parameters["index_only"] == true)
+        || (op == "clean_scan" && parameters["overview"] == true)
         || (matches!(op, "search" | "folder_size") && parameters["ephemeral"] == true);
     let id = uuid::Uuid::new_v4().to_string();
     let job = Arc::new(Job {

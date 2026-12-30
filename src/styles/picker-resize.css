@@ -1,0 +1,44 @@
+.picker-resize {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.file-picker.expanded .picker-resize {
+  display: none;
+}
+.picker-resize > span {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  touch-action: none;
+}
+.picker-resize [data-edge^="n"],
+.picker-resize [data-edge^="s"] {
+  height: 6px;
+}
+.picker-resize [data-edge^="s"] {
+  top: auto;
+}
+.picker-resize [data-edge$="w"],
+.picker-resize [data-edge$="e"] {
+  width: 6px;
+}
+.picker-resize [data-edge$="e"] {
+  left: auto;
+}
+.picker-resize .corner {
+  width: 15px;
+  height: 15px;
+}
+.picker-resize [data-edge="se"]::after {
+  content: "";
+  position: absolute;
+  inset: 1px 4px 4px 1px;
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 2px,
+    var(--muted) 2px 3px
+  );
+}

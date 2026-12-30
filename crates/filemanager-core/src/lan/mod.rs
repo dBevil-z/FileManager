@@ -1,9 +1,11 @@
 //! Explicit, short-lived local-network file sharing. The plugin only selects this
 //! fixed host tool; no HTTP endpoint exposes the application's general request API.
 mod bundle;
+mod folder;
 mod server;
 use crate::{Core, Result, err, paths, plugins, str_arg};
 use qrcode::{QrCode, render::svg};
+use ring::pbkdf2;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -12,18 +14,22 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4, TcpListener},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
-const LIFETIME: Duration = Duration::from_secs(30 * 60);
+const PASSWORD_ROUNDS: std::num::NonZeroU32 = std::num::NonZeroU32::new(600_000).unwrap();
 const MAX_FILE: u64 = 20 * 1024 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct State {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    generation: AtomicU64,
 }
 impl State {
     pub(crate) fn has_active(&self) -> Result<bool> {
@@ -42,6 +48,40 @@ struct SharedFile {
     name: String,
     metadata: fs::Metadata,
     revoke: CancellationToken,
+    folder: Option<Arc<folder::Folder>>,
+}
+impl SharedFile {
+    fn size(&self) -> u64 {
+        self.folder
+            .as_ref()
+            .map_or_else(|| self.metadata.len(), |f| f.bytes)
+    }
+}
+struct Password {
+    salt: uuid::Uuid,
+    digest: [u8; 32],
+    attempts: Mutex<(Instant, u8)>,
+}
+impl Password {
+    fn new(value: &str) -> Result<Self> {
+        if value.trim().chars().count() < 6 || value.chars().count() > 64 {
+            return Err("访问密码需为 6 至 64 个字符".into());
+        }
+        let salt = uuid::Uuid::new_v4();
+        let mut digest = [0u8; 32];
+        pbkdf2::derive(
+            pbkdf2::PBKDF2_HMAC_SHA256,
+            PASSWORD_ROUNDS,
+            salt.as_bytes(),
+            value.as_bytes(),
+            &mut digest,
+        );
+        Ok(Self {
+            salt,
+            digest,
+            attempts: Mutex::new((Instant::now(), 0)),
+        })
+    }
 }
 struct Prepared {
     file: SharedFile,
@@ -53,6 +93,9 @@ struct Session {
     id: String,
     plugin: String,
     token: String,
+    password: Option<Arc<Password>>,
+    lifetime: Duration,
+    upload_enabled: bool,
     address: SocketAddrV4,
     destination: PathBuf,
     destination_meta: fs::Metadata,
@@ -76,11 +119,14 @@ impl Session {
     fn stop(&self) -> Result<()> {
         let _gate = self.publication.lock().map_err(err)?;
         self.cancel.cancel();
+        self.files.lock().map_err(err)?.clear();
         self.prepared.lock().map_err(err)?.clear();
         Ok(())
     }
     fn active(&self) -> bool {
-        !self.cancel.is_cancelled() && self.created.elapsed() < LIFETIME
+        !self.cancel.is_cancelled()
+            && self.created.elapsed() < self.lifetime
+            && chrono::Utc::now().timestamp_millis() < self.expires_at
     }
     fn view(&self) -> Result<Value> {
         let transfers = self
@@ -102,7 +148,7 @@ impl Session {
                 .iter()
                 .map(|file| {
                     let mut value =
-                        json!({"id":file.id,"name":file.name,"size":file.metadata.len()});
+                        json!({"id":file.id,"name":file.name,"size":file.size(),"folder":file.folder.is_some()});
                     if include_paths {
                         value["path"] = json!(paths::encode(&file.path));
                     }
@@ -239,11 +285,15 @@ fn open_file(path: &Path) -> Result<(fs::File, fs::Metadata)> {
         .map_err(err)?;
     let metadata = file.metadata().map_err(err)?;
     if !metadata.is_file() {
-        return Err("仅支持普通文件，文件夹请先压缩后发送".into());
+        return Err("仅支持普通文件和文件夹".into());
     }
     if metadata.len() > MAX_FILE {
         return Err("单个文件不能超过 20 GiB".into());
     }
+    check_storage(&file)?;
+    Ok((file, metadata))
+}
+fn check_storage(file: &fs::File) -> Result<()> {
     use std::os::fd::AsRawFd;
     let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
     if unsafe { libc::fstatfs(file.as_raw_fd(), info.as_mut_ptr()) } != 0 {
@@ -253,7 +303,7 @@ fn open_file(path: &Path) -> Result<(fs::File, fs::Metadata)> {
     if kind == libc::PROC_SUPER_MAGIC || kind == libc::SYSFS_MAGIC {
         return Err("此位置属于系统运行信息，不是普通文件存储".into());
     }
-    Ok((file, metadata))
+    Ok(())
 }
 fn unchanged(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     a.dev() == b.dev()
@@ -281,12 +331,21 @@ fn strings(value: &Value) -> Result<Vec<&str>> {
 fn selected_files(core: &Core, value: &Value) -> Result<Vec<SharedFile>> {
     let mut files = Vec::new();
     let mut seen = HashSet::new();
+    let mut budget = folder::LIMIT;
     for path in strings(value)? {
         let path = paths::canonical_entry(&paths::decode(core, path)?)?;
         if !seen.insert(path.clone()) {
             continue;
         }
-        let (_, metadata) = open_file(&path)?;
+        let metadata = fs::symlink_metadata(&path).map_err(err)?;
+        let (metadata, folder) = if metadata.is_dir() {
+            let folder = folder::snapshot(core, &path, &metadata, &mut budget)?;
+            (metadata, Some(Arc::new(folder)))
+        } else if metadata.is_file() {
+            (open_file(&path)?.1, None)
+        } else {
+            return Err("仅支持普通文件和文件夹".into());
+        };
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -296,6 +355,7 @@ fn selected_files(core: &Core, value: &Value) -> Result<Vec<SharedFile>> {
             id: uuid::Uuid::new_v4().simple().to_string(),
             path,
             name,
+            folder,
             metadata,
             revoke: CancellationToken::new(),
         });
@@ -337,7 +397,7 @@ pub fn share(core: &Core, args: &Value) -> Result<Value> {
         .collect();
     for item in additions {
         if let Some(index) = next.iter().position(|file| file.path == item.path) {
-            if unchanged(&next[index].metadata, &item.metadata) {
+            if item.folder.is_none() && unchanged(&next[index].metadata, &item.metadata) {
                 continue;
             }
             next.remove(index);
@@ -347,6 +407,7 @@ pub fn share(core: &Core, args: &Value) -> Result<Value> {
     if next.len() > 256 {
         return Err("每次最多共享 256 个文件，请先移除部分文件".into());
     }
+    folder::check_limit(&next)?;
     let revoked: HashSet<_> = files
         .iter()
         .filter(|old| !next.iter().any(|new| old.id == new.id))
@@ -367,7 +428,11 @@ pub fn share(core: &Core, args: &Value) -> Result<Value> {
     session.view()
 }
 
-pub fn start(core: &Core, args: &Value) -> Result<Value> {
+pub fn generation(core: &Core) -> u64 {
+    core.lan.generation.load(Ordering::Acquire)
+}
+
+pub(crate) fn start(core: &Core, args: &Value, submitted: u64) -> Result<Value> {
     let admission = core.job_admission.lock().map_err(err)?;
     if *admission {
         return Err("应用正在重启，无法开始传输".into());
@@ -385,14 +450,34 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
     {
         return Err("请选择本机当前可用的局域网地址".into());
     }
-    let destination =
-        fs::canonicalize(paths::decode(core, str_arg(args, "destination")?)?).map_err(err)?;
+    let minutes = match args.get("minutes") {
+        None => 30,
+        Some(value) => value
+            .as_u64()
+            .filter(|v| (1..=1440).contains(v))
+            .ok_or("有效期需为 1 至 1440 分钟")?,
+    };
+    let lifetime = Duration::from_secs(minutes * 60);
+    let password = args
+        .get("password")
+        .map(|_| Password::new(str_arg(args, "password")?).map(Arc::new))
+        .transpose()?;
+    let upload_enabled = match args.get("upload_enabled") {
+        None => true,
+        Some(v) => v.as_bool().ok_or("上传设置无效")?,
+    };
+    let destination = if upload_enabled {
+        fs::canonicalize(paths::decode(core, str_arg(args, "destination")?)?).map_err(err)?
+    } else {
+        core.home_dir.clone()
+    };
     let destination_meta = fs::symlink_metadata(&destination).map_err(err)?;
-    if !destination_meta.is_dir() {
-        return Err("接收位置不是文件夹".into());
+    if upload_enabled {
+        if !destination_meta.is_dir() {
+            return Err("接收位置不是文件夹".into());
+        }
+        tempfile::NamedTempFile::new_in(&destination).map_err(err)?;
     }
-    // Check writability now without creating a visible file.
-    tempfile::NamedTempFile::new_in(&destination).map_err(err)?;
     let files = selected_files(core, &args["paths"])?;
     let listener = TcpListener::bind(SocketAddrV4::new(bind, 0)).map_err(err)?;
     listener.set_nonblocking(true).map_err(err)?;
@@ -405,7 +490,11 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    let url = format!("http://{address}/#{token}");
+    let url = if password.is_some() {
+        format!("http://{address}/")
+    } else {
+        format!("http://{address}/#{token}")
+    };
     let qr = QrCode::new(url.as_bytes())
         .map_err(err)?
         .render::<svg::Color>()
@@ -415,11 +504,14 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         id: uuid::Uuid::new_v4().to_string(),
         plugin: plugin.to_owned(),
         token,
+        password,
+        lifetime,
+        upload_enabled,
         address,
         destination,
         destination_meta,
         files: Mutex::new(files),
-        expires_at: chrono::Utc::now().timestamp_millis() + LIFETIME.as_millis() as i64,
+        expires_at: chrono::Utc::now().timestamp_millis() + lifetime.as_millis() as i64,
         created: Instant::now(),
         cancel: CancellationToken::new(),
         transfers: Mutex::new(Vec::new()),
@@ -434,6 +526,9 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         .map_err(err)?;
     {
         let mut sessions = core.lan.sessions.lock().map_err(err)?;
+        if generation(core) != submitted {
+            return Err("传输已停止".into());
+        }
         if sessions.values().filter(|s| s.active()).count() >= 4 {
             return Err("请先关闭已有局域网传输窗口".into());
         }
@@ -456,7 +551,10 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
                 loop {
                     tokio::select! {
                         _=cleanup.cancel.cancelled()=>break,
-                        _=interval.tick()=>{let _=cleanup.prune_prepared();},
+                        _=interval.tick()=>{
+                            if !cleanup.active() { let _=cleanup.stop();break; }
+                            let _=cleanup.prune_prepared();
+                        },
                     }
                 }
             });
@@ -464,7 +562,7 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
             tokio::select! {
                 _=axum::serve(listener,router.into_make_service_with_connect_info::<std::net::SocketAddr>())=>{},
                 _=cancelled.cancelled()=>{},
-                _=tokio::time::sleep(LIFETIME)=>{},
+                _=tokio::time::sleep(lifetime)=>{},
             }
             let _=session.stop();
         });
@@ -501,7 +599,9 @@ pub(crate) fn stop_plugin(core: &Core, plugin: &str) -> Result<()> {
     Ok(())
 }
 pub fn stop_all(core: &Core) -> Result<Value> {
-    for session in core.lan.sessions.lock().map_err(err)?.values() {
+    let sessions = core.lan.sessions.lock().map_err(err)?;
+    core.lan.generation.fetch_add(1, Ordering::Release);
+    for session in sessions.values() {
         session.stop()?;
     }
     Ok(json!({"ok":true}))
@@ -528,6 +628,15 @@ mod tests {
         let session = core.lan.sessions.lock().unwrap()[started["id"].as_str().unwrap()].clone();
         (temp, core, session)
     }
+    #[test]
+    fn closed_window_rejects_queued_share_before_publication() {
+        let (_t, core, session) = setup();
+        let queued = generation(&core);
+        stop_all(&core).unwrap();
+        let args = json!({"plugin":session.plugin, "bind":"127.0.0.1", "upload_enabled":false});
+        assert!(start(&core, &args, queued).is_err());
+        assert!(!core.lan.has_active().unwrap());
+    }
     fn prepared(session: &Session, id: &str, bytes: u64) -> PathBuf {
         let directory = Arc::new(tempfile::tempdir().unwrap());
         let path = directory.path().join("download.zip");
@@ -536,6 +645,7 @@ mod tests {
             id: id.into(),
             path: path.clone(),
             name: "download.zip".into(),
+            folder: None,
             metadata: fs::metadata(&path).unwrap(),
             revoke: CancellationToken::new(),
         };
@@ -554,6 +664,13 @@ mod tests {
     fn interrupted_zip_download_releases_its_temporary_archive() {
         let (_t, _core, session) = setup();
         let path = prepared(&session, "partial", 64 * 1024 * 1024);
+        session
+            .prepared
+            .lock()
+            .unwrap()
+            .get_mut("partial")
+            .unwrap()
+            .created = Instant::now();
         let mut stream = std::net::TcpStream::connect(session.address).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
@@ -566,6 +683,16 @@ mod tests {
         .unwrap();
         let mut data = [0; 1024];
         assert!(stream.read(&mut data).unwrap() > 0);
+        let duplicate = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap()
+            .get(format!("http://{}/api/download/partial", session.address))
+            .bearer_auth(&session.token)
+            .send()
+            .unwrap();
+        assert_eq!(duplicate.status(), 409);
         drop(stream);
         let deadline = Instant::now() + Duration::from_secs(3);
         while path.exists() {

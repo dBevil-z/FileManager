@@ -4,7 +4,7 @@
 
 Script plugins execute in fresh QuickJS runtimes without Node.js or npm. The bundled catalog contains four script tools and a LAN Transfer host tool, all using the reviewed installation path. A signed online marketplace is a later [roadmap](../ROADMAP.md) item.
 
-`host_tool: "lan-transfer"` plus `lan:transfer` opens a host-managed transfer panel. The script is not executed and receives no network API. Generate the QR first, then add/remove shared files on the desktop throughout the same session. Connected devices see only that list; plugin 1.2.0 removes directory-browsing permission and no HTTP route browses the host filesystem or changes sharing. Uploads stay in the chosen receive folder and are not automatically shared. Closing the panel/main window, disabling/removing/updating the plugin or the 30-minute expiry stops access. Optional fields remain omitted from legacy serialization, preserving installed content digests. See [LAN transfer](lan-transfer.md).
+`host_tool: "lan-transfer"` and `lan:transfer` open a host-managed panel. The script receives no network access. Right-click a selection to start a download-only link, or start an empty transfer from the plugin center. Set a password, expiry (5 minutes to 24 hours) and upload permissions before starting. Only explicitly shared items are accessible. Folder ZIPs omit hidden entries, symlinks and nested mounts. Minimize to continue sharing. Closing the panel or main window, expiry or disabling, removing or updating the plugin stops access. See [LAN transfer](lan-transfer.en.md).
 
 ## Start with the template
 

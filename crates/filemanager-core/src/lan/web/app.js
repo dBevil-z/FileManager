@@ -1,5 +1,42 @@
 "use strict";
-const token = location.hash.slice(1);
+let token = location.hash.slice(1);
+const access = document.querySelector("#access");
+const unlock = document.querySelector("#unlock");
+const password = document.querySelector("#password");
+unlock.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = unlock.querySelector("button");
+  if (button.disabled) return;
+  button.disabled = true;
+  const error = document.querySelector("#unlock-error");
+  error.textContent = "";
+  password.removeAttribute("aria-invalid");
+  try {
+    const response = await fetch("/api/unlock", {
+      method: "POST",
+      body: password.value,
+    });
+    const data = await response.json();
+    if (!response.ok || !data.token) throw Error(data.error || "密码错误");
+    token = data.token;
+    password.value = "";
+    access.hidden = true;
+    await refresh();
+  } catch (e) {
+    error.textContent =
+      e instanceof TypeError ? "连接失败，请检查网络" : e.message;
+    password.setAttribute("aria-invalid", "true");
+    password.focus();
+    password.select();
+  } finally {
+    button.disabled = false;
+  }
+});
+const receive = document.querySelector("#receive");
+const shared = document.querySelector(".shared-files");
+const skip = document.querySelector("#skip");
+const disconnected = document.querySelector("#disconnected");
+const expiry = document.querySelector("#expiry");
 const notice = document.querySelector("#notice");
 const input = document.querySelector("#upload");
 const progress = document.querySelector("#progress");
@@ -16,9 +53,9 @@ function bytes(value) {
         ? `${(value / 1024 ** 2).toFixed(1)} MB`
         : `${(value / 1024 ** 3).toFixed(1)} GB`;
 }
-function message(text, error = false) {
-  notice.textContent = text;
-  notice.classList.toggle("error", error);
+function message(text, state = "") {
+  if (notice.textContent !== text) notice.textContent = text;
+  notice.className = state;
 }
 const container = document.querySelector("#files");
 const shareStatus = document.querySelector("#share-status");
@@ -33,6 +70,12 @@ function selectionChanged() {
   const button = document.querySelector("#download-selected");
   button.textContent = `下载所选 (${selected.size})`;
   button.disabled = selected.size === 0 || preparingDownload;
+  document.querySelector("#select-all").disabled =
+    selected.size === listing.length;
+  document.querySelector("#clear-selection").disabled = !selected.size;
+  const details = document.querySelector(".selected-details");
+  details.hidden = !selected.size;
+  if (details.hidden) details.open = false;
   const items = document.querySelector("#selected-items");
   items.replaceChildren();
   document.querySelector("#selected-count").textContent = String(selected.size);
@@ -40,6 +83,7 @@ function selectionChanged() {
     const row = document.createElement("li"),
       name = document.createElement("span"),
       remove = document.createElement("button");
+    name.dir = "auto";
     name.textContent = file.name;
     remove.type = "button";
     remove.textContent = "移除";
@@ -58,58 +102,103 @@ function selectionChanged() {
     items.append(row);
   }
 }
-function downloadUrl(file) {
-  return `/api/download/${encodeURIComponent(file.id)}?token=${encodeURIComponent(token)}`;
+// Attachments stream through the browser. An error document must not replace the upload page.
+const downloadFrame = document.querySelector('iframe[name="download"]');
+downloadFrame.addEventListener("load", () => {
+  const text = downloadFrame.contentDocument?.body?.textContent;
+  if (!text) return;
+  shareStatus.classList.add("error");
+  try {
+    shareStatus.textContent = JSON.parse(text).error || "下载失败，请重试";
+  } catch {
+    shareStatus.textContent = "下载失败，请重试";
+  }
+});
+function save(file) {
+  const form = document.createElement("form");
+  form.method = "post";
+  form.target = downloadFrame.name;
+  form.action = `/api/download/${encodeURIComponent(file.id)}`;
+  const field = document.createElement("input");
+  field.type = "hidden";
+  field.name = "token";
+  field.value = token;
+  form.append(field);
+  document.body.append(form);
+  form.submit();
+  form.remove();
 }
 
+function fileKind(file) {
+  if (file.folder) return "folder";
+  if (/\.(png|jpe?g|webp|gif|heic|bmp|avif|svg)$/i.test(file.name))
+    return "image";
+  if (/\.(mp4|mov|avi|webm|mp3|wav|m4a|flac|mkv)$/i.test(file.name))
+    return "media";
+  return "file";
+}
 function renderFiles(files) {
+  const signature = JSON.stringify(files);
+  if (signature === rendered) return;
+  rendered = signature;
+  if (!preparingDownload) shareStatus.textContent = "";
   const allowed = new Set(files.map((file) => file.id));
   for (const id of selected.keys()) if (!allowed.has(id)) selected.delete(id);
   listing = files;
-  const signature = JSON.stringify(files);
-  if (signature !== rendered) {
-    rendered = signature;
-    container.replaceChildren();
-    if (!files.length) {
-      const empty = document.createElement("p");
-      empty.textContent =
-        "等待电脑添加共享文件。添加后会自动显示，无需重新扫码。";
-      container.append(empty);
-    }
-    for (const file of files) {
-      const row = document.createElement("div");
-      row.className = "file";
-      row.dataset.id = file.id;
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.checked = selected.has(file.id);
-      checkbox.setAttribute("aria-label", `选择 ${file.name}`);
-      checkbox.addEventListener("change", () => {
-        if (checkbox.checked) selected.set(file.id, file);
-        else selected.delete(file.id);
-        selectionChanged();
-      });
-      const detail = document.createElement("div");
-      detail.className = "file-detail";
-      const name = document.createElement("strong"),
-        size = document.createElement("small");
-      name.textContent = file.name;
-      size.textContent = bytes(file.size);
-      detail.append(name, size);
-      const link = document.createElement("a");
-      link.textContent = "下载";
-      link.href = downloadUrl(file);
-      link.download = file.name;
-      row.append(checkbox, detail, link);
-      container.append(row);
-    }
+  document.querySelector("#summary").textContent = files.length
+    ? `${files.length} 项 · ${bytes(files.reduce((total, file) => total + file.size, 0))}`
+    : "共享清单会自动更新";
+  document.querySelector(".download-selection").hidden = !files.length;
+  document.querySelector(".download-hint").hidden = !files.length;
+  container.replaceChildren();
+  if (!files.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    const heading = document.createElement("strong");
+    heading.textContent = "等待电脑添加共享文件";
+    empty.append(
+      document.querySelector("#empty-icon").content.cloneNode(true),
+      heading,
+      "添加后会自动显示，无需重新扫码。",
+    );
+    container.append(empty);
+  }
+  for (const file of files) {
+    const row = document
+      .querySelector("#file-template")
+      .content.firstElementChild.cloneNode(true);
+    row.dataset.id = file.id;
+    const checkbox = row.querySelector("input");
+    checkbox.checked = selected.has(file.id);
+    checkbox.setAttribute("aria-label", `选择 ${file.name}`);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selected.set(file.id, file);
+      else selected.delete(file.id);
+      selectionChanged();
+    });
+    const kind = fileKind(file);
+    if (kind !== "file") row.querySelector(".kind").classList.add(kind);
+    row.querySelector("use").setAttribute("href", `#${kind}-icon`);
+    row.querySelector("strong").textContent = file.name;
+    row.querySelector("small").textContent =
+      (file.folder ? "文件夹 · ZIP · " : "") + bytes(file.size);
+    const link = row.querySelector("button");
+    link.append(file.folder ? "下载 ZIP" : "下载");
+    link.disabled = preparingDownload;
+    link.setAttribute(
+      "aria-label",
+      `下载 ${file.name}${file.folder ? "（ZIP）" : ""}`,
+    );
+    link.addEventListener("click", () => void downloadSelection([file]));
+    container.append(row);
   }
   selectionChanged();
 }
 async function refresh() {
   clearTimeout(refreshTimer);
   if (!token) {
-    message("请扫描电脑上的二维码后打开此页面。", true);
+    access.hidden = false;
+    message("待验证");
     input.disabled = true;
     return;
   }
@@ -129,25 +218,40 @@ async function refresh() {
       throw Error(data.error || "无法读取共享清单");
     }
     if (sequence !== requestNumber) return;
+    shared.hidden = false;
+    disconnected.hidden = true;
+    document.querySelector("footer").hidden = false;
+    expiry.parentElement.hidden = false;
+    const date = new Date(data.expires_at);
+    if (expiry.dateTime !== date.toISOString()) {
+      expiry.dateTime = date.toISOString();
+      expiry.textContent = date.toLocaleString("zh-CN", {
+        month: "long",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    }
+    receive.hidden = skip.hidden = !data.upload_enabled;
     renderFiles(data.files);
-    message(
-      `已连接 · 链接有效至 ${new Date(data.expires_at).toLocaleTimeString("zh-CN")}`,
-    );
-    if (!preparingDownload)
-      shareStatus.textContent = `电脑当前共享 ${data.files.length} 个文件`;
+    message("已连接", "connected");
     if (!active) input.disabled = !data.upload_enabled;
   } catch (error) {
     if (error.name === "AbortError" || sequence !== requestNumber) return;
     renderFiles([]);
-    message(
-      error.message === "Failed to fetch"
-        ? "电脑已停止传输或网络断开，请重新扫码。"
-        : error.message,
-      true,
-    );
+    shared.hidden = document.querySelector("footer").hidden = true;
+    expiry.parentElement.hidden = true;
+    receive.hidden = !active && !status.textContent;
+    disconnected.hidden = false;
+    message("未连接", "error");
+    document.querySelector("#error").textContent =
+      error instanceof TypeError
+        ? "请确认电脑仍在分享，并检查两台设备是否在同一局域网。"
+        : error.message;
     input.disabled = true;
   } finally {
-    if (sequence === requestNumber && retry)
+    if (sequence === requestNumber && retry && !abort.signal.aborted)
       refreshTimer = setTimeout(() => void refresh(), 2000);
   }
 }
@@ -168,15 +272,18 @@ document.querySelector("#clear-selection").addEventListener("click", () => {
 document
   .querySelector("#download-selected")
   .addEventListener("click", () => void downloadSelection());
-async function downloadSelection() {
-  const files = Array.from(selected.values());
+async function downloadSelection(files = Array.from(selected.values())) {
   if (!files.length || preparingDownload) return;
   preparingDownload = true;
+  shareStatus.classList.remove("error");
   selectionChanged();
+  container.setAttribute("aria-busy", "true");
+  for (const button of container.querySelectorAll("button"))
+    button.disabled = true;
   try {
     let file = files[0];
-    if (files.length > 1) {
-      shareStatus.textContent = `正在打包 ${files.length} 个文件，请稍候…`;
+    if (files.length > 1 || file.folder) {
+      shareStatus.textContent = `正在打包 ${files.length} 项，请稍候…`;
       const response = await fetch("/api/prepare-download", {
         method: "POST",
         headers: {
@@ -189,20 +296,19 @@ async function downloadSelection() {
       if (!response.ok) throw Error(data.error || "打包失败");
       file = data;
     }
-    const link = document.createElement("a");
-    link.href = downloadUrl(file);
-    link.download = file.name;
-    document.body.append(link);
-    link.click();
-    link.remove();
+    save(file);
     shareStatus.textContent =
       files.length > 1
-        ? `已准备 ZIP，包含 ${files.length} 个文件。`
-        : `已开始下载 ${file.name}。`;
+        ? `已准备 ZIP，包含 ${files.length} 项。`
+        : `已请求下载 ${file.name}。`;
   } catch (error) {
+    shareStatus.classList.add("error");
     shareStatus.textContent = error.message || "下载失败，请重试";
   } finally {
     preparingDownload = false;
+    container.setAttribute("aria-busy", "false");
+    for (const button of container.querySelectorAll("button"))
+      button.disabled = false;
     selectionChanged();
   }
 }
@@ -254,9 +360,9 @@ function send(file) {
     xhr.send(file);
   });
 }
-input.addEventListener("change", async () => {
-  const files = Array.from(input.files || []);
-  if (!files.length) return;
+async function sendFiles(files) {
+  if (!files.length || input.disabled || receive.hidden) return;
+  status.classList.remove("error");
   input.disabled = true;
   cancelled = false;
   cancel.hidden = false;
@@ -274,7 +380,8 @@ input.addEventListener("change", async () => {
       status.textContent = `已发送 ${result.name}（${completed}/${files.length}）`;
     }
   } catch (error) {
-    status.textContent = `${error.message}；已完成 ${completed}/${files.length} 个文件。`;
+    status.classList.toggle("error", !cancelled);
+    status.textContent = `${error.message}（已完成 ${completed}/${files.length}）`;
   } finally {
     active = null;
     cancel.hidden = true;
@@ -282,7 +389,39 @@ input.addEventListener("change", async () => {
     input.value = "";
     await refresh();
   }
+}
+input.addEventListener(
+  "change",
+  () => void sendFiles(Array.from(input.files || [])),
+);
+const choose = document.querySelector(".choose");
+choose.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  if (!input.disabled) choose.classList.add("dragging");
 });
+choose.addEventListener("dragleave", () => choose.classList.remove("dragging"));
+choose.addEventListener("drop", (event) => {
+  event.preventDefault();
+  choose.classList.remove("dragging");
+  if (input.disabled || receive.hidden) return;
+  if (
+    Array.from(event.dataTransfer.items).some(
+      (item) => item.webkitGetAsEntry?.()?.isDirectory,
+    )
+  ) {
+    status.classList.add("error");
+    status.textContent = "请拖入文件。如需发送文件夹，请先压缩。";
+    return;
+  }
+  void sendFiles(Array.from(event.dataTransfer.files));
+});
+skip.addEventListener("click", () => {
+  receive.scrollIntoView({ block: "center" });
+  input.focus({ preventScroll: true });
+});
+document
+  .querySelector("#retry")
+  .addEventListener("click", () => void refresh());
 cancel.addEventListener("click", () => {
   cancelled = true;
   active?.abort();

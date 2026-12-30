@@ -3,6 +3,9 @@ import {
   ArrowUpRight,
   Cloud,
   CloudCog,
+  Cloudy,
+  CloudSun,
+  CloudDownload,
   Database,
   FolderLock,
   HardDrive,
@@ -26,7 +29,16 @@ export const providerName: Record<Kind, string> = {
   smb: "NAS（SMB）",
   sftp: "SFTP",
   ftp: "FTP / FTPS",
+  alipan: "阿里云盘",
+  baidu: "百度网盘",
+  webdav: "云盘（WebDAV）",
 };
+export function driveKind({ provider }: Profile["config"]): Kind {
+  return provider.kind === "webdav" && provider.service === "clouddrive2"
+    ? "alipan"
+    : provider.kind;
+}
+
 export function details(config: Profile["config"]) {
   const { provider, endpoint, root } = config;
   const scope =
@@ -39,6 +51,14 @@ export function details(config: Profile["config"]) {
 }
 
 export const protocols = [
+  [
+    "云盘",
+    [
+      ["alipan", Cloudy],
+      ["baidu", CloudSun],
+      ["webdav", CloudDownload],
+    ],
+  ],
   [
     "对象存储",
     [
@@ -57,7 +77,7 @@ export const protocols = [
   ],
 ] as const;
 
-const kinds = [...protocols[0][1], ...protocols[1][1]];
+const kinds = [...protocols[0][1], ...protocols[1][1], ...protocols[2][1]];
 const descriptions: Record<Kind, string> = {
   minio: "私有对象存储",
   s3: "Amazon S3 与兼容服务",
@@ -65,6 +85,9 @@ const descriptions: Record<Kind, string> = {
   smb: "局域网共享文件夹",
   sftp: "通过 SSH 访问文件",
   ftp: "FTP 或 TLS 加密传输",
+  alipan: "CloudDrive2 · WebDAV",
+  baidu: "扫码授权 · 只读",
+  webdav: "坚果云、Nextcloud、OpenList",
 };
 export function DriveIcon({ kind }: { kind: Kind }) {
   const Icon = kinds.find(([id]) => id === kind)?.[1] || Server;
@@ -95,16 +118,24 @@ export function RemoteHome({
   const [query, setQuery] = useViewState("transient:remote:query", "");
   const [filter, setFilter] = useViewState("transient:remote:filter", "all");
   const shown = connections.filter(({ config, id, needs_secret }) => {
-    const kind = config.provider.kind;
+    const kind = driveKind(config);
     if (
       filter !== "all" &&
       filter !== kind &&
+      filter !== config.provider.kind &&
       !(filter === "locked" && needs_secret) &&
       !(filter === "pinned" && pins.includes(id)) &&
       !(filter === "readonly" && config.read_only)
     )
       return false;
-    return [config.label, kind, t(providerName[kind]), details(config)]
+    return [
+      config.label,
+      kind,
+      config.provider.kind,
+      t(providerName[kind]),
+      details(config),
+      config.provider.kind === "webdav" ? config.provider.service : "",
+    ]
       .join(" ")
       .toLowerCase()
       .includes(query.trim().toLowerCase());
@@ -122,7 +153,7 @@ export function RemoteHome({
                 connections.filter((p) => p.config.read_only).length,
                 connections.filter((p) => p.needs_secret).length,
               )
-            : t("连接 NAS、对象存储或文件服务器，浏览目录、预览和传输文件。")}
+            : t("连接云盘、NAS、对象存储或文件服务器，浏览、预览和传输文件。")}
         </p>
         <Button tone="primary" onClick={() => edit("minio")}>
           <Plus size={16} />
@@ -179,14 +210,14 @@ export function RemoteHome({
                         title={details(config)}
                         onClick={() => open(id)}
                       >
-                        <DriveIcon kind={config.provider.kind} />
+                        <DriveIcon kind={driveKind(config)} />
                         <span>
                           <strong>{config.label}</strong>
                           <small>{details(config)}</small>
                         </span>
                       </button>
                       <div className="drive-foot">
-                        <b>{t(providerName[config.provider.kind])}</b>
+                        <b>{t(providerName[driveKind(config)])}</b>
                         {config.read_only && <span>{t("只读")}</span>}
                         {needs_secret && (
                           <span className="drive-lock">
@@ -238,6 +269,7 @@ export function RemoteHome({
           {kinds.map(([kind]) => (
             <button
               key={kind}
+              className={kind === "webdav" ? "remote-cloud" : undefined}
               aria-label={t("添加 {0} 连接", t(providerName[kind]))}
               onClick={() => edit(kind)}
             >

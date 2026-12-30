@@ -123,11 +123,11 @@ pub fn apply(core: &Core, args: &Value) -> Result<Value> {
         if !meta.is_file() || !unchanged {
             return Err(format!("{} 已改变，请重新扫描", p.display()));
         }
-        if args["category"] == "caches" && !organize::allowed_cache(core, &p) {
+        let physical = paths::canonical_entry(&p)?;
+        if args["category"] == "caches" && !organize::allowed_cache(core, &physical) {
             return Err("此位置不属于缓存白名单".into());
         }
         selected.insert(path);
-        let physical = paths::canonical_entry(&p)?;
         if excluded(&physical, &excluded_dirs) {
             return Err("不能清理回收站或应用数据目录中的文件".into());
         }
@@ -212,16 +212,38 @@ fn threshold(value: &Value, default: u64, unit: u64) -> Result<u64> {
         .ok_or_else(|| "清理阈值必须是有效的正整数".into())
 }
 
+#[derive(Default)]
+struct Overview {
+    count: u64,
+    size: u64,
+    largest: Vec<(u64, PathBuf)>,
+}
+
+impl Overview {
+    fn add(&mut self, path: &Path, size: u64) {
+        self.count += 1;
+        self.size = self.size.saturating_add(size);
+        let rank = self.largest.partition_point(|(n, _)| *n >= size);
+        if rank < 3 {
+            self.largest.insert(rank, (size, path.to_owned()));
+            self.largest.truncate(3);
+        }
+    }
+}
+
 pub fn scan(core: &Core, args: &Value) -> Result<Value> {
     let single = (!args["category"].is_null())
         .then(|| category_index(&args["category"]))
         .transpose()?;
-    let enabled = |index| single.is_none_or(|i| i == index);
+    let quick = args["overview"] == true;
+    let enabled = |index| !(quick && index == 1) && single.is_none_or(|i| i == index);
     let large_mb = threshold(&args["large_mb"], 500, 1024 * 1024)?;
     let old_days = threshold(&args["old_days"], 90, 86400)?;
     let large_reason = format!("文件大于 {large_mb} MB");
     let old_reason = format!("下载目录中超过 {old_days} 天未修改；并非使用记录");
     let downloads = files::user_directory(core, "DOWNLOAD", "Downloads");
+    // An XDG folder set to $HOME is disabled. Never expand it to the entire home.
+    let enabled_dir = |p: &Path| p.is_absolute() && !core.home_dir.starts_with(p);
     let custom = !args["roots"].is_null();
     let roots = if custom {
         args["roots"]
@@ -239,22 +261,47 @@ pub fn scan(core: &Core, args: &Value) -> Result<Value> {
             .collect::<Result<Vec<_>>>()?
     } else {
         match args["category"].as_str() {
+            Some("old") if !enabled_dir(&downloads) => Vec::new(),
             Some("old") => vec![downloads.clone()],
             Some("mail") => vec![core.home_dir.join(".local/share/akonadi/file_db_data")],
-            _ => vec![
-                downloads.clone(),
-                core.home_dir.join(".cache"),
-                core.home_dir.join(".npm/_cacache"),
-            ],
+            _ => {
+                let mut dirs = Vec::new();
+                if args["category"] != "caches" {
+                    for path in [
+                        downloads.clone(),
+                        files::user_directory(core, "DESKTOP", "Desktop"),
+                        files::user_directory(core, "VIDEOS", "Videos"),
+                        files::user_directory(core, "DOCUMENTS", "Documents"),
+                    ] {
+                        if enabled_dir(&path) && !dirs.contains(&path) {
+                            dirs.push(path);
+                        }
+                    }
+                }
+                // Manual scans can also find duplicates outside the cache allowlist.
+                let all_caches = !quick && args["category"] != "caches";
+                if all_caches {
+                    dirs.push(core.home_dir.join(".cache"));
+                }
+                for dir in organize::CACHE_DIRS {
+                    if !all_caches || !dir.starts_with(".cache/") {
+                        dirs.push(core.home_dir.join(dir));
+                    }
+                }
+                dirs
+            }
         }
     };
+    let mut summary: [Overview; CATEGORIES.len()] = Default::default();
     let mut cats: Vec<Value> = CATEGORIES.iter().map(|(id, name)| {
         json!({"id":id,"name":name,"items":[],"groups":[],"size":0,"reclaimable":0})
     }).collect();
     cats[4]["note"] = json!("应用配置可能属于便携软件，不自动判定为残留。");
     cats[6]["note"] = json!("Linux 没有统一的应用使用历史，无法可靠判定闲置应用。");
     let started = Instant::now();
+    let time_limit = if quick { 4 } else { 26 };
     let mut truncated = false;
+    let mut overview_partial = false;
     let mut errors = Vec::new();
     let mut sizes = HashMap::<u64, Vec<_>>::new();
     let mut seen = HashSet::new();
@@ -276,8 +323,22 @@ pub fn scan(core: &Core, args: &Value) -> Result<Value> {
         if excluded(&physical, &excluded_dirs) {
             continue;
         }
+        if physical != root
+            && ((!custom && (quick || !enabled_dir(&physical)))
+                || organize::allowed_cache(core, &root))
+        {
+            overview_partial = true;
+            if !quick && errors.len() < 40 {
+                errors.push(paths::encode(&root));
+            }
+            continue;
+        }
+        let user_folder = quick && !custom && !organize::allowed_cache(core, &root);
+        let before = visited;
         for item in WalkDir::new(&root)
             .follow_links(false)
+            .follow_root_links(!quick)
+            .same_file_system(quick)
             .max_depth(24)
             .max_open(16)
             .into_iter()
@@ -299,12 +360,21 @@ pub fn scan(core: &Core, args: &Value) -> Result<Value> {
             })
         {
             jobs::checkpoint()?;
-            if visited >= 100000 || started.elapsed().as_secs() > 25 {
+            if visited >= 100000 || started.elapsed().as_secs() >= time_limit {
                 truncated = true;
                 break 'walk;
             }
+            // Leave room for caches even if a single Documents tree is enormous.
+            if user_folder
+                && (visited >= 80000
+                    || visited - before >= 40000
+                    || started.elapsed().as_secs() >= 3)
+            {
+                overview_partial = true;
+                break;
+            }
             visited += 1;
-            if visited == 1 || visited.is_multiple_of(100) {
+            if !quick && (visited == 1 || visited.is_multiple_of(100)) {
                 jobs::progress("检查文件内容与可释放空间", 0, visited, 0);
             }
             let item = match item {
@@ -317,6 +387,9 @@ pub fn scan(core: &Core, args: &Value) -> Result<Value> {
                 }
             };
             let path = item.path();
+            if !item.file_type().is_file() {
+                continue;
+            }
             let m = match fs::symlink_metadata(path) {
                 Ok(m) => m,
                 Err(_) => continue,
@@ -334,7 +407,14 @@ pub fn scan(core: &Core, args: &Value) -> Result<Value> {
                 continue;
             }
             let kind = files::kind(path, false);
-            let reason = if enabled(0) && organize::allowed_cache(core, path) {
+            let resolved;
+            let cache_path = if root == physical {
+                path
+            } else {
+                resolved = physical.join(path.strip_prefix(&root).map_err(err)?);
+                &resolved
+            };
+            let reason = if enabled(0) && organize::allowed_cache(core, cache_path) {
                 Some((0, "已知可重新生成的缓存"))
             } else if enabled(2) && kind == "installer" {
                 Some((2, "安装完成后通常不再需要；请自行确认"))
@@ -351,6 +431,7 @@ pub fn scan(core: &Core, args: &Value) -> Result<Value> {
             {
                 Some((7, "文件名符合录屏特征"))
             } else if enabled(8)
+                && enabled_dir(&downloads)
                 && path.starts_with(&downloads)
                 && m.modified()
                     .ok()
@@ -364,6 +445,10 @@ pub fn scan(core: &Core, args: &Value) -> Result<Value> {
                 None
             };
             if let Some((index, reason)) = reason {
+                if quick {
+                    summary[index].add(path, m.len());
+                    continue;
+                }
                 let Ok(entry) = files::entry(path) else {
                     continue;
                 };
@@ -383,6 +468,20 @@ pub fn scan(core: &Core, args: &Value) -> Result<Value> {
                 cats[index]["reclaimable"] = json!(n);
             }
         }
+    }
+    if quick {
+        let categories: Vec<_> = summary.into_iter().enumerate()
+            .filter(|(_, group)| group.count > 0)
+            .map(|(index, group)| {
+                let files: Vec<_> = group.largest.into_iter()
+                    .map(|(size, path)| json!({"size":size,"path":paths::encode(&path)}))
+                    .collect();
+                json!({"id":CATEGORIES[index].0, "count":group.count, "size":group.size, "files":files})
+            })
+            .collect();
+        return Ok(
+            json!({"visited":visited,"truncated":truncated || overview_partial,"errors":errors,"categories":categories}),
+        );
     }
     let mut hashed_bytes = 0u64;
     let mut hashes = HashMap::<(u64, String), Vec<_>>::new();

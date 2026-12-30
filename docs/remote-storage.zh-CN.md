@@ -10,9 +10,44 @@
 
 在首页按名称、地址或协议搜索，用图钉置顶连接，或筛选只读、需要凭据的连接。点击协议即可打开相应表单。浏览时点“全部连接”返回首页。在 KDE 的 KRunner 输入 `filemanager remote` 可直接进入连接列表。
 
+- 筛选框左侧可切换图标、列表和分栏视图，MinIO 和 S3 的 Bucket 选择页也支持切换。远程连接共用视图偏好，切换时保留当前目录和勾选项。文件图标沿用本地分类，不会为生成缩略图下载远程文件。
+- 分栏中点击文件夹可在右侧打开它，左侧保留最近几级目录，方便切换到同级文件夹。点击文件名可预览文件，图标和分栏视图中的省略号菜单提供下载、复制相对路径等操作。
 - 目录栏的跳转按钮接受相对于起始目录的路径，例如 `projects/docs/`。输入 `/` 可返回起始目录。在子目录点星标，再从“常用目录”回到这里。
 - 每个连接的每个 Bucket 最多收藏 12 个目录。更换账号、服务器、共享或起始目录后，旧收藏不会带到新位置。置顶与收藏使用应用的浏览位置记忆，禁用、重置或淘汰旧记录后可能丢失。
 - 名称、类型和排序作用于已载入的本页和展开的子页。复制相对路径或下载所选时会包含其他页以及被筛选隐藏的勾选项。只想操作眼前的项目时，请先清除选择再勾选。
+
+## 通过本机 CloudDrive2 连接阿里云盘
+
+在 **远程存储 → 阿里云盘** 新建连接时，默认使用本机 CloudDrive2，无需申请阿里云盘开发者应用。
+
+1. 在本机另行[安装并启动 CloudDrive2](https://www.clouddrive2.com/help)。点击 **打开 CloudDrive2** 进入[本机管理页](http://127.0.0.1:19798/)。若只希望在本机保存网盘凭据，登录时取消勾选[同步数据到云端](https://www.clouddrive2.com/privacy)。
+2. 在 **云存储 → 添加云存储** 选择 **阿里云盘 Open**，按提示授权。在 [WebDAV 设置](https://www.clouddrive2.com/features)中启用 DAV 服务器，允许 CloudDrive 账号访问，关闭匿名访问。建议将访问根目录设为阿里云盘。
+3. 回到 FileManager，填写 CloudDrive2 登录邮箱和密码，或使用独立的 WebDAV 账号和密码。请勿填写阿里云盘密码。点击 **登录并保存**。默认启用 **只读连接**，需要上传时请确认服务端允许写入，再取消勾选。
+
+此入口固定使用 `http://127.0.0.1:19798/dav`。若更改了端口或服务路径，请在 **云盘（WebDAV）→ 其他 WebDAV 服务** 中填写实际地址。
+
+## 扫码直连阿里云盘和百度网盘
+
+在 **远程存储** 中选择 **阿里云盘 → 开发者应用直连** 或 **百度网盘**。扫码直连仅使用服务商的开放接口，无需 CloudDrive2 或 OpenList。
+
+1. 准备有扫码授权及相应文件访问权限的应用。FileManager 未内置通用应用密钥。普通网盘账号无法代替开发者应用凭据。
+   - 填写[阿里云盘开发者门户](https://www.alipan.com/developer)中已获批应用的 Client ID 和 Client Secret。本版本使用带应用密钥的二维码授权流程，请求 `user:base` 和 `file:all:read`，打开默认盘。
+   - 在[百度网盘开放平台](https://pan.baidu.com/union)创建应用，填写 App Key 和 Secret Key。登录表单下方提供[创建应用](https://pan.baidu.com/union/doc/使用入门/创建应用/)、[扫码授权](https://pan.baidu.com/union/doc/使用入门/接入授权/设备码模式授权/)和[目录权限](https://pan.baidu.com/union/doc/使用入门/接入授权/目录授权/)的官方说明。客户端请求 `basic,netdisk`，实际可见范围由应用权限和账号授权决定。
+2. 点击 **生成二维码**，使用对应网盘 App 扫码，在手机上核对应用和权限后确认。电脑读取根目录成功后，点击 **登录并保存**。过期、拒绝或取消后可重新生成二维码。
+3. 两个直连入口都只提供浏览、预览和下载。连接名称、应用 ID 等非敏感设置保存在本地数据库。应用密钥、访问令牌和刷新令牌默认仅在当前运行期间有效。勾选 **在系统钥匙串中记住凭据** 可跨重启保留，访问令牌到期前会尝试续期。失效后可编辑连接并重新扫码。
+4. 移除连接只删除本机配置和保存的凭据。要撤销平台授权，请在网盘账号的应用授权管理中操作。
+
+服务商可能对应用资格、可见目录、预览、下载速度和流量另有限制。需要上传时，可继续使用已有的 WebDAV 连接。
+
+## 连接云盘（WebDAV）
+
+在 **远程存储 → 云盘（WebDAV）** 中选择服务。使用 HTTPS，地址要包含服务路径，凭据单独填写。本机网关也可使用 `http://127.0.0.1:端口/dav/`。点 **登录并保存** 会先读取起始目录，首次连接建议勾选 **只读连接**。
+
+- **阿里云盘、百度网盘**。先在自己管理的 OpenList 中授权 [阿里云盘 Open](https://doc.oplist.org/guide/drivers/aliyundrive_open) 或 [百度网盘](https://doc.oplist.org/guide/drivers/baidu)。为专用账号开放 [WebDAV 读取权限](https://doc.oplist.org/guide/advanced/webdav)，将存储的 [WebDAV 策略设为本机代理](https://doc.oplist.org/guide/drivers/common)。填写网关的 `https://cloud.example.com/dav/` 地址及网关账号密码。要打开特定挂载目录，在 **高级设置 → 起始目录** 填写挂载名。FileManager 不接收网盘明文登录密码或 OAuth 令牌，不附带网关。阿里云 OSS 对象存储仍用独立入口。
+- **坚果云**。选择后自动填入 `https://dav.jianguoyun.com/dav`，使用坚果云账号和在「安全选项」生成的 [应用密码](https://help.jianguoyun.com/?p=2064)。
+- **Nextcloud 和其他 WebDAV 服务**。使用服务端提供的完整地址及应用密码。[Nextcloud 示例](https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html) 为 `https://cloud.example.com/remote.php/dav/files/用户名/`。
+
+支持 Basic 认证。客户端不跟随重定向。目录按单次 `PROPFIND` 返回的内容分页，响应上限 8 MiB，服务商还可能限制条目数量。预览和下载要求服务端提供文件大小。上传需有创建、上传及重命名权限，先写入同目录的临时文件，核对大小后通过 `MOVE` 和 `Overwrite: F` 提交。若服务器忽略此条件，请避免同时写入同一路径。网络中断或服务端缺少强 ETag 时，可能留下 `.filemanager-*` 临时文件。为避免 WebDAV 递归删除目录，请在原云盘管理删除操作。
 
 ## 连接 NAS（SMB）
 
@@ -69,7 +104,7 @@ MinIO 底栏会显示当前 Bucket 已用空间。服务端返回配额时，右
 | SFTP                   | `sftp://files.example.com:22`             | 填 SSH 用户名，选择 SSH Agent、私钥文件（可带口令）或密码。应用在认证前检查系统及用户的 OpenSSH `known_hosts`；首次连接请先向管理员核对主机指纹。                                                                                                                  |
 | FTP / 显式 FTPS        | `ftps://files.example.com:21`             | 填用户名和密码，匿名连接可填 `anonymous`。使用被动模式。对 FTPS，服务器需支持 `AUTH TLS` 并提供系统信任的证书；`ftp://` 使用明文。                                                                                                                                 |
 
-地址只填协议、主机和可选端口。对象存储的起始目录是 Bucket 内的前缀，例如 `backups/2026`；SFTP 和 FTP/FTPS 留空使用登录目录，填写 `/uploads` 使用服务器绝对路径，填写 `/` 使用服务器根目录。起始目录用于浏览范围；请用存储桶策略、服务器账号权限或服务端隔离限制访问。
+除 WebDAV 外，地址只填协议、主机和可选端口。对象存储的起始目录是 Bucket 内的前缀，例如 `backups/2026`；SFTP 和 FTP/FTPS 留空使用登录目录，填写 `/uploads` 使用服务器绝对路径，填写 `/` 使用服务器根目录。起始目录用于浏览范围；请用存储桶策略、服务器账号权限或服务端隔离限制访问。
 
 修改已填的服务器地址、共享名、账号或私钥路径会清空表单中输入的密码、口令和令牌。连接名、地址、访问账号等配置保存在应用的 SQLite 数据库。密码、Secret Access Key、令牌和私钥口令只保留到应用退出；勾选 **在系统钥匙串中记住凭据** 后，由 Linux Secret Service 保存（例如 GNOME Keyring 或支持 Secret Service 的 KWallet）。钥匙串不可用时可以选择本次运行使用。HTTPS 和 FTPS 使用系统 CA 信任链。
 
@@ -86,7 +121,7 @@ MinIO 底栏会显示当前 Bucket 已用空间。服务端返回配额时，右
 
 ## 实现与范围
 
-远程存储是 FileManager 内置能力。Rust 核心统一管理连接、凭据和任务；S3 与 OSS 复用 OpenDAL 的对象操作，NAS 使用内置 SMB 客户端，SFTP 使用 SSH，FTP/FTPS 使用独立的文件协议适配器。前端通过现有 Tauri IPC 访问，后台队列处理传输和取消。桌面版不需要额外部署服务，QuickJS 插件也无需扩大联网或凭据权限。新增协议可以沿用这个适配层；等到有共享连接、多用户权限或独立 API 的需求，再评估服务化。
+远程存储是 FileManager 内置能力。Rust 核心统一管理连接、凭据和任务；S3 与 OSS 复用 OpenDAL 的对象操作，NAS 使用内置 SMB 客户端，SFTP 使用 SSH，FTP/FTPS 使用独立的文件协议适配器。前端通过现有 Tauri IPC 访问，后台队列处理传输和取消。WebDAV 直连使用内置客户端，未提供 WebDAV 的网盘需另行配置兼容网关。QuickJS 插件无需扩大联网或凭据权限。新增协议可以沿用这个适配层；等到有共享连接、多用户权限或独立 API 的需求，再评估服务化。
 
 - 对象存储按前缀浏览，创建空目录时写入目录标记。MinIO/S3 支持列出账号可见的已有 Bucket，也可以固定到指定桶；当前不创建或删除 Bucket。OSS 仍需指定 Bucket。其他 S3 兼容厂商需提供 SigV4 和对应的列目录、读取、条件写入等 API；使用前请测试目标端点。
 - 下载先写本地临时文件，完整后再提交，同名文件会被保留。上传先检查同名项目，S3/OSS 尝试使用服务端条件写入，NAS 和 SFTP 使用不覆盖的重命名，FTP/FTPS 在重命名前再次检查。FTP 缺少可移植的条件重命名；OSS 版本控制开启或暂停时也会忽略禁止覆盖条件（[PutObject](https://www.alibabacloud.com/help/en/oss/developer-reference/putobject)、[CompleteMultipartUpload](https://www.alibabacloud.com/help/en/oss/developer-reference/completemultipartupload)）。这些场景应避免多个客户端同时写同一路径。

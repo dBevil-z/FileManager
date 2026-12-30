@@ -72,7 +72,7 @@
   min-width: 0;
   background: color-mix(in srgb, var(--bg) 82%, transparent);
   border: 1px solid var(--line-strong);
-  height: 31px;
+  min-height: 31px;
   border-radius: 8px;
   font-size: 11px;
   color: var(--muted);
@@ -85,10 +85,11 @@
 }
 .sidebar-search kbd {
   margin-left: auto;
+  flex: none;
   font-size: 9px;
   max-width: 45%;
 }
-.sidebar-search :is(kbd, span),
+.sidebar-search kbd,
 .sidebar-item > span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -168,8 +169,18 @@
 .sidebar-primary .sidebar-item:nth-child(4) {
   --side-tint: #3ab6a1;
 }
-.sidebar-primary .sidebar-item span {
+.sidebar-search span,
+.sidebar-primary .sidebar-item span,
+.sidebar-group[data-section="tools"] .sidebar-item > span,
+.sidebar-scroll > .sidebar-item > span {
   max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.sidebar-primary .sidebar-item span {
+  text-align: center;
+  text-wrap: balance;
 }
 .sidebar-primary .sidebar-item svg {
   color: color-mix(in srgb, var(--side-tint) 86%, var(--text));
@@ -200,12 +211,14 @@
   margin-top: 5px;
 }
 .sidebar-heading {
-  height: var(--side-title);
+  min-height: var(--side-title);
   gap: 4px;
   padding-right: 3px;
 }
 .sidebar-heading > button:first-child {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 5px;
   min-height: 23px;
   color: var(--muted);
@@ -238,6 +251,15 @@
 }
 .sidebar-hint:hover {
   color: var(--side-ink);
+}
+.sidebar-volume {
+  display: flex;
+  align-items: center;
+}
+.sidebar-volume .icon-button {
+  width: 24px;
+  height: 24px;
+  flex: none;
 }
 .sidebar-item meter {
   max-width: 29%;

@@ -237,23 +237,22 @@ pub fn insights(core: &Core, args: &Value) -> Result<Value> {
     }
     Ok(json!({"groups":groups.values().collect::<Vec<_>>()}))
 }
+pub(crate) const CACHE_DIRS: &[&str] = &[
+    ".cache/pip",
+    ".cache/uv",
+    ".cache/npm",
+    ".cache/yarn",
+    ".cache/pnpm",
+    ".cache/thumbnails",
+    ".cache/mesa_shader_cache",
+    ".npm/_cacache",
+    ".gradle/caches",
+    ".cargo/registry/cache",
+];
+
 pub fn allowed_cache(core: &Core, p: &Path) -> bool {
-    let rel = p.strip_prefix(&core.home_dir).unwrap_or(p);
-    let s = rel.to_string_lossy();
-    [
-        ".cache/pip",
-        ".cache/uv",
-        ".cache/npm",
-        ".cache/yarn",
-        ".cache/pnpm",
-        ".cache/thumbnails",
-        ".cache/mesa_shader_cache",
-        ".npm/_cacache",
-        ".gradle/caches",
-        ".cargo/registry/cache",
-    ]
-    .iter()
-    .any(|x| s == *x || s.starts_with(&format!("{x}/")))
+    p.strip_prefix(&core.home_dir)
+        .is_ok_and(|rel| CACHE_DIRS.iter().any(|x| rel.starts_with(x)))
         || p.ends_with(".next/cache")
         || p.ends_with(".parcel-cache")
 }

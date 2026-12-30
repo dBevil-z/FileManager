@@ -35,6 +35,7 @@ export function appContext(
     refresh: 0,
     navigate: vi.fn(),
     switchMenu: vi.fn(),
+    volumeUnmounted: vi.fn(),
     resetViewMemory: vi.fn(),
     restartApp: vi.fn(async () => {}),
     recentFolders: [],
@@ -126,6 +127,7 @@ export function installViewDOM() {
 export async function settle() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
+    await vi.dynamicImportSettled();
   });
 }
 export async function click(node: Element | null, type = "click") {

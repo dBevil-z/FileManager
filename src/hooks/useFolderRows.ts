@@ -87,16 +87,35 @@ export function useFolderRows(
   const compare = useMemo(() => {
     const collator = new Intl.Collator(locale, { numeric: true });
     const direction = descending ? -1 : 1;
+    function byField(a: Entry, b: Entry) {
+      switch (sort) {
+        case "kind":
+          return collator.compare(kindLabel(a), kindLabel(b));
+        case "extension":
+          return collator.compare(
+            a.is_dir ? "" : a.extension,
+            b.is_dir ? "" : b.extension,
+          );
+        case "modified":
+        case "created":
+        case "accessed":
+        case "size":
+        case "mode":
+        case "allocated":
+        case "links":
+          return (a[sort] ?? -1) - (b[sort] ?? -1);
+        case "inode":
+          return collator.compare(
+            a.inode_text ?? String(a.inode),
+            b.inode_text ?? String(b.inode),
+          );
+        default:
+          return collator.compare(a.name, b.name);
+      }
+    }
     return (a: Entry, b: Entry) =>
       Number(isFolder(b)) - Number(isFolder(a)) ||
-      direction *
-        (sort === "modified"
-          ? (a.modified || 0) - (b.modified || 0)
-          : sort === "size"
-            ? (a.size || 0) - (b.size || 0)
-            : sort === "kind"
-              ? collator.compare(kindLabel(a), kindLabel(b))
-              : collator.compare(a.name, b.name)) ||
+      direction * byField(a, b) ||
       collator.compare(a.name, b.name);
   }, [locale, sort, descending]);
   const layout = useMemo(() => {

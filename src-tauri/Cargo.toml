@@ -1,11 +1,12 @@
 [package]
 name = "filemanager"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 repository = "https://github.com/dBevil-z/FileManager"
 description = "A thoughtful file manager for Linux"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 [dependencies]
 filemanager-core = { path = "../crates/filemanager-core" }
 tauri = { version = "2", features = ["tray-icon"] }

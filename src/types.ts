@@ -12,6 +12,10 @@ export type Entry = {
   modified: number | null;
   created: number | null;
   accessed: number | null;
+  mode?: number;
+  allocated?: number;
+  links?: number;
+  inode_text?: string;
   inode: number;
   device: number;
   writable: boolean;
@@ -147,6 +151,7 @@ export type Settings = {
   sounds: boolean;
   shortcuts: Record<string, string>;
   newFileTemplates: string[];
+  listFields?: string[];
   indexWorkspaces: boolean;
   indexCollections: boolean;
   indexBookmarks: boolean;
@@ -269,8 +274,8 @@ export const defaultSettings: Settings = {
   startAtLogin: false,
   openShortcut: "Control+Alt+E",
   shelfShortcut: "Control+Alt+Space",
-  shelfOnDrag: true,
-  shelfOnHover: true,
+  shelfOnDrag: false,
+  shelfOnHover: false,
   sounds: false,
   shortcuts: {},
   newFileTemplates: ["txt", "docx", "xlsx", "pptx", "md", "csv"],

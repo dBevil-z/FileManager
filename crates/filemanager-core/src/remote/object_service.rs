@@ -277,6 +277,7 @@ impl Buckets {
             }
             self.entries.push_back(Entry {
                 path: format!("{}/", b.name),
+                kind: "bucket",
                 name: b.name,
                 is_dir: true,
                 size: None,

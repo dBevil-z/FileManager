@@ -8,55 +8,167 @@
     <script src="/app.js" defer></script>
   </head>
   <body>
-    <main>
-      <header>
-        <span class="mark">F</span>
-        <div>
-          <p class="eyebrow">FILEMANAGER · LOCAL TRANSFER</p>
-          <h1>局域网传输</h1>
+    <svg width="0" height="0" aria-hidden="true" class="symbols">
+      <defs>
+        <symbol id="download-icon" viewBox="0 0 24 24">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4" />
+        </symbol>
+        <symbol id="upload-icon" viewBox="0 0 24 24">
+          <path d="M12 15V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4" />
+        </symbol>
+        <symbol id="file-icon" viewBox="0 0 24 24">
+          <path
+            d="M6 2h8l6 6v12q0 2-2 2H6q-2 0-2-2V4q0-2 2-2Zm8 0v6h6M8 12h8m-8 4h5"
+          />
+        </symbol>
+        <symbol id="folder-icon" viewBox="0 0 24 24">
+          <path
+            d="M2 7V6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20"
+          />
+        </symbol>
+        <symbol id="image-icon" viewBox="0 0 24 24">
+          <rect x="3" y="3" width="18" height="18" rx="3" />
+          <path d="m5 20 10-10 6 6" />
+          <circle cx="8.5" cy="8.5" r="1.5" />
+        </symbol>
+        <symbol id="media-icon" viewBox="0 0 24 24">
+          <rect x="3" y="3" width="18" height="18" rx="3" />
+          <path d="m10 8 6 4-6 4Z" />
+        </symbol>
+      </defs>
+    </svg>
+    <header>
+      <div class="wrap">
+        <svg class="brand" viewBox="0 0 36 36" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M1 9a4 4 0 0 1 4-4h9l4 4h13a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4Z"
+          />
+          <path
+            stroke="white"
+            stroke-width="2"
+            d="M10 16h15l-3-3m4 10H11l3 3"
+          />
+        </svg>
+        <b>FileManager</b>
+        <h1>局域网传输</h1>
+        <div class="connection">
+          <span id="notice" role="status">连接中</span>
+          <span hidden
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" /></svg
+            ><time id="expiry"></time> 到期</span
+          >
         </div>
-      </header>
-      <p class="intro">同一网络，轻松互传。文件直接在设备之间传输。</p>
-      <p id="notice" role="status">正在连接电脑…</p>
-      <section class="shared-files">
-        <div class="section-title">
-          <h2>电脑共享的文件</h2>
-          <button id="refresh" type="button">刷新</button>
-        </div>
-        <p>仅显示电脑手动添加的共享文件，清单自动更新。</p>
-        <p id="share-status" role="status"></p>
-        <div class="download-selection">
-          <button id="select-all" type="button">全选共享文件</button
-          ><button id="download-selected" type="button" disabled>
-            下载所选 (0)</button
-          ><button id="clear-selection" type="button">清空选择</button>
-        </div>
-        <details class="selected-details">
-          <summary>已选文件（<span id="selected-count">0</span>）</summary>
-          <ul id="selected-items"></ul>
-        </details>
-        <div id="files" aria-busy="false"></div>
-        <p class="download-hint">
-          多选文件会打包为一个 ZIP 下载。电脑移除文件后，旧下载链接立即失效。
-        </p>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="access" hidden>
+        <svg class="lock" aria-hidden="true" viewBox="0 0 32 32">
+          <rect x="6" y="14" width="20" height="15" rx="4" />
+          <path d="M10 14V9a6 6 0 0 1 12 0v5m-6 6v3" />
+        </svg>
+        <h2>访问共享文件</h2>
+        <p>请输入发送方提供的密码，或打开完整分享链接。</p>
+        <form id="unlock" method="post" autocomplete="off">
+          <label for="password">访问密码</label>
+          <input
+            id="password"
+            type="password"
+            placeholder="输入访问密码"
+            aria-describedby="unlock-error"
+            maxlength="64"
+            required
+          />
+          <p id="unlock-error" role="alert"></p>
+          <button type="submit" class="primary">进入分享</button>
+        </form>
+        <p class="security">HTTP 传输未加密。请仅在可信局域网使用临时密码。</p>
       </section>
-      <section>
-        <div class="section-title">
+      <section id="disconnected" hidden>
+        <h2>无法访问分享</h2>
+        <p id="error" role="alert"></p>
+        <button id="retry" type="button">重新连接</button>
+      </section>
+      <div class="transfer">
+        <section class="shared-files" hidden>
+          <div class="title">
+            <div>
+              <h2>共享文件</h2>
+              <p id="summary"></p>
+            </div>
+            <button id="skip" type="button" hidden>发送到电脑</button>
+            <button id="refresh" aria-label="刷新" title="刷新" type="button">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
+              </svg>
+            </button>
+          </div>
+          <div class="download-selection" hidden>
+            <button id="select-all" type="button" aria-label="全选共享文件">
+              全选
+            </button>
+            <button id="clear-selection" type="button">清空选择</button>
+            <button
+              id="download-selected"
+              class="primary"
+              type="button"
+              disabled
+            >
+              下载所选 (0)
+            </button>
+          </div>
+          <details class="selected-details" hidden>
+            <summary>
+              查看已选文件（<span id="selected-count">0</span>）
+            </summary>
+            <ul id="selected-items"></ul>
+          </details>
+          <p id="share-status" role="status"></p>
+          <div id="files" aria-busy="false"></div>
+          <template id="empty-icon"
+            ><svg class="kind" aria-hidden="true">
+              <use href="#folder-icon" /></svg
+          ></template>
+          <template id="file-template">
+            <div class="file">
+              <label>
+                <input type="checkbox" />
+                <svg class="kind" aria-hidden="true"><use /></svg>
+                <span class="file-detail"
+                  ><strong dir="auto"></strong><small></small
+                ></span>
+              </label>
+              <button type="button">
+                <svg aria-hidden="true"><use href="#download-icon" /></svg>
+              </button>
+            </div>
+          </template>
+          <p class="download-hint">文件夹和多项内容会打包为 ZIP 下载。</p>
+        </section>
+        <section id="receive" hidden>
           <h2>发送到电脑</h2>
-          <span>单文件 ≤ 20 GiB</span>
-        </div>
-        <p>保存到电脑指定的接收目录，同名文件自动编号。</p>
-        <label class="choose" for="upload"
-          >选择文件发送<input id="upload" type="file" multiple
-        /></label>
-        <button id="cancel" type="button" hidden>取消当前发送</button>
-        <progress id="progress" max="100" value="0" hidden></progress>
-        <p id="upload-status" role="status"></p>
-      </section>
-      <footer>
-        关闭电脑上的传输窗口或到期后，链接会失效。<br />请保持两台设备连接同一
-        Wi-Fi 或局域网。
-      </footer>
+          <p>单个文件最大 20 GiB，同名自动编号。</p>
+          <label class="choose" for="upload">
+            <svg aria-hidden="true"><use href="#upload-icon" /></svg>
+            <span>选择文件发送</span>
+            <small>或将文件拖到此处</small>
+            <input id="upload" type="file" multiple disabled />
+          </label>
+          <progress
+            id="progress"
+            aria-label="发送进度"
+            max="100"
+            value="0"
+            hidden
+          ></progress>
+          <p id="upload-status" role="status"></p>
+          <button id="cancel" type="button" hidden>取消当前发送</button>
+        </section>
+      </div>
+      <footer hidden>请保持设备在同一局域网。HTTP 传输未加密。</footer>
     </main>
+    <iframe hidden name="download" title="文件下载"></iframe>
   </body>
 </html>

@@ -45,6 +45,9 @@ it("records a global open shortcut, rejects an in-app collision and keeps the ed
       );
     });
   await key({ key: "k", ctrlKey: true });
+  expect(ui.container.querySelector(".inline-warning")?.textContent).toBe(
+    "这个组合键已分配给 快速切换。",
+  );
   expect(
     button(ui.container.querySelector('[role="dialog"]')!, "保存").disabled,
   ).toBe(true);
@@ -279,6 +282,24 @@ it("finds live controls and key combinations without mounting unrelated panels",
   expect(ui.container.querySelector(".skin-grid")).not.toBeNull();
   await click(button(ui.container, "性能与资源"));
   expect(request).toHaveBeenCalledWith("resource_usage");
+});
+
+it("keeps automatic Shelf triggers off by default and lets users opt in independently", async () => {
+  const app = appContext();
+  const { container } = await mount(
+    providers(new ViewMemory(), <SettingsPage />, app),
+  );
+  await click(button(container, "桌面与 Drop Shelf"));
+  for (const [label, key] of [
+    ["拖动显示 Shelf", "shelfOnDrag"],
+    ["顶边触发", "shelfOnHover"],
+  ]) {
+    const trigger = button(container, label);
+    expect(trigger.getAttribute("aria-checked")).toBe("false");
+    await click(trigger);
+    expect(app.updateSettings).toHaveBeenLastCalledWith({ [key]: true });
+  }
+  expect(button(container, app.settings.shelfShortcut)).toBeDefined();
 });
 
 it("appends unique Shelf pins, rejects overflow and applies movement to the latest catalog", async () => {

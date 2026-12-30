@@ -2,6 +2,18 @@
 
 [English](file-tools.md) · [简体中文](file-tools.zh-CN.md)
 
+## KDE default file manager
+
+In **Settings → Default file manager**, select **Use FileManager** for the current user. This requires an installed copy, KDE Plasma, a systemd user session, XDG Desktop Portal with KDE and GTK backends, and Python 3 with PyGObject. Switching restarts the portal service. Finish screen sharing and open file dialogs first.
+
+![Four integration indicators in the KDE default file manager settings](screenshots/filemanager-integration.png)
+
+- Folders open in FileManager. Win+E moves with them if Dolphin held the binding. Custom bindings are left alone.
+- FileManager1 handles requests to reveal local items. If another file manager owns the service, close its windows and refresh the status. FileManager leaves existing windows open.
+- Portal clients can open files, select directories and multiple items, and save files. Switch to KDE for an individual request from the picker. Requests with extra choices use KDE and batch saves use GTK. Some GTK apps need a new login session. Applications with private dialogs or explicit launchers keep their own behavior.
+
+Select **Restore previous settings** on the same page before uninstalling, moving the executable or downgrading. Keep the rollback record in `~/.config/filemanager/desktop-integration/` while enabled.
+
 ## Verify a checksum manifest
 
 Open **Tools → Verify checksum manifest**, choose a GNU `SHA256SUMS` or `SHA512SUMS` file and start verification. Each row reports match, mismatch, missing file, unsafe path or read failure. Filter by filename or status, or show issues only. Expand a row to compare and copy the expected and actual digests. **Copy all issues** copies the issue summary for the entire manifest. Verification is read-only, runs in the background and can be cancelled; Task Center also shows its status.
@@ -52,7 +64,9 @@ In **Packages**, press Ctrl+F to search names, versions and descriptions. Separa
 
 ## Smart Clean
 
-The gauge shows usage on your home drive. **Start scan** checks Downloads, `~/.cache` and `~/.npm/_cacache`. Select the scope below the button to choose one or more folders. Rescans reuse the selected scope. Scanning is read-only and continues in the background when you leave the page.
+When you open **Smart Clean**, a quick scan checks Downloads, Desktop, Documents, Videos and known caches. It lists up to three of the largest files per category. Select a file to locate it or a category for a targeted scan. Time and entry limits can produce a partial result. Choose a smaller scope to check it more closely.
+
+**Start scan** also checks for duplicates. Its default scope includes `~/.cache` and caches such as npm, Gradle and Cargo. Select the scope below the button to choose one or more folders. Rescans reuse the selected scope. Scans are read-only. A manual scan continues in the background when you leave the page.
 
 - **Targeted scans** cover duplicates, developer and app caches, large files, old downloads, installers, screen recordings and mail attachments. Old downloads use modification times within Downloads. Mail attachments default to `~/.local/share/akonadi/file_db_data`. Check that you can download the mail again. Open Packages to review residual settings and multiple versions.
 - **Scan rules** adjust the large file and old download thresholds, initially over 500 MiB and over 90 days. Duplicate detection compares nonempty files of equal size using SHA-256, up to 1 GiB per file and 3 GiB of reads. If you reach a scan or report limit, try a smaller folder.
@@ -89,7 +103,7 @@ New entries receive new IDs, with collection/bookmark/workspace/search relations
 
 In KDE, open these pages from KRunner with `filemanager settings`, `filemanager tasks` or `filemanager trash`.
 
-- **Settings**. Press Ctrl+F to find a category, setting, template or shortcut such as `Ctrl+K`. Escape clears the query. Reset the appearance, new file types and shortcuts separately. Add, reorder or unpin Drop Shelf folders to assign keys 1–9. Removing the last pin restores common locations. Resource polling runs while the resource panel is visible.
+- **Settings**. Press Ctrl+F to find a category, setting, template or shortcut such as `Ctrl+K`. Escape clears the query. Reset the appearance, new file types and shortcuts separately. Drop Shelf stays closed by default when dragging files or hovering at the top edge. Use Ctrl+Alt+Space to open it manually. In Desktop and Drop Shelf settings you can enable either trigger, or add, reorder and unpin folders to assign keys 1–9. Removing the last pin restores common locations. Resource polling runs while the resource panel is visible.
 - **Task Center**. Active and queued jobs appear first. Filter by type, status or path. Expand a job to see elapsed time, copy errors or locate output files. Manifest checks include a summary by outcome. Detailed results expire. To undo an operation, open **Operation history**, verify the operation and timestamp, then confirm after background jobs finish.
 - **Trash**. Search by original path or name and filter by type and deletion date. Select all applies to the current page. Selections persist across pages and clear when filters change. Restoring in place preserves existing files. **Restore to…** picks an unused name at the destination and keeps the original in Trash for cross-volume copies. Choose a destination outside Trash with no symbolic links in the path.
 - **Permanent deletion**. Clear filters and selections before emptying Trash. The confirmation lists the top-level entries in scope. Other entries added later are kept. Deleting a folder permanently removes its contents. The listing excludes folder contents from size totals and does not check for individual changes deep inside a folder.
@@ -115,7 +129,7 @@ In KDE, open these pages from KRunner with `filemanager settings`, `filemanager 
 
 - Expand a wide dialog with its top-right button or double-click the title. Esc closes the topmost dialog.
 - **Quick switcher** — Press Ctrl+K and choose a category. In **All** or **Files**, type at least two characters to search the active folder or workspace. Other pages search your home folder. Changing the query or closing the dialog stops the previous temporary search. Ctrl+Enter carries the query into Advanced Search.
-- **File picker** — Ctrl+L edits the path, Ctrl+F filters this folder, Ctrl+H toggles hidden entries and Alt+↑ goes up. You can create a destination folder. Multiple selections persist across folders. Review the selection before confirming an upload or share. Select up to 256 items for a LAN share or 1,000 for a remote upload.
+- **File picker** — Drag any edge or corner to resize the dialog. Click a folder in the path to jump to that level. Switch between icons, list and columns on the toolbar. The dialog remembers its size, expanded state and view across restarts, even when navigation memory is off. Back and Forward (Alt+← and Alt+→) revisit folders until you close the picker. In columns, click a folder to open it or use its checkbox to select it when choosing folders. Ctrl+L edits the path, Esc leaves path editing, Ctrl+F filters this folder, Ctrl+H toggles hidden entries and Alt+↑ goes up. You can create a destination folder. Multiple selections persist across folders. Review the selection before confirming an upload or share. Select up to 256 items for a LAN share or 1,000 for a remote upload.
 - **File operations** — Text templates accept initial content. Batch rename shows old and new names and can show changed items only. Compare conflicting versions before confirming replacements. A file marked Skip stays in place even if the destination disappears.
 - **Extraction** — Select up to 1,000 items across pages. Selecting a folder includes its descendants. To exclude individual files, uncheck the folder and select the files you want. Filtering applies to the current page and requires a selection before extraction. Clear the filter and selection to use **Extract all**.
 - **Compare and sync** — Check the transfer direction. Switching pages and filtering preserves checked items, with a count for those outside the current view. Changing direction clears the selection.

@@ -101,6 +101,54 @@ async function open(
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("disables page selection while a new page is pending in the grid", async () => {
+  let finish!: (listing: Listing) => void;
+  const { box } = await open((path, cursor) =>
+    cursor
+      ? new Promise<Listing>((resolve) => {
+          finish = resolve;
+        })
+      : page(path, ["old.txt"], "more"),
+  );
+  await click(button(box, "work"));
+  await click(button(box, "图标视图"));
+  const select = () =>
+    box.querySelector<HTMLInputElement>('[aria-label="选择本层本页"]')!;
+  await click(button(box, "下一页"));
+  expect(select().disabled).toBe(true);
+  await act(async () => finish(page("work/", ["new.txt"])));
+  expect(select().disabled).toBe(false);
+  await click(select());
+  expect(
+    box.querySelector<HTMLInputElement>('[aria-label="选择 new.txt"]')!.checked,
+  ).toBe(true);
+});
+
+it("refreshes the parent column when deleting the last object removes a prefix", async () => {
+  const { box } = await open((path) => page(path, ["only.txt"]), true);
+  const normal = rpc.getMockImplementation()!;
+  let removed = false;
+  rpc.mockImplementation(async (op, args = {}) => {
+    if (op === "remote_delete") removed = true;
+    if (removed && op === "remote_list" && args.bucket)
+      return page(String(args.path), args.path ? [] : ["notes.txt"]);
+    return normal(op, args);
+  });
+  await click(button(box, "分栏视图"));
+  await click(button(box, "work"));
+  const work = () => box.querySelector('.remote-columns [title="work/"]');
+  expect(work()).toBeTruthy();
+  await click(button(box, "操作 · only.txt"));
+  await click(
+    button(document.body.querySelector('[role="menu"]')!, "永久删除"),
+  );
+  expect(removed).toBe(true);
+  expect(work()).toBeNull();
+  await click(button(box, "上级目录"));
+  expect(work()).toBeNull();
+  expect(button(box, "notes.txt")).toBeTruthy();
+});
+
 it("expands lazily with independent child pages and uses full paths for nested operations", async () => {
   const { box, memory } = await open((path, cursor) =>
     path === "work/"

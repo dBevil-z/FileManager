@@ -2,6 +2,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { request, desktop } from "../api";
+import { setLanguage } from "../i18n";
 import { ViewMemory } from "../lib/view-memory";
 import {
   appContext,
@@ -156,6 +157,35 @@ it("intersects plugin permissions, update status and author search, then request
     ["plugins_list"],
     ["plugin_inspect", { builtin: "official.demo" }],
   ]);
+});
+
+it("filters undated usage before scaling the chart and preserves real model names", async () => {
+  const row = { input: 10, output: 0, cache_read: 0 };
+  rpc.mockResolvedValueOnce({ projects: [], apps: [] }).mockResolvedValue({
+    totals: { sessions: 1, total: 10, cache_read: 0 },
+    days: [
+      { ...row, name: "未知日期", input: 100 },
+      { ...row, name: "2026-12-01" },
+    ],
+    models: [
+      { ...row, name: "未知模型" },
+      { ...row, name: "设置" },
+    ],
+  });
+  setLanguage("en");
+  try {
+    const { container } = await mount(providers(new ViewMemory(), <Agents />));
+    await click(button(container, "Usage"));
+    const bars = container.querySelectorAll<HTMLElement>(".usage-chart > div");
+    expect(bars).toHaveLength(1);
+    expect(bars[0].style.height).toBe("100%");
+    expect(container.querySelector("tbody")?.textContent).toContain(
+      "Unknown model",
+    );
+    expect(container.querySelector("tbody")?.textContent).toContain("设置");
+  } finally {
+    setLanguage("zh-CN");
+  }
 });
 
 it("keeps masked MCP configuration out of search and permits clearing a project filter with no matching usage", async () => {

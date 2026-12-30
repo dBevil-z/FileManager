@@ -1,3 +1,4 @@
+mod chooser;
 mod diagnostics;
 mod graphics;
 mod integration;
@@ -10,9 +11,29 @@ use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{Emitter, Manager};
 
+struct Labels(&'static Value);
+
+impl Labels {
+    fn new(settings: &Value) -> Self {
+        static LABELS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!(concat!(
+                env!("OUT_DIR"),
+                "/native-labels.json"
+            )))
+            .expect("native labels generated at build time")
+        });
+        Self(&LABELS[settings["language"].as_str().unwrap_or("zh-CN")])
+    }
+
+    fn get<'a>(&self, key: &'a str) -> &'a str {
+        self.0[key].as_str().unwrap_or(key)
+    }
+}
+
 #[derive(Default)]
 pub struct NativeState {
     main_polled: std::sync::atomic::AtomicBool,
+    memory_busy: std::sync::atomic::AtomicBool,
     main_unresponsive: std::sync::atomic::AtomicBool,
     settings: Mutex<Value>,
     shelf_size: Mutex<Option<tauri::LogicalSize<f64>>>,
@@ -25,7 +46,7 @@ pub struct NativeState {
 
 #[tauri::command]
 async fn request(
-    input: Value,
+    mut input: Value,
     window: tauri::WebviewWindow,
     core: tauri::State<'_, Core>,
     app: tauri::AppHandle,
@@ -43,10 +64,24 @@ async fn request(
             None | Some("catalog" | "settings")
         );
     let update = catalog_changed || matches!(op, Some("undo" | "write_text" | "rename_apply"));
+    let heavy = matches!(
+        op,
+        Some("list_directory" | "remote_list" | "search" | "remote_preview")
+    );
+    // A tray close must also invalidate starts queued on the blocking pool.
+    if op == Some("lan_start") {
+        input["lan_generation"] = json!(filemanager_core::lan::generation(&core));
+    }
     let log = app.state::<Diagnostics>().inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || log.request(&core, input))
         .await
-        .map_err(|e| e.to_string())??;
+        .map_err(|e| e.to_string())?;
+    if heavy {
+        app.state::<NativeState>()
+            .memory_busy
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    let result = result?;
     if update {
         let _ = app.emit("filemanager-data-changed", ());
         let handle = app.clone();
@@ -88,10 +123,26 @@ fn configure_process() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
         libc::mallopt(libc::M_ARENA_MAX, 2);
+        // Keep full-window paint buffers from raising glibc's dynamic mmap threshold.
+        if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none() {
+            libc::mallopt(libc::M_MMAP_THRESHOLD, 256 * 1024);
+        }
     }
     #[cfg(target_os = "linux")]
-    if std::env::var_os("WEBKIT_SKIA_GPU_PAINTING_THREADS").is_none() {
-        unsafe { std::env::set_var("WEBKIT_SKIA_GPU_PAINTING_THREADS", "1") };
+    {
+        use filemanager_core::process;
+        // Bound both async pools and skip the WebKit JIT code cache. Respect launcher overrides.
+        let mut managed = Vec::new();
+        for key in process::runtime_overrides() {
+            unsafe { std::env::remove_var(key) };
+        }
+        for (key, value) in process::RUNTIME_DEFAULTS {
+            if std::env::var_os(key).is_none() {
+                unsafe { std::env::set_var(key, value) };
+                managed.push(key);
+            }
+        }
+        unsafe { std::env::set_var(process::RUNTIME_MARKER, managed.join(",")) };
     }
 }
 
@@ -145,6 +196,7 @@ pub fn run() {
         .manage(graphics)
         .manage(core)
         .manage(NativeState::default())
+        .manage(chooser::Chooser::default())
         .manage(updates::UpdateState::default())
         .register_asynchronous_uri_scheme_protocol("filemanager-media", move |_ctx, req, responder| {
             let core = media_core.clone();
@@ -179,7 +231,7 @@ pub fn run() {
             let diagnostics = Diagnostics::start(&core.data_dir);
             app.state::<graphics::Graphics>().log(&diagnostics);
             app.manage(diagnostics);
-            let settings = if stored.is_object() { stored } else { json!({"showTray":true,"startAtLogin":false,"shelfShortcut":"Control+Alt+Space","shelfOnDrag":true,"shelfOnHover":true}) };
+            let settings = if stored.is_object() { stored } else { json!({"showTray":true,"startAtLogin":false,"shelfShortcut":"Control+Alt+Space","shelfOnDrag":false,"shelfOnHover":false}) };
             let mut warnings = Vec::new();
             if let Err(e) = native::install_drag(&main) { warnings.push(e.to_string()); }
             if let Err(e) = native::create_tray(app.handle()) { warnings.push(e); }
@@ -200,9 +252,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|w,event| {
+            if matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::CloseRequested { .. }) {
+                w.state::<NativeState>().memory_busy.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             if let tauri::WindowEvent::CloseRequested{api,..}=event {
                 if w.label()=="main" {
                     let _=filemanager_core::lan::stop_all(w.state::<Core>().inner());
+                    w.state::<Core>().cancel_cloud_login();
                     let background=w.app_handle().tray_by_id("filemanager").is_some() && w.state::<NativeState>().settings.lock().is_ok_and(|s|s["showTray"]!=false);
                     if background {api.prevent_close();let _=w.hide();}else{w.app_handle().exit(0);}
                 } else if w.label()=="shelf" {api.prevent_close();let _=w.hide();}
@@ -238,6 +294,11 @@ mod process_tests {
         const KEY: &str = "WEBKIT_SKIA_GPU_PAINTING_THREADS";
         if std::env::var_os("FILEMANAGER_TEST_GRAPHICS_CHILD").is_some() {
             super::configure_process();
+            super::configure_process();
+            let keys: Vec<_> = filemanager_core::process::runtime_overrides().collect();
+            assert!(keys.contains(&"TOKIO_WORKER_THREADS"));
+            assert!(!keys.contains(&"JSC_useJIT"));
+            assert_eq!(std::env::var("JSC_useJIT").unwrap(), "true");
             println!("graphics-threads={}", std::env::var(KEY).unwrap());
             return;
         }
@@ -251,6 +312,9 @@ mod process_tests {
                     "--nocapture",
                 ])
                 .env("FILEMANAGER_TEST_GRAPHICS_CHILD", "1")
+                .env_remove(filemanager_core::process::RUNTIME_MARKER)
+                .env_remove("TOKIO_WORKER_THREADS")
+                .env("JSC_useJIT", "true")
                 .env_remove(KEY);
             if let Some(value) = inherited {
                 command.env(KEY, value);

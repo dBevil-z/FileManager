@@ -2,6 +2,30 @@
 
 [English](verification.md) · [简体中文](verification.zh-CN.md)
 
+## 0.3.1 desktop integration and sharing · 2026-12-30
+
+Local checks passed 456 frontend, 229 Rust and 24 Python tests. Counts exclude duplicate child runs. The Python private bus test ran separately. Eight interface languages passed validation. The 100,000-file paging test also passed separately.
+
+- On Ubuntu 24.04, KDE Plasma 5.27 and X11, we switched the folder handler, Win+E and the portal chooser, restored the previous configuration and enabled them again. FileManager took over Show in Folder after Dolphin exited. Open and Save As requests both opened FileManager windows and were cancelled. Temporary profiles and a private bus covered recovery, cancellation and missing backends.
+- Chromium and WebKit used a local HTTP test server. A simulated source change left the browser transfer page and its selection intact after a failed download. The ZIP retry returned the expected bytes. Screenshots use sample data.
+- Dual-pane navigation after unmount used simulated devices. Test services covered WebDAV ranges and cloud token renewal. Release checks did not access physical drives, phones or live cloud accounts, or retest live SMB, Docker NAS or Wayland.
+
+## File picker and memory · 2026-12-30
+
+With navigation memory off, the picker in an isolated X11 session changed from a 940×640 list to a 1056×712 icon grid. Both dimensions and view survived a full restart. After expanding and restarting again, the expanded picker restored to 1056×712. The toolbar and Alt+← and Alt+→ navigated the same history. Visiting a new folder after going back cleared the forward history.
+
+Process-tree memory in MiB uses 1380×880 windows, temporary profiles, 12 round trips between directories of 1,600 and 8 text files and 12 seconds of idle time. FileManager used software rendering and file type icons. PSS apportions shared pages, while summed RSS can count them more than once. Dolphin used address bar navigation. Shared KDE services outside its process tree are excluded.
+
+| Version | Empty PSS | Sampled peak PSS | Idle PSS | Idle RSS |
+| --- | ---: | ---: | ---: | ---: |
+| FileManager before | 212.7 | 270.1 | 246.0 | 525.2 |
+| FileManager after | 168.4 | 194.2 | 189.2 | 462.8 |
+| Dolphin | 52.6 | 57.5 | 53.5 | 147.1 |
+
+After installation, a separate 30-round test went from 157.0 to 204.6 MiB PSS, peaked at 206.5 MiB and settled at 198.6 MiB after 60 seconds idle. The desktop now ran the new build too, changing the share of common pages. This run measures recovery within one session. WebKit retained some memory, and the test does not establish a long-term ceiling.
+
+Lower memory use trades off CPU time. In a separate comparison with the other changes in place, disabling JIT reduced idle PSS from 210.3 to 192.7 MiB compared with baseline JIT and added about one second of CPU time over 12 rounds. Launch with `JSC_useJIT=true filemanager` after a full exit to re-enable JIT. These short local runs depend on window size, previews, session length and other running applications.
+
 ## 0.3.0 desktop workflows · 2026-12-29
 
 Local checks passed 389 frontend tests, 196 Rust tests and nine release and cleanup script tests. The 100,000-file paging benchmark also passed separately. Signature and public upgrade checks run separately during release verification. The two integration tests requiring live SMB and Docker NAS services were not repeated for this release.

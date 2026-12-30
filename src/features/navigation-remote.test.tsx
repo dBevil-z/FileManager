@@ -2,7 +2,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RemoteStoragePage, type Listing, type Profile } from "./RemoteStorage";
-import { request } from "../api";
+import { desktop, request } from "../api";
 import { ViewMemory } from "../lib/view-memory";
 import {
   appContext,
@@ -70,6 +70,7 @@ it("closes a late remote cursor when its page was left while loading", async () 
 });
 beforeEach(() => {
   installViewDOM();
+  vi.mocked(desktop).mockReset().mockResolvedValue(undefined);
   serial = 0;
   cursors.clear();
   rpc.mockReset();
@@ -282,6 +283,17 @@ const editorFields = (container: HTMLElement) => (name: string) =>
   [...container.querySelectorAll<HTMLLabelElement>(".remote-form label")].find(
     (label) => label.textContent === name,
   )!.control as HTMLInputElement;
+
+async function selectAliMethod(
+  container: HTMLElement,
+  method: "alipan" | "clouddrive2",
+) {
+  await act(async () => {
+    const select = editorFields(container)("连接方式");
+    select.value = method;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
 
 it("keeps required fields visible, masks credentials on submit and clears them when switching protocols", async () => {
   const memory = new ViewMemory();
@@ -604,4 +616,264 @@ it("keeps pins in the same Bucket on rename and isolates other connections and b
   ).toBe("deep");
   await click(button(container, "取消收藏此目录"));
   expect(places()).toBeNull();
+});
+
+it("connects cloud drives via a WebDAV endpoint and drops secrets on preset changes", async () => {
+  const memory = new ViewMemory();
+  const ui = await mount(providers(memory, <RemoteStoragePage />));
+  const { container } = ui;
+  await click(container.querySelector(".remote-cloud"));
+  const field = editorFields(container);
+  expect(container.textContent).toContain("阿里云盘、百度网盘（OpenList）");
+  await input(field("连接名称"), "云盘");
+  await input(field("服务器地址"), "https://cloud.example/dav");
+  await input(field("用户名"), "test");
+  await input(field("密码"), "gateway-secret");
+  await act(async () => {
+    const preset = field("云盘服务");
+    preset.value = "nutstore";
+    preset.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(field("密码").value).toBe("");
+  expect(field("用户名").value).toBe("");
+  expect(field("服务器地址").value).toBe("https://dav.jianguoyun.com/dav");
+  await input(field("用户名"), "test@example.com");
+  await input(field("密码"), "app-password");
+  const config = {
+    label: "云盘",
+    endpoint: "https://dav.jianguoyun.com/dav",
+    root: "",
+    read_only: false,
+    provider: { kind: "webdav", user: "test@example.com", service: "nutstore" },
+  };
+  rpc.mockImplementation(async (op) => {
+    if (op === "remote_test") return { ok: true };
+    if (op === "remote_save") return { ...profiles[0], config };
+    if (op === "remote_list") return list(["file.txt"]);
+    throw new Error(op);
+  });
+  await click(button(container, "登录并保存"));
+  const draft = {
+    config,
+    remember: false,
+    secret: { value: "app-password", token: "" },
+  };
+  expect(rpc).toHaveBeenCalledWith("remote_test", draft);
+  expect(rpc).toHaveBeenCalledWith("remote_save", draft);
+  expect(container.textContent).toContain("file.txt");
+  expect(container.textContent).toContain("上传文件");
+  expect(container.querySelector('[aria-label="删除 file.txt"]')).toBeNull();
+  expect(JSON.stringify(memory.snapshot())).not.toContain("app-password");
+  await click(button(container, "编辑远程连接"));
+  expect(field("云盘服务").value).toBe("nutstore");
+  expect(field("密码").required).toBe(false);
+  await ui.unmount();
+  memory.dispose();
+});
+
+it("defaults Aliyun Drive to local CloudDrive2, checks the DAV root and keeps the preset on edit", async () => {
+  const memory = new ViewMemory();
+  const ui = await mount(providers(memory, <RemoteStoragePage />));
+  const root = ui.container;
+  const field = editorFields(root);
+  await click(button(root, "添加 阿里云盘 连接"));
+  expect(field("连接方式").value).toBe("clouddrive2");
+  expect(field("服务器地址").readOnly).toBe(true);
+  expect(root.textContent).not.toContain("Client Secret");
+  await click(button(root, "打开 CloudDrive2"));
+  expect(desktop).toHaveBeenCalledWith("open_url", {
+    url: "http://127.0.0.1:19798/",
+  });
+  await input(field("用户名"), "me@example.com");
+  await input(field("密码"), "discard-this");
+  await selectAliMethod(root, "alipan");
+  expect(field("Client Secret").value).toBe("");
+  await input(field("Client Secret"), "discard-app");
+  await selectAliMethod(root, "clouddrive2");
+  expect(field("用户名").value).toBe("");
+  expect(field("密码").value).toBe("");
+  await input(field("用户名"), "me@example.com");
+  await input(field("密码"), "dav-secret");
+  const config = {
+    label: "阿里云盘",
+    endpoint: "http://127.0.0.1:19798/dav",
+    root: "",
+    provider: {
+      kind: "webdav",
+      service: "clouddrive2",
+      user: "me@example.com",
+    },
+    read_only: true,
+  };
+  rpc.mockRejectedValueOnce("WebDAV denied");
+  await click(button(root, "登录并保存"));
+  expect(root.textContent).toContain("WebDAV denied");
+  expect(rpc.mock.calls.some(([op]) => op === "remote_save")).toBe(false);
+  rpc
+    .mockResolvedValueOnce({ ok: true })
+    .mockResolvedValueOnce({ ...profiles[0], id: "cd2", config })
+    .mockResolvedValueOnce(list(["云端.txt"]));
+  await click(button(root, "登录并保存"));
+  const draft = {
+    config,
+    remember: false,
+    secret: { value: "dav-secret", token: "" },
+  };
+  expect(rpc).toHaveBeenCalledWith("remote_test", draft);
+  expect(rpc).toHaveBeenCalledWith("remote_save", draft);
+  expect(root.textContent).toContain("云端.txt");
+  expect(root.textContent).not.toContain("上传文件");
+  await click(button(root, "编辑远程连接"));
+  expect(root.querySelector('input[value="alipan"]:checked')).toBeTruthy();
+  expect(field("服务器地址").value).toBe(config.endpoint);
+  expect(field("密码").required).toBe(false);
+  await click(button(root, "取消"));
+  await click(root.querySelector(".remote-connections button"));
+  const search = root.querySelector<HTMLInputElement>(
+    '.remote-heading input[type="search"]',
+  )!;
+  for (const query of ["webdav", "CloudDrive2", "阿里云盘"]) {
+    await input(search, query);
+    expect(root.querySelector(".remote-connection")?.textContent).toContain(
+      "阿里云盘",
+    );
+  }
+  expect(JSON.stringify(memory.snapshot())).not.toMatch(
+    /discard-this|discard-app|dav-secret/,
+  );
+  await ui.unmount();
+  memory.dispose();
+});
+
+it("keeps device sign-in separate from WebDAV, confirms the ticket once and opens a read-only drive", async () => {
+  const memory = new ViewMemory();
+  const provider = { kind: "alipan", client_id: "drive-app" };
+  const result = {
+    ...profiles[0],
+    id: "ali",
+    config: {
+      provider,
+      label: "阿里云盘",
+      endpoint: "https://openapi.alipan.com",
+      root: "",
+      read_only: true,
+    },
+  };
+  const normal = rpc.getMockImplementation()!;
+  rpc.mockImplementation(async (op, args: any) => {
+    if (op === "remote_cloud_start")
+      return {
+        ticket: "transient-ticket",
+        image: "data:image/png;base64,AA==",
+        interval: 0.01,
+        expires_in: 180,
+      };
+    if (op === "remote_cloud_poll") return { status: "ready" };
+    if (op === "remote_cloud_finish") return result;
+    if (op === "remote_cloud_cancel") return null;
+    if (op === "remote_list") return list(["native.txt"]);
+    return normal(op, args);
+  });
+  const ui = await mount(providers(memory, <RemoteStoragePage />));
+  const root = ui.container;
+  await click(button(root, "添加 阿里云盘 连接"));
+  await selectAliMethod(root, "alipan");
+  const fields = editorFields(root);
+  expect(root.querySelector(".cloud-login-help")?.textContent).not.toContain(
+    "OpenList",
+  );
+  expect((button(root, "生成二维码") as HTMLButtonElement).disabled).toBe(true);
+  await input(fields("Client ID"), "drive-app");
+  await input(fields("Client Secret"), "private-app-value");
+  expect(fields("Client Secret").type).toBe("password");
+  await input(fields("连接名称"), "长".repeat(34));
+  await click(button(root, "生成二维码"));
+  expect(rpc.mock.calls.some(([op]) => op === "remote_cloud_start")).toBe(
+    false,
+  );
+  await input(fields("连接名称"), "阿里云盘");
+  await click(button(root, "生成二维码"));
+  expect(rpc).toHaveBeenCalledWith(
+    "remote_cloud_start",
+    expect.objectContaining({ provider, client_secret: "private-app-value" }),
+  );
+  expect(root.querySelector(".cloud-qr img")).toBeTruthy();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 45));
+  });
+  expect(rpc).toHaveBeenCalledWith("remote_cloud_poll", {
+    ticket: "transient-ticket",
+  });
+  expect(rpc.mock.calls.some(([op]) => op === "remote_cloud_finish")).toBe(
+    false,
+  );
+  await click(button(root, "登录并保存"));
+  expect(rpc).toHaveBeenCalledWith("remote_cloud_finish", {
+    ticket: "transient-ticket",
+    remember: false,
+    label: "阿里云盘",
+  });
+  expect(root.textContent).toContain("native.txt");
+  expect(root.textContent).not.toContain("上传文件");
+  expect(
+    rpc.mock.calls.some(([op]) => op === "remote_save" || op === "remote_test"),
+  ).toBe(false);
+  expect(JSON.stringify(memory.snapshot())).not.toMatch(
+    /private-app-value|transient-ticket/,
+  );
+  await ui.unmount();
+  memory.dispose();
+});
+
+it("drops Baidu secrets and revokes the QR when switching providers", async () => {
+  const memory = new ViewMemory();
+  const ui = await mount(providers(memory, <RemoteStoragePage />));
+  const root = ui.container;
+  await click(button(root, "添加 百度网盘 连接"));
+  const fields = editorFields(root);
+  await input(fields("App Key"), "baidu-id");
+  await input(fields("Secret Key"), "private-baidu");
+  const docs = root.querySelector(".cloud-docs")!;
+  for (const [title, path] of [
+    ["创建应用", "创建应用"],
+    ["扫码授权", "接入授权/设备码模式授权"],
+    ["目录权限", "接入授权/目录授权"],
+  ]) {
+    await click(button(docs, title));
+    expect(desktop).toHaveBeenLastCalledWith("open_url", {
+      url: encodeURI("https://pan.baidu.com/union/doc/使用入门/" + path + "/"),
+    });
+  }
+  expect(fields("Secret Key").value).toBe("private-baidu");
+  expect(rpc.mock.calls.some(([op]) => op === "remote_cloud_start")).toBe(
+    false,
+  );
+  rpc.mockResolvedValueOnce({
+    ticket: "discard-ticket",
+    image: "data:image/png;base64,AA==",
+    interval: 10,
+    expires_in: 60,
+  });
+  await click(button(root, "生成二维码"));
+  expect(rpc).toHaveBeenCalledWith(
+    "remote_cloud_start",
+    expect.objectContaining({
+      provider: { kind: "baidu", client_id: "baidu-id" },
+    }),
+  );
+  await click(root.querySelector('input[value="alipan"]'));
+  expect(rpc).toHaveBeenCalledWith("remote_cloud_cancel", {
+    ticket: "discard-ticket",
+  });
+  expect(root.querySelector(".cloud-docs")).toBeNull();
+  expect(fields("密码").value).toBe("");
+  await selectAliMethod(root, "alipan");
+  expect(fields("Client ID").value).toBe("");
+  expect(fields("Client Secret").value).toBe("");
+  expect(root.querySelector(".cloud-qr img")).toBeNull();
+  expect(JSON.stringify(memory.snapshot())).not.toMatch(
+    /discard-ticket|private-baidu/,
+  );
+  await ui.unmount();
+  memory.dispose();
 });

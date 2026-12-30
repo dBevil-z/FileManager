@@ -29,13 +29,23 @@ RPM 尚未发布；对应更新适配为将来打包预留，当前不宣称 RPM
 
 0.2.3 及以前的“检查更新”只打开网页。请先安装 0.2.4 或更新版本，以启用真正的更新功能。选择一种安装方式，避免多个桌面入口或旧进程继续驻留。升级前保存正在编辑的文件，完成文件传输。应用保留工作空间、设置、会话和操作历史。
 
+**先恢复 KDE 设置。** 如果启用了桌面集成，卸载、移动程序或降级到 0.3.0 等旧版本之前，先在 **设置 → 默认文件管理器** 点击 **恢复原设置**。旧版无法处理新的文件定位和系统选择请求。切换会重启 Portal，请先结束屏幕共享并关闭选择窗口。
+
+如果程序无法启动，先完全退出 FileManager，在当前 KDE 用户会话中进入与启用集成时版本对应的可信源码目录，运行以下命令。最后一个参数可换成原可执行文件的绝对路径。请保留恢复记录，勿使用 sudo。
+
+```bash
+/usr/bin/python3 -I scripts/desktop-integration.py disable "$HOME/.local/bin/filemanager"
+```
+
+如需更新已启用的选择器后端，请在升级后先恢复原设置，再点击 **一键替换**。
+
 用户安装默认目录为 `$XDG_DATA_HOME/filemanager-desktop/bin`，未设置 XDG 时为 `~/.local/share/filemanager-desktop/bin`。回退时先完整退出程序，将 `filemanager.previous` 复制为 `filemanager`，再启动。deb/AppImage 需要从对应旧版 Release 安装。当前只有一个已发布版本时，不会凭空出现更新；页面应显示“已是最新版本”。
 
 ## 维护者发布步骤
 
 1. 更新 `package.json`、`src-tauri/tauri.conf.json`、两个 crate 的版本、锁文件和桌面元数据，同步更新应用内日志、两种语言的 README、原生截图和更新日志，并添加 `docs/releases/v版本.md` 中英文版本说明。
 2. 运行前端、Rust/native、发布脚本测试和格式检查；执行 `python3 scripts/release.py check-version --tag v版本` 确认版本一致。
-3. 推送源码，创建并推送稳定版本标签，例如 `git tag -a v0.3.0 -m 'FileManager 0.3.0'`、`git push origin v0.3.0`。
+3. 推送源码，创建并推送稳定版本标签，例如 `git tag -a v0.3.1 -m 'FileManager 0.3.1'`、`git push origin v0.3.1`。
 4. [发布工作流](../.github/workflows/release.yml) 先执行检查，再构建 deb/AppImage/用户安装包，生成版本绑定签名、`latest.json` 与 `SHA256SUMS`。安装包齐备后才公开 Release。
 5. 下载 Release 产物，核对签名、校验和与原生启动。运行 [Linux 工作流](../.github/workflows/linux.yml) 并启用 `verify_public_update`，或将 `FILEMANAGER_UPDATE_BASELINE` 指向旧版可执行文件后运行 `cargo test -p filemanager published_release_can_upgrade_an_isolated_user_install --locked -- --ignored --nocapture`。测试覆盖公开更新源、签名下载、隔离安装和同版本检查。
 

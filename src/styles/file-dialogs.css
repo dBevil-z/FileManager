@@ -9,11 +9,30 @@
 .file-picker .picker-toolbar {
   margin-bottom: 10px;
 }
+.picker-toolbar .history-buttons {
+  margin-left: 0;
+}
 .file-picker .search-input:focus-within {
   border-color: var(--accent);
 }
-.file-picker .picker-address {
-  color: var(--text);
+.picker-view {
+  container: picker / inline-size;
+}
+.file-picker .path-bar {
+  min-width: 0;
+  margin-inline: 1px 4px;
+}
+.picker-toolbar .segmented {
+  flex: none;
+  margin-right: 4px;
+}
+.picker-toolbar .segmented .icon-button.active {
+  background: var(--selected);
+  color: var(--accent);
+}
+.picker-toolbar .breadcrumbs > button,
+.picker-toolbar .breadcrumbs span button {
+  max-width: min(185px, 32cqi);
 }
 .file-picker .search-input input {
   font-size: 12px;
@@ -114,7 +133,7 @@
 .file-picker .picker-file > span {
   font-size: 12px;
 }
-.file-picker .picker-file > small {
+.file-picker .picker-file:not(.icons) > small {
   width: 64px;
   text-align: right;
   font-size: 10px;
@@ -127,10 +146,90 @@
 .file-picker .picker-file > i {
   width: 29px;
 }
-.file-picker .picker-file > svg {
+.file-picker .picker-file > .picker-check {
   position: absolute;
   right: 6px;
   color: var(--accent);
+}
+.file-picker .picker-files.icons {
+  grid-template-columns: repeat(auto-fill, minmax(min(115px, 100%), 1fr));
+  align-content: start;
+  gap: 9px;
+  padding: 10px;
+}
+.file-picker .picker-file.icons {
+  padding: 7px 6px;
+}
+.file-picker .picker-file.icons > .file-name {
+  flex: none;
+  font-size: 11px;
+}
+.file-picker .picker-file.icons > .file-subtitle {
+  font-size: 10px;
+}
+.picker-file.icons > .icon-button,
+.picker-file.icons > .picker-check {
+  position: absolute;
+  top: 5px;
+}
+.picker-file.icons > .icon-button {
+  left: 5px;
+  opacity: 0;
+  background: var(--surface);
+}
+.picker-file.icons:is(:hover, :focus-within) > .icon-button {
+  opacity: 1;
+}
+.picker-list {
+  container: picker-list / inline-size;
+}
+@container picker-list (max-width: 540px) {
+  .picker-columns .column-list:first-child:nth-last-child(3) {
+    display: none;
+  }
+}
+.picker-columns .column-list {
+  position: relative;
+  flex: 1 0 158px;
+  min-width: 0;
+  padding: 0 5px 5px;
+  scroll-padding-top: 32px;
+}
+.picker-columns .column-label {
+  flex: none;
+}
+.picker-columns .column-label button {
+  min-width: 0;
+  padding-inline: 0;
+}
+.picker-columns .column-list button.trail {
+  background: var(--selected);
+  color: var(--accent);
+}
+.picker-current {
+  display: flex;
+  flex-direction: column;
+  flex: 1.4 0 220px;
+  min-width: 0;
+}
+.picker-current .column-label {
+  padding-inline: 12px;
+}
+.picker-current .picker-file {
+  padding-right: 7px;
+  min-height: 31px;
+}
+.picker-current .picker-file.selected {
+  color: var(--text);
+  padding-right: 24px;
+}
+.picker-current .picker-file > svg {
+  flex: none;
+  color: var(--muted);
+}
+.picker-current .picker-file > input {
+  flex: none;
+  accent-color: var(--accent);
 }
 .file-picker .selection-strip {
   flex-wrap: nowrap;
@@ -141,21 +240,40 @@
   max-width: min(200px, 85%);
   font-size: 11px;
 }
-@media (max-width: 680px) {
+@container picker (max-width: 660px) {
   .file-picker .picker-file .picker-date {
     display: none;
   }
   .picker-list-head {
     gap: 4px;
   }
-  .file-picker .picker-file > small {
+  .file-picker .picker-file:not(.icons) > small {
     width: auto;
   }
 }
-@media (max-width: 500px) {
+@container picker (max-width: 490px) {
+  .picker-toolbar {
+    gap: 1px;
+  }
+  .picker-toolbar > .icon-button {
+    width: 24px;
+  }
   .file-picker .picker-body > nav,
-  .file-picker .picker-file > small {
+  .file-picker .picker-file:not(.icons) > small {
     display: none;
+  }
+}
+@container picker (max-width: 420px) {
+  .picker-toolbar {
+    flex-wrap: wrap;
+  }
+  .picker-toolbar .path-bar {
+    order: 1;
+    flex-basis: 100%;
+    margin: 3px 0 0;
+  }
+  .picker-toolbar .segmented {
+    margin-left: auto;
   }
 }
 .rename-dialog fieldset {
@@ -320,4 +438,52 @@
 }
 .share-device > svg:last-child {
   color: var(--accent);
+}
+
+.portal-window .modal-backdrop:has(> .file-picker) {
+  padding: 0;
+  backdrop-filter: none;
+}
+.portal-window .modal.file-picker {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+.portal-window .file-picker > header > .icon-button {
+  display: none;
+}
+.portal-window .file-picker footer .button {
+  max-width: 34%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.portal-fields,
+.portal-fields label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+.portal-fields {
+  padding-top: 12px;
+}
+.portal-fields label {
+  flex: 1;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.portal-fields label + label {
+  flex: 0 1 36%;
+}
+.portal-fields :is(input, select) {
+  min-width: 0;
+  flex: 1;
+}
+.portal-fields input[aria-invalid="true"] {
+  border-color: var(--danger);
 }

@@ -32,6 +32,8 @@ pub(super) enum Reader {
     Sftp(super::sftp::Reader),
     Smb(super::smb::Reader),
     Ftp(Box<super::ftp::Reader>),
+    Webdav(std::vec::IntoIter<Step>),
+    Cloud(Box<super::cloud_files::Reader>),
 }
 
 impl Reader {
@@ -54,7 +56,25 @@ impl Reader {
             Backend::Sftp(client) => Ok(Self::Sftp(client.reader(path)?)),
             Backend::Smb(client) => Ok(Self::Smb(client.reader(path).await?)),
             Backend::Ftp(client) => Ok(Self::Ftp(Box::new(client.reader(path).await?))),
+            Backend::Cloud(client) => Ok(Self::Cloud(Box::new(client.reader(path).await?))),
+            Backend::Webdav(client) => Ok(Self::Webdav(client.reader(path).await?)),
         }
+    }
+
+    pub async fn next_in_scan(
+        &mut self,
+        core: &Core,
+        id: &str,
+        revision: u64,
+        secret: &mut profile::Secret,
+    ) -> Result<Option<Step>> {
+        if let Self::Cloud(reader) = self
+            && reader.needs_page()
+            && profile::renew_batch(core, id, revision, secret)?
+        {
+            reader.use_token(&secret.value);
+        }
+        self.next().await
     }
 
     pub async fn next(&mut self) -> Result<Option<Step>> {
@@ -65,6 +85,8 @@ impl Reader {
             Self::Sftp(reader) => reader.next(),
             Self::Smb(reader) => reader.next().await,
             Self::Ftp(reader) => reader.next().await,
+            Self::Cloud(reader) => reader.next().await,
+            Self::Webdav(reader) => Ok(reader.next()),
         }
     }
 }
@@ -130,7 +152,11 @@ pub(super) fn list(core: &Core, args: &Value) -> Result<Value> {
         if p.id != id || p.revision != revision || p.path != path || p.bucket != bucket {
             return Err("目录游标不属于此连接或目录，请刷新目录".into());
         }
-        pages.0.remove(token).unwrap()
+        let mut page = pages.0.remove(token).unwrap();
+        if let Reader::Cloud(reader) = &mut page.reader {
+            reader.use_token(&secret.value);
+        }
+        page
     } else {
         Page {
             id: id.into(),

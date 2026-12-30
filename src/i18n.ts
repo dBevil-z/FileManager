@@ -1,59 +1,77 @@
 import { useSyncExternalStore } from "react";
 import zhCN from "./locales/zh-CN.json";
 import en from "./locales/en.json";
-import ja from "./locales/ja.json";
-import de from "./locales/de.json";
-import fr from "./locales/fr.json";
-import es from "./locales/es.json";
 
 type Resource = {
   locale: string;
+  name: string;
   fallback: string;
   complete: boolean;
   messages: Record<string, string>;
 };
+declare const __LANGUAGE_OPTIONS__: readonly {
+  locale: string;
+  name: string;
+  label: string;
+}[];
+export const languageOptions = __LANGUAGE_OPTIONS__;
 export const languageResources: Record<string, Resource> = {
-  "zh-CN": zhCN,
-  en,
-  ja,
-  de,
-  fr,
-  es,
+  [zhCN.locale]: zhCN,
+  [en.locale]: en,
 };
-let currentLanguage = "zh-CN";
+const catalogs = import.meta.glob<Resource>(
+  ["./locales/*.json", "!./locales/zh-CN.json", "!./locales/en.json"],
+  { import: "default" },
+);
+let currentLanguage = zhCN.locale;
+let languageRequest = 0;
 const listeners = new Set<() => void>();
-export function setLanguage(language: string) {
-  const next = languageResources[language] ? language : "zh-CN";
+function resourceFor(language: string): Resource {
+  return typeof language === "string" &&
+    Object.hasOwn(languageResources, language)
+    ? languageResources[language]
+    : zhCN;
+}
+export async function setLanguage(language: string) {
+  const request = ++languageRequest;
+  let next = resourceFor(language).locale;
+  if (typeof language === "string" && next !== language) {
+    const load = catalogs[`./locales/${language}.json`];
+    if (load) {
+      try {
+        const resource = await load();
+        languageResources[language] = resource;
+        next = resource.locale;
+      } catch (error) {
+        console.warn("Could not load language", language, error);
+        next = en.locale;
+      }
+      // A later choice wins, even if it selected the already active language.
+      if (request !== languageRequest) return;
+    }
+  }
   if (currentLanguage === next) return;
   currentLanguage = next;
   if (typeof document !== "undefined") document.documentElement.lang = next;
   listeners.forEach((listener) => listener());
 }
 export function getLocale() {
-  return currentLanguage === "zh-CN"
-    ? "zh-CN"
-    : languageResources[currentLanguage].complete
-      ? currentLanguage
-      : "en";
+  return currentLanguage;
 }
 export function useLanguage() {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => currentLanguage,
-  );
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }, getLocale);
 }
 export function translate(key: string, language: string, ...values: unknown[]) {
-  const resource = languageResources[language] || zhCN;
   const trimmed = key.trim();
+  if (!trimmed) return key;
+  const resource = resourceFor(language);
   const translated =
-    language === "zh-CN"
+    resource === zhCN || !Object.hasOwn(en.messages, trimmed)
       ? trimmed
-      : resource.messages[trimmed] ||
-        en.messages[trimmed as keyof typeof en.messages] ||
-        trimmed;
+      : resource.messages[trimmed] || languageResources.en.messages[trimmed];
   const leading = key.match(/^\s*/)?.[0] || "";
   const trailing = key.match(/\s*$/)?.[0] || "";
   // Substitution happens once: file names and user text are never interpreted as messages.

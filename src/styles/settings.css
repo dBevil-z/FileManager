@@ -188,6 +188,7 @@
   overflow: auto;
 }
 .settings-index nav button {
+  overflow-wrap: anywhere;
   width: 100%;
   border-radius: 7px;
   min-height: 37px;

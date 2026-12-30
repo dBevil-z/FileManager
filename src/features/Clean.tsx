@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -12,6 +18,7 @@ import {
   Mail,
   Package,
   PackageOpen,
+  RefreshCw,
   ScanLine,
   SlidersHorizontal,
   Trash2,
@@ -23,9 +30,16 @@ import { useApp } from "../context";
 import { errorText, request } from "../api";
 import { t } from "../i18n";
 import { useAsync } from "../hooks/useAsync";
+import { useTask } from "../hooks/useTask";
 import { useViewState } from "../hooks/useViewState";
 import { viewKey } from "../lib/view-memory";
-import { displayPath, formatBytes } from "../lib/files";
+import {
+  basename,
+  displayPath,
+  formatBytes,
+  undoMessage,
+  type UndoResult,
+} from "../lib/files";
 import type { Job, OperationResult } from "../types";
 import { Button, IconButton, Select } from "../components/ui";
 import { CleanReview, type CleanReport } from "./CleanReview";
@@ -119,7 +133,7 @@ export function Clean({
       ? t("{0} 个目录", roots.length)
       : roots[0]
         ? displayPath(roots[0], app.boot.home)
-        : t("下载目录和常用缓存");
+        : t("下载、桌面、文档、视频和常用缓存");
   const mode = tools.find((v) => v.id === task.mode);
   const location = roots.length
     ? range
@@ -127,7 +141,9 @@ export function Clean({
       ? "~/.local/share/akonadi/file_db_data"
       : task.mode === "old"
         ? t("下载目录")
-        : range;
+        : task.mode === "caches"
+          ? t("开发与应用缓存")
+          : range;
   const { refreshAll } = app;
 
   // Keep the task ID across navigation, never the file report. Applying invalidates the scan.
@@ -238,16 +254,10 @@ export function Clean({
     if (!receipt?.id || pending) return;
     setPending(true);
     try {
-      const result = await request<{ conflicts: string[]; message?: string }>(
-        "undo",
-        { id: receipt.id },
-      );
+      const result = await request<UndoResult>("undo", { id: receipt.id });
       refreshAll();
       if (!result.conflicts.length) setReceipt(null);
-      app.notify(
-        result.conflicts.join("；") || t(result.message || "已撤销"),
-        !!result.conflicts.length,
-      );
+      app.notify(undoMessage(result), !!result.conflicts.length);
     } catch (e) {
       app.notify(errorText(e), true);
     } finally {
@@ -375,7 +385,7 @@ export function Clean({
         <div className="clean-tools">
           {error && (
             <div className="inline-warning" role="alert">
-              {error}
+              {t(error)}
             </div>
           )}
           {receipt && (
@@ -409,6 +419,15 @@ export function Clean({
             </p>
           ) : (
             <>
+              {!scope && (
+                <CleanOverview
+                  roots={roots}
+                  large={large}
+                  days={days}
+                  pending={pending}
+                  scan={start}
+                />
+              )}
               <header>
                 <h2 className="flex-1">{t("专项扫描")}</h2>
                 <button
@@ -503,6 +522,130 @@ export function Clean({
             </>
           )}
         </div>
+      </div>
+    </section>
+  );
+}
+
+type OverviewReport = {
+  visited: number;
+  truncated: boolean;
+  errors: string[];
+  categories: {
+    id: string;
+    count: number;
+    size: number;
+    files: { path: string; size: number }[];
+  }[];
+};
+
+function CleanOverview({
+  roots,
+  large,
+  days,
+  pending,
+  scan,
+}: {
+  roots: string[];
+  large: number;
+  days: number;
+  pending: boolean;
+  scan: (id: string) => void;
+}) {
+  const app = useApp();
+  const { run, cancel, busy, result, error } = useTask<OverviewReport>();
+  const refresh = useCallback(() => {
+    void run("clean_scan", {
+      overview: true,
+      roots: roots.length ? roots : undefined,
+      large_mb: large,
+      old_days: days,
+    });
+  }, [run, roots, large, days]);
+  useEffect(refresh, [refresh, app.refresh]);
+  const categories = [...(result?.categories || [])].sort(
+    (a, b) => b.size - a.size,
+  );
+  const total = categories.reduce((sum, group) => sum + group.size, 0);
+  const partial = result?.truncated || !!result?.errors.length;
+  return (
+    <section className="clean-overview">
+      <header>
+        <h2>{t("快速检查")}</h2>
+        <span className="flex-1" role="status">
+          {busy ? (
+            t("正在扫描…")
+          ) : result ? (
+            <>
+              {t("已检查 {0} 项", result.visited)}
+              {categories.length > 0 && (
+                <b>{t("待核对 {0}", formatBytes(total))}</b>
+              )}
+              {partial && <> · {t("部分统计")}</>}
+            </>
+          ) : (
+            !error && t("扫描已取消")
+          )}
+        </span>
+        <button disabled={pending} onClick={busy ? cancel : refresh}>
+          {busy ? <X size={14} /> : <RefreshCw size={14} />}
+          {busy ? t("取消扫描") : t("刷新")}
+        </button>
+      </header>
+      {error && (
+        <p className="inline-warning" role="alert">
+          {t(error)}
+        </p>
+      )}
+      {result && (
+        <p>
+          {categories.length
+            ? t("每类列出最大的 3 个文件。点击文件定位，点击分类进行专项扫描。")
+            : partial
+              ? t("已检查的文件中没有匹配项")
+              : t("没有发现待处理项目")}
+        </p>
+      )}
+      <div className="clean-samples">
+        {categories.map(({ id, count, size, files }) => {
+          const tool = tools.find((item) => item.id === id);
+          if (!tool) return null;
+          return (
+            <div key={id}>
+              <button
+                className="clean-sample-heading"
+                onClick={() => scan(id)}
+                disabled={pending}
+                title={t("专项扫描") + " · " + t(tool.name)}
+              >
+                <tool.icon size={16} color={tool.color} />
+                <strong className="flex-1">{t(tool.name)}</strong>
+                <span>
+                  {t("{0} 项", count)} · {formatBytes(size)}
+                </span>
+                <ChevronRight size={14} />
+              </button>
+              {files.map((file) => {
+                const path = displayPath(file.path, app.boot.home);
+                return (
+                  <button
+                    key={file.path}
+                    title={t("显示所在位置") + " · " + path}
+                    disabled={pending}
+                    onClick={() =>
+                      void app
+                        .revealFile?.(file.path)
+                        .catch((e) => app.notify(errorText(e), true))
+                    }
+                  >
+                    <span className="flex-1">{basename(path)}</span>
+                    <span>{formatBytes(file.size)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
       </div>
     </section>
   );

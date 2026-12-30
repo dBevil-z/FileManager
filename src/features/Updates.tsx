@@ -150,7 +150,7 @@ export function UpdatePanel({
         (job) => job.status === "running" || job.status === "queued",
       )
     ) {
-      setError(t("请先等待后台任务完成，再安装更新。"));
+      setError("请先等待后台任务完成，再安装更新。");
       return;
     }
     if (
@@ -340,7 +340,7 @@ export function UpdatePanel({
       </div>
       {error && (
         <p className="update-error" role="alert">
-          {error}
+          {t(error)}
         </p>
       )}
       {!onDismiss && actions}

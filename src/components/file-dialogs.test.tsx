@@ -173,6 +173,7 @@ it("ignores a delayed path lookup once the user navigates elsewhere", async () =
       release = resolve;
     }),
   );
+  await click(button(container, "输入路径 (Ctrl+L)"));
   await input(
     container.querySelector<HTMLInputElement>("input[name=path]")!,
     note.path,

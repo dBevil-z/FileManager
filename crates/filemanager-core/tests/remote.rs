@@ -82,6 +82,7 @@ fn minio_account_lists_buckets_detects_region_and_binds_cursors_to_each_bucket()
     let conn = json!({"id":profile["id"],"revision":1,"path":"","page_size":1});
     let page1 = request(&app, "remote_list", conn.clone()).unwrap();
     assert_eq!(page1["entries"][0]["name"], "alpha-bucket");
+    assert_eq!(page1["entries"][0]["kind"], "bucket");
     let mut next = conn.clone();
     next["cursor"] = page1["next_cursor"].clone();
     let mut wrong = next.clone();
@@ -101,6 +102,7 @@ fn minio_account_lists_buckets_detects_region_and_binds_cursors_to_each_bucket()
     objects["bucket"] = json!("alpha-bucket");
     let page = request(&app, "remote_list", objects.clone()).unwrap();
     assert_eq!(page["entries"][0]["name"], "first.txt");
+    assert_eq!(page["entries"][0]["kind"], "text");
     objects["cursor"] = page["next_cursor"].clone();
     objects["bucket"] = json!("beta-bucket");
     assert!(
@@ -1283,4 +1285,378 @@ fn sync_apply_refuses_a_download_folder_recreated_after_preview() {
     .unwrap_err();
     assert!(error.contains("目录已改变"));
     assert!(!local.join("a.txt").exists());
+}
+
+fn webdav_item(path: &str, collection: bool, size: usize) -> String {
+    let kind = if collection { "<d:collection/>" } else { "" };
+    format!(
+        r#"<d:response><d:href>{path}</d:href><d:propstat><d:prop><d:resourcetype>{kind}</d:resourcetype><d:getcontentlength>{size}</d:getcontentlength><d:getetag>"file"</d:getetag><d:getlastmodified>Sun, 06 Nov 1994 08:49:37 GMT</d:getlastmodified></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"#
+    )
+}
+
+fn assert_webdav_auth(req: &tiny_http::Request) {
+    assert!(
+        req.headers()
+            .iter()
+            .any(|h| h.field.equiv("authorization") && h.value.as_str() == "Basic dXNlcjpwYXNz")
+    );
+}
+
+fn webdav_props(req: tiny_http::Request, items: &str) {
+    assert_eq!(req.method().as_str(), "PROPFIND");
+    assert_webdav_auth(&req);
+    let xml = format!(r#"<d:multistatus xmlns:d="DAV:">{items}</d:multistatus>"#);
+    req.respond(Response::from_string(xml).with_status_code(207))
+        .unwrap();
+}
+
+#[test]
+fn webdav_clouddrive2_preset_is_local_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let draft = |url: &str| {
+        json!({
+            "config": {
+                "provider":{"kind":"webdav","service":"clouddrive2","user":"user"},
+                "endpoint":url,"label":"CloudDrive2","read_only":true
+            },
+            "secret":{"value":"test-password"}
+        })
+    };
+    for invalid in ["https://example.com/dav", "http://127.0.0.1:19798/other"] {
+        assert!(request(&app, "remote_save", draft(invalid)).is_err());
+    }
+    let endpoint = "http://127.0.0.1:19798/dav";
+    let saved = request(&app, "remote_save", draft(endpoint)).unwrap();
+    assert_eq!(saved["config"]["provider"]["service"], "clouddrive2");
+    assert_eq!(saved["config"]["endpoint"], endpoint);
+    assert!(!saved.to_string().contains("test-password"));
+}
+
+#[test]
+fn webdav_browses_mock_mounts_and_downloads_from_dav_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/dav", server.server_addr());
+    let draft = json!({
+        "config": {
+            "provider":{"kind":"webdav","service":"other","user":"user"},
+            "endpoint":format!("{endpoint}/"),"label":"CloudDrive2","read_only":true
+        },
+        "secret":{"value":"pass"}
+    });
+    let serve = thread::spawn(move || {
+        let mount = "/dav/%E9%98%BF%E9%87%8C%E4%BA%91%E7%9B%98/";
+        let folder = webdav_item(mount, true, 0);
+        let root = webdav_item("/dav", true, 0);
+        for _ in 0..2 {
+            let req = next_request(&server);
+            assert_eq!(req.url(), "/dav/");
+            webdav_props(req, &format!("{root}{folder}"));
+        }
+        let req = next_request(&server);
+        assert_eq!(req.url(), mount);
+        let file = format!("{mount}%E8%B5%84%E6%96%99%201.txt");
+        let item = webdav_item(&file, false, 3);
+        webdav_props(req, &format!("{folder}{item}"));
+        let stat = next_request(&server);
+        assert_eq!(stat.url(), file);
+        webdav_props(stat, &item);
+        let get = next_request(&server);
+        assert_eq!(get.method(), &Method::Get);
+        assert_eq!(get.url(), file);
+        assert_webdav_auth(&get);
+        get.respond(Response::from_string("abc")).unwrap();
+    });
+    request(&app, "remote_test", draft.clone()).unwrap();
+    let profile = request(&app, "remote_save", draft).unwrap();
+    assert_eq!(profile["config"]["endpoint"], endpoint);
+    let mut args = json!({"id":profile["id"],"revision":1,"path":""});
+    for expected in ["阿里云盘/", "阿里云盘/资料 1.txt"] {
+        let page = request(&app, "remote_list", args.clone()).unwrap();
+        args["path"] = page["entries"][0]["path"].clone();
+        assert_eq!(args["path"], expected);
+    }
+    args["local_dir"] = json!(temp.path());
+    request(&app, "remote_download", args).unwrap();
+    assert_eq!(fs::read(temp.path().join("资料 1.txt")).unwrap(), b"abc");
+    serve.join().unwrap();
+}
+
+#[test]
+fn webdav_text_preview_requires_the_requested_prefix_or_a_full_response() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let profile = request(&app, "remote_save", json!({
+        "config":{"label":"Cloud", "endpoint":format!("http://{}/dav",server.server_addr()),"provider":{"kind":"webdav","user":"user"}},
+        "secret":{"value":"pass"}
+    })).unwrap();
+    let args = json!({"id":profile["id"], "revision":1, "path":"notes.txt"});
+    let serve = thread::spawn(move || {
+        for (status, range, size) in [
+            (206, "bytes 1-65537/70000", 65537),
+            (206, "bytes 0-65536/80000", 65537),
+            (206, "", 65537),
+            (200, "", 65537),
+            (206, "bytes 0-65536/70000", 65537),
+            (200, "", 70000),
+        ] {
+            webdav_props(
+                next_request(&server),
+                &webdav_item("/dav/notes.txt", false, 70000),
+            );
+            let req = next_request(&server);
+            assert!(
+                req.headers()
+                    .iter()
+                    .any(|h| h.field.equiv("Range") && h.value.as_str() == "bytes=0-65536")
+            );
+            let mut reply = Response::from_data(vec![b'x'; size])
+                .with_status_code(status)
+                .with_chunked_threshold(usize::MAX);
+            if !range.is_empty() {
+                reply.add_header(header("Content-Range", range));
+            }
+            req.respond(reply).unwrap();
+        }
+    });
+    for _ in 0..4 {
+        assert!(request(&app, "remote_preview", args.clone()).is_err());
+    }
+    for _ in 0..2 {
+        let preview = request(&app, "remote_preview", args.clone()).unwrap();
+        assert_eq!(preview["text"]["text"], "x".repeat(65536));
+        assert!(preview["warning"].is_string());
+    }
+    serve.join().unwrap();
+}
+
+#[test]
+fn webdav_scopes_pages_and_transfers_without_forwarding_credentials_or_overwriting() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/dav", server.server_addr());
+    let draft = |url: &str| json!({"config": {"provider":{"kind":"webdav","user":"user"},"endpoint":url,"root":"云盘","label":"WebDAV"}, "secret":{"value":"pass"}});
+    for invalid in [
+        "http://example.com/dav",
+        "https://user:pass@example.com/dav",
+        "https://example.com/dav?token=private",
+        "https://example.com/dav/%2f",
+    ] {
+        assert!(request(&app, "remote_save", draft(invalid)).is_err());
+    }
+    let profile = request(&app, "remote_save", draft(&endpoint)).unwrap();
+    assert!(!profile.to_string().contains("pass"));
+    let base = "/dav/%E4%BA%91%E7%9B%98/";
+    let file = "a+b #.txt";
+    let dest = format!("{base}a+b%20%23.txt");
+    let data = vec![0x32u8; 600_000];
+    fs::write(temp.path().join(file), &data).unwrap();
+    let serve = thread::spawn(move || {
+        let listing = next_request(&server);
+        assert_eq!(listing.url(), base);
+        let root = webdav_item(base, true, 0);
+        let item = webdav_item(&dest, false, data.len());
+        webdav_props(
+            listing,
+            &format!(
+                "{root}{}{item}",
+                webdav_item(&format!("{base}folder/"), true, 0)
+            ),
+        );
+        let missing = next_request(&server);
+        assert_eq!(missing.url(), dest);
+        missing.respond(Response::empty(404)).unwrap();
+        let mut put = next_request(&server);
+        assert_eq!(put.method(), &Method::Put);
+        let staged = put.url().to_owned();
+        assert!(staged.starts_with(&format!("{base}.filemanager-")));
+        assert!(
+            put.headers()
+                .iter()
+                .any(|h| h.field.equiv("if-none-match") && h.value.as_str() == "*")
+        );
+        let mut uploaded = Vec::new();
+        put.as_reader().read_to_end(&mut uploaded).unwrap();
+        assert_eq!(uploaded, data);
+        put.respond(Response::empty(201)).unwrap();
+        let stat = next_request(&server);
+        assert_eq!(stat.url(), staged);
+        webdav_props(stat, &webdav_item(&staged, false, data.len()));
+        let missing = next_request(&server);
+        assert_eq!(missing.url(), dest);
+        missing.respond(Response::empty(404)).unwrap();
+        let commit = next_request(&server);
+        assert_eq!(commit.method().as_str(), "MOVE");
+        assert_eq!(commit.url(), staged);
+        assert!(
+            commit
+                .headers()
+                .iter()
+                .any(|h| h.field.equiv("overwrite") && h.value.as_str() == "F")
+        );
+        assert!(commit.headers().iter().any(|h| h.field.equiv("destination")
+            && h.value.as_str() == format!("http://{}{dest}", server.server_addr())));
+        commit.respond(Response::empty(201)).unwrap();
+        webdav_props(next_request(&server), &item);
+        webdav_props(next_request(&server), &item);
+        let download = next_request(&server);
+        assert_eq!(download.method(), &Method::Get);
+        assert_eq!(download.url(), dest);
+        download.respond(Response::from_data(data)).unwrap();
+        webdav_props(
+            next_request(&server),
+            &format!("{root}{}", webdav_item("/outside/file", false, 0)),
+        );
+        next_request(&server)
+            .respond(
+                Response::from_string("hidden detail")
+                    .with_status_code(302)
+                    .with_header(header("Location", "http://127.0.0.1:1/private")),
+            )
+            .unwrap();
+    });
+    let mut args = json!({"id":profile["id"], "revision":1,"path":"","page_size":1});
+    let page = request(&app, "remote_list", args.clone()).unwrap();
+    assert_eq!(page["entries"][0]["path"], "folder/");
+    assert_eq!(page["entries"][0]["kind"], "folder");
+    args["cursor"] = page["next_cursor"].clone();
+    let next = request(&app, "remote_list", args.clone()).unwrap();
+    assert_eq!(next["entries"][0]["name"], file);
+    assert_eq!(next["entries"][0]["kind"], "text");
+    assert_eq!(next["entries"][0]["modified"], 784111777000i64);
+    let upload =
+        json!({"id":profile["id"],"revision":1,"path":"","local_path":temp.path().join(file)});
+    assert_eq!(
+        request(&app, "remote_upload", upload.clone()).unwrap()["bytes"],
+        600000
+    );
+    assert!(
+        request(&app, "remote_upload", upload)
+            .unwrap_err()
+            .contains("未覆盖")
+    );
+    let dir = temp.path().join("downloads");
+    fs::create_dir(&dir).unwrap();
+    request(
+        &app,
+        "remote_download",
+        json!({"id":profile["id"],"revision":1,"path":file,"local_dir":dir}),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(dir.join(file)).unwrap(),
+        fs::read(temp.path().join(file)).unwrap()
+    );
+    assert!(
+        request(
+            &app,
+            "remote_delete",
+            json!({"id":profile["id"],"revision":1,"path":"folder/"})
+        )
+        .is_err()
+    );
+    for message in ["响应无效", "重定向"] {
+        let error = request(&app, "remote_test", draft(&endpoint)).unwrap_err();
+        assert!(
+            error.contains(message) && !error.contains("hidden detail"),
+            "{error}"
+        );
+    }
+    serve.join().unwrap();
+}
+
+#[test]
+fn webdav_upload_pins_put_version_for_move_and_cancelled_cleanup() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = core(temp.path());
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let profile = request(&app, "remote_save", json!({
+        "config":{"label":"Cloud", "endpoint":format!("http://{}/dav",server.server_addr()),"provider":{"kind":"webdav","user":"user"}},
+        "secret":{"value":"pass"}
+    })).unwrap();
+    let source = temp.path().join("new.txt");
+    fs::write(&source, "abc").unwrap();
+    let begin = || {
+        let job = request(&app, "job_start", json!({
+            "op":"remote_upload","args":{"id":profile["id"],"revision":1,"path":"","local_path":source}
+        })).unwrap();
+        let missing = next_request(&server);
+        assert_eq!(missing.url(), "/dav/new.txt");
+        missing.respond(Response::empty(404)).unwrap();
+        let mut put = next_request(&server);
+        assert_eq!(put.method(), &Method::Put);
+        assert_eq!(
+            std::io::copy(put.as_reader(), &mut std::io::sink()).unwrap(),
+            3
+        );
+        let path = put.url().to_owned();
+        (job["id"].clone(), path, put)
+    };
+    let tagged = || Response::empty(201).with_header(header("ETag", "\"original\""));
+    let assert_original = |req: &tiny_http::Request, path: &str, method: &str| {
+        assert_eq!(req.url(), path);
+        assert_eq!(req.method().as_str(), method);
+        assert!(
+            req.headers()
+                .iter()
+                .any(|h| h.field.equiv("If-Match") && h.value.as_str() == "\"original\"")
+        );
+    };
+
+    // A same-size replacement is neither moved nor removed.
+    let (id, path, put) = begin();
+    put.respond(tagged()).unwrap();
+    webdav_props(next_request(&server), &webdav_item(&path, false, 3));
+    let status = finish_job(&app, &id);
+    assert!(
+        status["error"].as_str().unwrap().contains("已更改"),
+        "{status}"
+    );
+
+    // A cancellation before PROPFIND can already clean up using the PUT validator.
+    let (id, path, put) = begin();
+    request(&app, "job_cancel", json!({"id":id})).unwrap();
+    put.respond(tagged()).unwrap();
+    let cleanup = next_request(&server);
+    assert_original(&cleanup, &path, "DELETE");
+    cleanup.respond(Response::empty(204)).unwrap();
+    assert_eq!(finish_job(&app, &id)["error"], "远程传输已取消");
+
+    // No strong PUT validator grants permission to delete a version found by PROPFIND.
+    let (id, path, put) = begin();
+    put.respond(Response::empty(201).with_header(header("ETag", "W/\"weak\"")))
+        .unwrap();
+    webdav_props(next_request(&server), &webdav_item(&path, false, 1));
+    let status = finish_job(&app, &id);
+    assert!(
+        status["error"].as_str().unwrap().contains("未完成的上传"),
+        "{status}"
+    );
+
+    // Some gateways omit getetag on a successful PROPFIND.
+    for with_validator in [true, false] {
+        let (id, path, put) = begin();
+        put.respond(if with_validator {
+            tagged()
+        } else {
+            Response::empty(201)
+        })
+        .unwrap();
+        let info = webdav_item(&path, false, 3).replace("<d:getetag>\"file\"</d:getetag>", "");
+        webdav_props(next_request(&server), &info);
+        next_request(&server).respond(Response::empty(404)).unwrap();
+        let commit = next_request(&server);
+        if with_validator {
+            assert_original(&commit, &path, "MOVE");
+        } else {
+            assert_eq!(commit.method().as_str(), "MOVE");
+            assert!(!commit.headers().iter().any(|h| h.field.equiv("If-Match")));
+        }
+        commit.respond(Response::empty(201)).unwrap();
+        assert_eq!(finish_job(&app, &id)["status"], "done");
+    }
 }

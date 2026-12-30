@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { Fragment, useCallback, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -17,10 +17,12 @@ import {
   TriangleAlert,
   Unlink,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import { useApp } from "../context";
 import { request, native, errorText } from "../api";
 import { useAsync } from "../hooks/useAsync";
+import { useVolumes, volumeGroups } from "../hooks/useVolumes";
 import { useViewState } from "../hooks/useViewState";
 import { t, getLocale } from "../i18n";
 import {
@@ -30,11 +32,7 @@ import {
   isFolder,
   normalizePath,
 } from "../lib/files";
-import {
-  usagePercent,
-  volumeName,
-  type SystemVolume,
-} from "../lib/system-info";
+import { usagePercent } from "../lib/system-info";
 import {
   addFavourites,
   removeFavourites,
@@ -196,11 +194,7 @@ export function PlacesPage({ favourites }: { favourites: boolean }) {
   const closeMenu = useCallback(() => setMenu(null), []);
   const [checking, setChecking] = useState<string[]>([]);
   const [issuesOnly, setIssuesOnly] = useState(false);
-  const mounts = useAsync(
-    () =>
-      favourites ? Promise.resolve([]) : request<SystemVolume[]>("mounts"),
-    [favourites, app.refresh],
-  );
+  const mounts = useVolumes(!favourites);
   // Check only an explicitly requested snapshot. Never crawl directories or probe pins on startup.
   const checks = useAsync(
     async (signal) => {
@@ -226,11 +220,7 @@ export function PlacesPage({ favourites }: { favourites: boolean }) {
   const folders = boot.places
     .filter((p) => p.id !== "root")
     .map((p) => ({ ...p, name: t(p.name) }));
-  const volumes = (mounts.data ?? []).flatMap((v, i) =>
-    v.path
-      ? [{ path: v.path, name: volumeName(v, i, false), id: v.path, volume: v }]
-      : [],
-  );
+  const volumes = mounts.rows.filter((p) => p.path);
   const root = volumes.find((v) => v.path === "/")?.volume;
   const known = new Set([...folders, ...volumes].map((p) => p.path));
   const visited = recent
@@ -242,7 +232,7 @@ export function PlacesPage({ favourites }: { favourites: boolean }) {
       [name, displayPath(path, ""), displayPath(path, home)].join(" "),
     );
   const shown = folders.filter(matches);
-  const devices = volumes.filter((p) =>
+  const devices = mounts.rows.filter((p) =>
     matchTerms(query, p.name + " " + p.path + " " + p.volume.filesystem),
   );
   const recentShown = visited.filter(matches);
@@ -355,7 +345,11 @@ export function PlacesPage({ favourites }: { favourites: boolean }) {
       setMenu({ place: p, x: e.clientX, y: e.clientY });
     };
   }
-  function opener(p: Place, kind: "card" | "row" | "disk") {
+  function opener(
+    p: Place,
+    kind: "card" | "row" | "disk",
+    Icon: LucideIcon = HardDrive,
+  ) {
     const style = catalog.folderStyles[p.path];
     return (
       <button
@@ -365,7 +359,7 @@ export function PlacesPage({ favourites }: { favourites: boolean }) {
         onClick={() => app.switchMenu({ type: "folder", path: p.path })}
       >
         {kind === "disk" ? (
-          <HardDrive size={24} />
+          <Icon size={24} />
         ) : (
           <span className="place-icon">
             <GlassFolder
@@ -391,6 +385,9 @@ export function PlacesPage({ favourites }: { favourites: boolean }) {
     );
   }
   const current = menu?.place;
+  const currentVolume =
+    !favourites &&
+    volumes.find((p) => p.id === current?.id && p.path === current.path);
   return (
     <>
       <section
@@ -542,7 +539,7 @@ export function PlacesPage({ favourites }: { favourites: boolean }) {
           </div>
           {!favourites && mounts.error && (
             <p role="alert" className="danger-text">
-              {t("存储卷读取失败")} · {mounts.error}
+              {t("存储卷读取失败")} · {t(mounts.error)}
             </p>
           )}
           {!hasRows && !(mounts.loading && !favourites) && (
@@ -592,49 +589,77 @@ export function PlacesPage({ favourites }: { favourites: boolean }) {
                   </div>
                 </>
               )}
-              {!!devices.length && (
-                <>
-                  <h3>{t("存储卷")}</h3>
-                  {devices.map((p) => {
-                    const { disk, read_only, filesystem } = p.volume;
-                    const percent = usagePercent(disk?.used, disk?.total);
-                    return (
-                      <article
-                        key={p.path}
-                        className="place-row place-volume"
-                        {...destination(p.path, read_only)}
-                        onContextMenu={showMenu(p)}
-                      >
-                        {opener(p, "disk")}
-                        <small>
-                          {filesystem}
-                          {read_only ? " · " + t("只读") : ""}
-                        </small>
-                        <div className="place-storage">
-                          {percent === null ? (
-                            <span>{t("磁盘容量不可用")}</span>
+              {volumeGroups.map(({ id, title, icon: Icon }) => {
+                const rows = devices.filter(
+                  (p) => (p.volume.device?.kind ?? "devices") === id,
+                );
+                if (!rows.length) return null;
+                return (
+                  <Fragment key={id}>
+                    <h3>{t(title)}</h3>
+                    {rows.map((p) => {
+                      const { disk, read_only, filesystem } = p.volume;
+                      const percent = usagePercent(disk?.used, disk?.total);
+                      return (
+                        <article
+                          key={p.id}
+                          className="place-row place-volume"
+                          {...destination(p.path, !p.path || read_only)}
+                          onContextMenu={p.path ? showMenu(p) : undefined}
+                        >
+                          {p.path ? (
+                            opener(p, "disk", Icon)
                           ) : (
-                            <>
+                            <button
+                              className="place-link"
+                              disabled={!!mounts.busy}
+                              title={t("挂载 {0}", p.name)}
+                              onClick={mounts.actions(p)[0]?.action}
+                            >
+                              <Icon size={24} />
                               <span>
-                                {t("可用 {0}", formatBytes(disk?.free))} /{" "}
-                                {formatBytes(disk?.total)}
+                                <strong>{p.name}</strong>
+                                <small>{t("未挂载 · 点击挂载")}</small>
                               </span>
-                              <progress
-                                value={percent}
-                                max="100"
-                                aria-label={t("磁盘使用率")}
-                                title={percent + "%"}
-                              />
-                            </>
+                            </button>
                           )}
-                        </div>
-                        {star(p)}
-                        {options(p)}
-                      </article>
-                    );
-                  })}
-                </>
-              )}
+                          <small>
+                            {filesystem}
+                            {read_only ? " · " + t("只读") : ""}
+                          </small>
+                          <div className="place-storage">
+                            {!p.path ? (
+                              <span>
+                                {p.volume.device?.kind === "phone"
+                                  ? t("请解锁手机并启用 USB 文件传输")
+                                  : formatBytes(p.volume.device?.size)}
+                              </span>
+                            ) : percent === null ? (
+                              <span>{t("磁盘容量不可用")}</span>
+                            ) : (
+                              <>
+                                <span>
+                                  {t("可用 {0}", formatBytes(disk?.free))} /{" "}
+                                  {formatBytes(disk?.total)}
+                                </span>
+                                <progress
+                                  value={percent}
+                                  max="100"
+                                  aria-label={t("磁盘使用率")}
+                                  title={percent + "%"}
+                                />
+                              </>
+                            )}
+                          </div>
+                          {mounts.controls(p)}
+                          {p.path && star(p)}
+                          {p.path && options(p)}
+                        </article>
+                      );
+                    })}
+                  </Fragment>
+                );
+              })}
               {!!recentShown.length && (
                 <>
                   <h3>{t("最近访问目录")}</h3>
@@ -761,6 +786,7 @@ export function PlacesPage({ favourites }: { favourites: boolean }) {
           autoFocus
           close={closeMenu}
           items={[
+            ...(currentVolume ? mounts.actions(currentVolume) : []),
             {
               label: t("打开文件夹"),
               icon: <FolderOpen size={14} />,

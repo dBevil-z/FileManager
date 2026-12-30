@@ -140,7 +140,7 @@ pub fn watch(app: &tauri::AppHandle) {
             .state::<NativeState>()
             .settings
             .lock()
-            .map(|s| (s["shelfOnDrag"] != false, s["shelfOnHover"] != false))
+            .map(|s| (s["shelfOnDrag"] == true, s["shelfOnHover"] == true))
             .unwrap_or((false, false));
         if !on_drag && !on_hover {
             dragging = false;

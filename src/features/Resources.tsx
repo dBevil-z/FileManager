@@ -94,7 +94,7 @@ export function ResourcePanel() {
       >
         {t("释放闲置缓存")}
       </Button>
-      {usage.error && <p className="danger-text">{usage.error}</p>}
+      {usage.error && <p className="danger-text">{t(usage.error)}</p>}
     </div>
   );
 }

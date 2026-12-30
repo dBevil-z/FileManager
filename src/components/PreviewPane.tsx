@@ -43,7 +43,7 @@ import {
   loadPreview,
   type PreviewData,
 } from "./FileIcon";
-import { Button, Empty, ErrorState, IconButton, Loading } from "./ui";
+import { Button, Empty, ErrorState, IconButton, Loading, Modal } from "./ui";
 import "../styles/preview-pane.css";
 
 export function PreviewPane({
@@ -347,7 +347,7 @@ function EntryInfo({ entry }: { entry: Entry }) {
           {t("快速预览")}
         </Button>
       </div>
-      {data.error && <p className="inline-warning">{data.error}</p>}
+      {data.error && <p className="inline-warning">{t(data.error)}</p>}
       <Properties entry={entry} data={data.data} autoMeasure />
       {folder && !!data.data?.children?.length && (
         <div className="preview-section">
@@ -449,7 +449,7 @@ function FolderSize({
           {(stats.truncated || stats.errors > 0) && " · " + t("仅统计部分文件")}
         </p>
       )}
-      {error && <p className="inline-warning">{error}</p>}
+      {error && <p className="inline-warning">{t(error)}</p>}
     </>
   );
 }
@@ -542,6 +542,33 @@ export function PreviewContent({
     </div>
   );
 }
+// FileManager1 properties should not open files or trigger preview converters.
+export function FileProperties({
+  paths,
+  close,
+}: {
+  paths: string[];
+  close: () => void;
+}) {
+  const info = useAsync(
+    () =>
+      Promise.all(paths.map((path) => request<Entry>("file_info", { path }))),
+    [paths],
+  );
+  return (
+    <Modal title={t("文件信息")} onClose={close} icon={<Info size={16} />}>
+      {info.loading && <Loading />}
+      {info.error && <ErrorState error={info.error} />}
+      {info.data?.map((entry) => (
+        <section key={entry.path}>
+          <strong>{entry.name}</strong>
+          <Properties entry={entry} data={null} />
+        </section>
+      ))}
+    </Modal>
+  );
+}
+
 function Properties({
   entry,
   data,

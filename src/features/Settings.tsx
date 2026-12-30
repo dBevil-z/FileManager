@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { getLocale, languageOptions as languages, t } from "../i18n";
 import { useState } from "react";
 import {
   Check,
@@ -13,6 +13,7 @@ import {
   X,
   Download,
   FilePlus2,
+  FolderOpen,
   Info,
   Keyboard,
   Layers,
@@ -50,8 +51,17 @@ import { CatalogBackup } from "./CatalogBackup";
 import { project, repository } from "../lib/project";
 import { UpdatePanel } from "./Updates";
 import { ResourcePanel } from "./Resources";
+import { DesktopIntegration } from "./DesktopIntegration";
 import { shortcutDefaults, shortcutLabels, keyString } from "../lib/shortcuts";
 import { templates } from "../components/NewFileDialog";
+
+const languageKeywords = languages
+  .flatMap(({ locale, name, label }) => {
+    const names = new Intl.DisplayNames(locale, { type: "language" });
+    return [name, label, ...languages.map((item) => names.of(item.locale))];
+  })
+  .join(" ");
+
 export function SettingsPage() {
   const app = useApp();
   const s = app.settings;
@@ -123,6 +133,19 @@ export function SettingsPage() {
             ),
             content: (
               <>
+                <Row title={t("界面语言")} keywords={languageKeywords}>
+                  <Select
+                    aria-label={t("界面语言")}
+                    value={getLocale()}
+                    onChange={(e) => update({ language: e.target.value })}
+                  >
+                    {languages.map(({ locale, name }) => (
+                      <option key={locale} value={locale} lang={locale}>
+                        {name}
+                      </option>
+                    ))}
+                  </Select>
+                </Row>
                 <div
                   className="settings-look"
                   data-keywords={[
@@ -304,19 +327,6 @@ export function SettingsPage() {
                     value={s.folderColor}
                     onChange={(e) => update({ folderColor: e.target.value })}
                   />
-                </Row>
-                <Row title={t("界面语言")} keywords="language 中文 English">
-                  <Select
-                    value={s.language}
-                    onChange={(e) => update({ language: e.target.value })}
-                  >
-                    <option value="zh-CN">简体中文</option>
-                    <option value="en">English</option>
-                    <option value="ja">日本語 (English)</option>
-                    <option value="de">Deutsch (English)</option>
-                    <option value="fr">Français (English)</option>
-                    <option value="es">Español (English)</option>
-                  </Select>
                 </Row>
               </>
             ),
@@ -519,6 +529,28 @@ export function SettingsPage() {
               </>
             ),
           },
+          ...(native
+            ? [
+                {
+                  id: "default-file-manager",
+                  title: t("默认文件管理器"),
+                  icon: FolderOpen,
+                  keywords: [
+                    "Dolphin KDE Portal Win+E Meta+E",
+                    t("一键替换"),
+                    t("恢复原设置"),
+                    t("打开文件夹"),
+                    t("在文件夹中显示"),
+                    t("系统文件选择器"),
+                  ].join(" "),
+                  content: (
+                    <>
+                      <DesktopIntegration />
+                    </>
+                  ),
+                },
+              ]
+            : []),
           {
             id: "desktop",
             title: t("桌面与 Drop Shelf"),
@@ -1230,13 +1262,14 @@ function ShortcutEditor({ id, close }: { id: string; close: () => void }) {
       </Field>
       {conflict && (
         <p className="inline-warning">
-          {t("这个组合键已分配给")}{" "}
-          {conflict[0] === "open"
-            ? t("全局打开文件管理器")
-            : conflict[0] === "shelf"
-              ? "Drop Shelf"
-              : t(shortcutLabels[conflict[0]])}
-          。
+          {t(
+            "这个组合键已分配给 {0}。",
+            conflict[0] === "open"
+              ? t("全局打开文件管理器")
+              : conflict[0] === "shelf"
+                ? "Drop Shelf"
+                : t(shortcutLabels[conflict[0]]),
+          )}
         </p>
       )}
     </Modal>

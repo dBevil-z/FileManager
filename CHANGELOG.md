@@ -2,6 +2,15 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.3.1 — KDE file chooser, LAN sharing and cloud drives · 2026-12-30
+
+- Enable or restore KDE folder handling, Show in Folder, Win+E and the portal chooser in Settings. The resizable picker remembers its size and view and adds breadcrumbs and back and forward navigation.
+- Share files and folders with expiring LAN links, optional passwords, ZIP downloads and browser uploads. Recreating a link keeps the current list. Failed downloads leave the transfer page open.
+- Connect via CloudDrive2 or WebDAV, or use an approved developer app for read-only cloud access. Remote folders and MinIO share type icons and three views. Fixed preview range checking and token renewal during long scans and cancellation.
+- Group drives and phones separately. Mount, unmount or safely remove supported devices. Both panes leave unmounted paths. Choose list fields and drag the window beside the path bar.
+- Smart Clean previews large files and common caches on entry. Reduced preview and directory cache memory use. Automatic Drop Shelf triggers default to off. Added Russian and Korean and updated all eight interface languages.
+- Restore KDE settings before downgrading or uninstalling. See [release notes](docs/releases/v0.3.1.md) and [recovery instructions](docs/releases.md).
+
 ## 0.3.0 — Desktop workflow update · 2026-12-29
 
 - Updated the sidebar, toolbar, file list, preview and context menu. Expand wide dialogs and dismiss them one at a time with Esc. Switching previews stops the previous folder size scan.

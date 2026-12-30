@@ -32,12 +32,14 @@ import {
 import { useApp } from "../context";
 import { useAsync } from "../hooks/useAsync";
 import { t } from "../i18n";
+import { CloudLink, CloudLogin } from "./CloudLogin";
 import { RemoteBrowser } from "./RemoteBrowser";
 import { NasManagement } from "./NasManagement";
 import { useViewScroll } from "../hooks/useViewScroll";
 import {
   RemoteHome,
   details,
+  driveKind,
   protocols,
   providerName,
   DriveIcon,
@@ -46,7 +48,10 @@ import "../styles/remote-connection.css";
 import "../styles/remote.css";
 
 type SshAuth = "agent" | "key" | "password";
+type CloudService =
+  "clouddrive2" | "openlist" | "nutstore" | "nextcloud" | "other";
 type Provider =
+  | { kind: "baidu" | "alipan"; client_id: string }
   | { kind: "minio"; bucket: string; region: string; user: string }
   | {
       kind: "s3";
@@ -58,8 +63,10 @@ type Provider =
   | { kind: "oss"; bucket: string; region: string; access_key: string }
   | { kind: "smb"; user: string; share: string }
   | { kind: "sftp"; user: string; auth: SshAuth; key_file: string }
-  | { kind: "ftp"; user: string };
+  | { kind: "ftp"; user: string }
+  | { kind: "webdav"; user: string; service: CloudService };
 export type Kind = Provider["kind"];
+type Method = Kind | "clouddrive2";
 type Config = {
   label: string;
   endpoint: string;
@@ -78,6 +85,7 @@ export type Profile = {
 export type RemoteEntry = {
   name: string;
   path: string;
+  kind?: string;
   is_dir: boolean;
   size: number | null;
   modified: number | null;
@@ -89,14 +97,18 @@ export type Listing = {
   next_cursor: string | null;
 };
 
-const example: Record<Kind, string> = {
+const example: Record<Exclude<Kind, "alipan" | "baidu">, string> = {
   minio: "http://minio.example.com:9000",
   s3: "https://s3.us-east-1.amazonaws.com",
   oss: "https://oss-cn-hangzhou.aliyuncs.com",
   smb: "smb://nas.example.com:445",
   sftp: "sftp://server.example.com:22",
   ftp: "ftps://server.example.com:21",
+  webdav: "https://cloud.example.com/dav/",
 };
+
+const nutstore = "https://dav.jianguoyun.com/dav";
+const cloudDrive = "http://127.0.0.1:19798/";
 
 // Modal moves focus to the element with the native autofocus attribute.
 function initialFocus(input: HTMLInputElement | null) {
@@ -116,9 +128,23 @@ function ConnectionEditor({
 }) {
   const old = profile?.config;
   const p = old?.provider;
-  const [kind, setKind] = useState<Kind>(p?.kind ?? initial);
-  const [label, setLabel] = useState(old?.label ?? "");
-  const [endpoint, setEndpoint] = useState(old?.endpoint ?? "");
+  const [method, setMethod] = useState<Method>(
+    p?.kind === "webdav" && p.service === "clouddrive2"
+      ? "clouddrive2"
+      : (p?.kind ?? (initial === "alipan" ? "clouddrive2" : initial)),
+  );
+  const localDrive = method === "clouddrive2";
+  const selected = localDrive ? "alipan" : method;
+  const kind = localDrive ? "webdav" : method;
+  const [cloud, setCloud] = useState<CloudService>(
+    p?.kind === "webdav" ? p.service : "openlist",
+  );
+  const [label, setLabel] = useState(
+    old?.label ?? (localDrive ? t("阿里云盘") : ""),
+  );
+  const [endpoint, setEndpoint] = useState(
+    old?.endpoint ?? (localDrive ? cloudDrive + "dav" : ""),
+  );
   const [root, setRoot] = useState(old?.root ?? "");
   const [share, setShare] = useState(p?.kind === "smb" ? p.share : "");
   const [bucket, setBucket] = useState(p && "bucket" in p ? p.bucket : "");
@@ -129,7 +155,7 @@ function ConnectionEditor({
     p?.kind === "s3" && p.virtual_host,
   );
   const [user, setUser] = useState(
-    p ? ("user" in p ? p.user : p.access_key) : "",
+    p ? ("user" in p ? p.user : "access_key" in p ? p.access_key : "") : "",
   );
   const [auth, setAuth] = useState<SshAuth>(
     p?.kind === "sftp" ? p.auth : "agent",
@@ -138,7 +164,7 @@ function ConnectionEditor({
   const [secret, setSecret] = useState("");
   const [token, setToken] = useState("");
   const [remember, setRemember] = useState(profile?.remember ?? false);
-  const [readOnly, setReadOnly] = useState(old?.read_only ?? false);
+  const [readOnly, setReadOnly] = useState(old?.read_only ?? localDrive);
   const [reveal, setReveal] = useState(false);
   const [advanced, setAdvanced] = useState(
     Boolean(root || virtualHost || (kind !== "oss" && (bucket || region))),
@@ -151,57 +177,14 @@ function ConnectionEditor({
   const errorRef = useRef<HTMLParagraphElement>(null);
   const form = useId();
   const object = kind === "minio" || kind === "s3" || kind === "oss";
-  const login = kind === "minio" || kind === "smb";
+  const login = kind === "minio" || kind === "smb" || kind === "webdav";
   const hasSecret = kind !== "sftp" || auth !== "agent";
   const needsSecret =
     object ||
+    kind === "webdav" ||
     kind === "smb" ||
     (kind === "ftp" && user.trim().toLowerCase() !== "anonymous") ||
     (kind === "sftp" && auth === "password");
-  const provider: Provider =
-    kind === "minio"
-      ? {
-          kind,
-          bucket: bucket.trim(),
-          region: region.trim(),
-          user: user.trim(),
-        }
-      : kind === "s3"
-        ? {
-            kind,
-            bucket: bucket.trim(),
-            region: region.trim(),
-            access_key: user.trim(),
-            virtual_host: virtualHost,
-          }
-        : kind === "oss"
-          ? {
-              kind,
-              bucket: bucket.trim(),
-              region: region.trim().replace(/^oss-/, ""),
-              access_key: user.trim(),
-            }
-          : kind === "sftp"
-            ? {
-                kind,
-                user: user.trim(),
-                auth,
-                key_file: auth === "key" ? keyFile.trim() : "",
-              }
-            : kind === "smb"
-              ? { kind, user: user.trim(), share: share.trim() }
-              : { kind, user: user.trim() };
-  const keep = Boolean(
-    profile &&
-    !profile.needs_secret &&
-    endpoint.trim().replace(/\/$/, "") === old?.endpoint &&
-    Object.entries(provider).every(([key, value]) =>
-      Object.entries(p ?? {}).some(
-        ([oldKey, oldValue]) => key === oldKey && value === oldValue,
-      ),
-    ),
-  );
-
   useEffect(() => {
     if (message?.error) errorRef.current?.focus();
   }, [message]);
@@ -210,6 +193,10 @@ function ConnectionEditor({
     setSecret("");
     setToken("");
     setReveal(false);
+  }
+
+  function linkError(text: string) {
+    setMessage({ error: true, text });
   }
 
   // Allow the user to fill a blank target after typing the password, but
@@ -232,9 +219,18 @@ function ConnectionEditor({
     };
   }
 
-  function changeProtocol(next: Kind) {
-    setKind(next);
-    setEndpoint("");
+  function changeProtocol(next: Method) {
+    setMethod(next);
+    setMessage(null);
+    setCloud("openlist");
+    setEndpoint(next === "clouddrive2" ? cloudDrive + "dav" : "");
+    if (next === "clouddrive2") {
+      setLabel(t("阿里云盘"));
+      setReadOnly(true);
+    } else if (localDrive) {
+      setLabel("");
+      setReadOnly(false);
+    }
     setRoot("");
     setBucket("");
     setRegion(next === "oss" ? "cn-hangzhou" : "");
@@ -291,6 +287,115 @@ function ConnectionEditor({
       setStatus(null);
     }
   }
+
+  const picker = (
+    <div
+      className="connection-protocols"
+      role="radiogroup"
+      aria-label={t("协议")}
+    >
+      {protocols.map(([group, items]) => (
+        <div key={group}>
+          <h3>{t(group)}</h3>
+          {items.map(([id, Icon]) => (
+            <label key={id}>
+              <input
+                type="radio"
+                name="protocol"
+                value={id}
+                checked={selected === id}
+                disabled={
+                  !!profile &&
+                  id !== selected &&
+                  ([selected, id].includes("alipan") ||
+                    [selected, id].includes("baidu"))
+                }
+                onChange={() =>
+                  changeProtocol(id === "alipan" ? "clouddrive2" : id)
+                }
+              />
+              <Icon size={16} aria-hidden />
+              {id === "s3" ? t("S3 兼容") : t(providerName[id])}
+            </label>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+  const methodPicker = !profile && selected === "alipan" && (
+    <Field label={t("连接方式")}>
+      <Select
+        value={method}
+        onChange={(e) =>
+          changeProtocol(e.target.value === "alipan" ? "alipan" : "clouddrive2")
+        }
+      >
+        <option value="clouddrive2">CloudDrive2 · WebDAV</option>
+        <option value="alipan">{t("开发者应用直连")}</option>
+      </Select>
+    </Field>
+  );
+  if (kind === "alipan" || kind === "baidu")
+    return (
+      <CloudLogin
+        key={kind}
+        kind={kind}
+        picker={picker}
+        methodPicker={methodPicker}
+        profile={profile}
+        saved={saved}
+        close={close}
+      />
+    );
+  const provider: Provider =
+    kind === "minio"
+      ? {
+          kind,
+          bucket: bucket.trim(),
+          region: region.trim(),
+          user: user.trim(),
+        }
+      : kind === "s3"
+        ? {
+            kind,
+            bucket: bucket.trim(),
+            region: region.trim(),
+            access_key: user.trim(),
+            virtual_host: virtualHost,
+          }
+        : kind === "oss"
+          ? {
+              kind,
+              bucket: bucket.trim(),
+              region: region.trim().replace(/^oss-/, ""),
+              access_key: user.trim(),
+            }
+          : kind === "sftp"
+            ? {
+                kind,
+                user: user.trim(),
+                auth,
+                key_file: auth === "key" ? keyFile.trim() : "",
+              }
+            : kind === "smb"
+              ? { kind, user: user.trim(), share: share.trim() }
+              : kind === "webdav"
+                ? {
+                    kind,
+                    user: user.trim(),
+                    service: localDrive ? "clouddrive2" : cloud,
+                  }
+                : { kind, user: user.trim() };
+  const keep = Boolean(
+    profile &&
+    !profile.needs_secret &&
+    endpoint.trim().replace(/\/$/, "") === old?.endpoint &&
+    Object.entries(provider).every(([key, value]) =>
+      Object.entries(p ?? {}).some(
+        ([oldKey, oldValue]) => key === oldKey && value === oldValue,
+      ),
+    ),
+  );
 
   const locationFields = (
     <>
@@ -396,31 +501,68 @@ function ConnectionEditor({
         aria-busy={Boolean(status)}
       >
         <fieldset disabled={Boolean(status)}>
+          {picker}
           <div
-            className="connection-protocols"
-            role="radiogroup"
-            aria-label={t("协议")}
+            className={
+              localDrive ? "connection-fields cloud-login" : "connection-fields"
+            }
           >
-            {protocols.map(([group, items]) => (
-              <div key={group}>
-                <h3>{t(group)}</h3>
-                {items.map(([id, Icon]) => (
-                  <label key={id}>
-                    <input
-                      type="radio"
-                      name="protocol"
-                      value={id}
-                      checked={kind === id}
-                      onChange={() => changeProtocol(id)}
-                    />
-                    <Icon size={16} aria-hidden />
-                    {id === "s3" ? t("S3 兼容") : t(providerName[id])}
-                  </label>
-                ))}
+            {methodPicker}
+            {localDrive ? (
+              <div className="cloud-login-help">
+                <p>
+                  {t(
+                    "在 CloudDrive2 添加「阿里云盘 Open」，启用 WebDAV 并允许账号访问。下方填写 CloudDrive2 账号和密码，勿填阿里云盘密码。",
+                  )}
+                </p>
+                <CloudLink url={cloudDrive} onError={linkError}>
+                  {t("打开 CloudDrive2")}
+                </CloudLink>
+                <CloudLink
+                  url="https://www.clouddrive2.com/help"
+                  onError={linkError}
+                >
+                  {t("安装指南")}
+                </CloudLink>
               </div>
-            ))}
-          </div>
-          <div className="connection-fields">
+            ) : (
+              kind === "webdav" && (
+                <Field
+                  label={t("云盘服务")}
+                  hint={
+                    cloud === "openlist"
+                      ? t(
+                          "先在自己的 OpenList 中授权网盘并开启 WebDAV 本机代理。填写 /dav/ 地址和网关账号密码，勿填网盘密码。",
+                        )
+                      : cloud === "nutstore"
+                        ? t("使用坚果云账号和在「安全选项」中生成的应用密码。")
+                        : t(
+                            "粘贴服务提供的完整 WebDAV 地址，填写用户名和应用密码。",
+                          )
+                  }
+                >
+                  <Select
+                    value={cloud}
+                    onChange={(e) => {
+                      const service = e.target.value as CloudService;
+                      setCloud(service);
+                      setEndpoint(service === "nutstore" ? nutstore : "");
+                      setRoot("");
+                      setUser("");
+                      clearCredentials();
+                      setRemember(false);
+                    }}
+                  >
+                    <option value="openlist">
+                      {t("阿里云盘、百度网盘（OpenList）")}
+                    </option>
+                    <option value="nutstore">{t("坚果云")}</option>
+                    <option value="nextcloud">Nextcloud</option>
+                    <option value="other">{t("其他 WebDAV 服务")}</option>
+                  </Select>
+                </Field>
+              )
+            )}
             <div
               className={
                 kind === "smb" || kind === "sftp"
@@ -471,11 +613,15 @@ function ConnectionEditor({
                   ? t(
                       "使用 MinIO API 地址，通常为 9000 端口；请勿填写控制台地址。",
                     )
-                  : kind === "smb"
-                    ? t("默认端口为 445，共享名称请单独填写。")
-                    : kind === "sftp"
-                      ? t("SFTP 仅连接已记录在 SSH known_hosts 的主机。")
-                      : undefined
+                  : kind === "webdav" && !localDrive
+                    ? t(
+                        "请填写完整的 HTTPS WebDAV 地址，勿含凭据或查询参数。本机可用 http://127.0.0.1。",
+                      )
+                    : kind === "smb"
+                      ? t("默认端口为 445，共享名称请单独填写。")
+                      : kind === "sftp"
+                        ? t("SFTP 仅连接已记录在 SSH known_hosts 的主机。")
+                        : undefined
               }
             >
               <input
@@ -483,7 +629,14 @@ function ConnectionEditor({
                 required
                 maxLength={2048}
                 {...targetField(endpoint, setEndpoint)}
-                placeholder={example[kind]}
+                placeholder={
+                  kind === "webdav" && cloud === "nextcloud"
+                    ? "https://cloud.example.com/remote.php/dav/files/user/"
+                    : example[kind]
+                }
+                readOnly={
+                  localDrive || (kind === "webdav" && cloud === "nutstore")
+                }
                 spellCheck={false}
               />
             </Field>
@@ -564,7 +717,7 @@ function ConnectionEditor({
                 />
               </Field>
             )}
-            {/^(ftp|http):\/\//i.test(endpoint) && (
+            {!localDrive && /^(ftp|http):\/\//i.test(endpoint) && (
               <p className="inline-warning">
                 {t(
                   "此地址没有传输加密。公网连接请优先使用 HTTPS、FTPS 或 SFTP。",
@@ -616,7 +769,7 @@ function ConnectionEditor({
                   hint={
                     object
                       ? t("相对于 Bucket 的对象前缀。")
-                      : kind === "smb"
+                      : kind === "smb" || kind === "webdav"
                         ? t("相对共享目录的路径，留空打开整个共享。")
                         : t("留空使用服务器的登录目录。")
                   }
@@ -625,7 +778,9 @@ function ConnectionEditor({
                     value={root}
                     onChange={(e) => setRoot(e.target.value)}
                     placeholder={
-                      object || kind === "smb" ? "backups/2026" : "/uploads"
+                      object || kind === "smb" || kind === "webdav"
+                        ? "backups/2026"
+                        : "/uploads"
                     }
                     spellCheck={false}
                   />
@@ -770,10 +925,10 @@ export function RemoteStoragePage() {
                 onClick={() => setSelected(item.id)}
                 title={item.config.label + " · " + details(item.config)}
               >
-                <DriveIcon kind={item.config.provider.kind} />
+                <DriveIcon kind={driveKind(item.config)} />
                 <span>
                   <strong>{item.config.label}</strong>
-                  <small>{t(providerName[item.config.provider.kind])}</small>
+                  <small>{t(providerName[driveKind(item.config)])}</small>
                 </span>
                 {item.needs_secret ? (
                   <KeyRound size={14} />
@@ -829,7 +984,11 @@ export function RemoteStoragePage() {
                 title={t("此连接需要凭据")}
               >
                 <Button onClick={() => setEditing(profile)}>
-                  {t("输入凭据")}
+                  {t(
+                    "client_id" in profile.config.provider
+                      ? "扫码授权"
+                      : "输入凭据",
+                  )}
                 </Button>
               </Empty>
             ) : (
@@ -853,6 +1012,7 @@ export function RemoteStoragePage() {
             if (
               typeof editing !== "string" &&
               editing.id === item.id &&
+              !("client_id" in item.config.provider) &&
               editing.config.endpoint === item.config.endpoint &&
               editing.config.root === item.config.root &&
               JSON.stringify(editing.config.provider) ===

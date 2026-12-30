@@ -1,4 +1,4 @@
-import { t } from "../i18n";
+import { getLocale, t } from "../i18n";
 import { MarkdownImage } from "../components/MarkdownImage";
 import {
   memo,
@@ -555,7 +555,7 @@ export function MarkdownEditor({ path, back }: { path: string; back: Page }) {
       <footer className="editor-status">
         <span>Markdown</span>
         <span>
-          {text.length.toLocaleString()}
+          {text.length.toLocaleString(getLocale())}
           {t(" 字符")}
         </span>
         <span>

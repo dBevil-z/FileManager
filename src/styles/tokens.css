@@ -1,6 +1,7 @@
 :root {
   font-family:
-    "Inter Variable", "Noto Sans CJK SC", "Noto Sans", system-ui, sans-serif;
+    "Inter Variable", var(--cjk-font, "Noto Sans CJK SC"), "Noto Sans",
+    system-ui, sans-serif;
   font-size: 13px;
   font-weight: 400;
   line-height: 1.45;
@@ -29,6 +30,12 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+:root:lang(ja) {
+  --cjk-font: "Noto Sans CJK JP";
+}
+:root:lang(ko) {
+  --cjk-font: "Noto Sans CJK KR";
 }
 :root[data-theme="light"] {
   color-scheme: light;

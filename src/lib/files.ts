@@ -1,6 +1,17 @@
 import { t, getLocale } from "../i18n";
 import type { Entry } from "../types";
 
+export type UndoResult = {
+  conflicts: string[];
+  count?: number;
+  message?: string;
+};
+export function undoMessage({ conflicts, count, message }: UndoResult) {
+  if (conflicts.length) return conflicts.map((error) => t(error)).join(" · ");
+  if (message) return t(message);
+  return count == null ? t("已撤销") : t("已撤销 {0} 项", count);
+}
+
 export function formatBytes(
   bytes: number | null | undefined,
   decimals = 1,

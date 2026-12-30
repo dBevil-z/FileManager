@@ -14,13 +14,13 @@
 
 在一个窗口里找回上次打开的文档，对照两个目录整理素材，再把标签页和双栏布局存进工作空间。下次打开项目，就能从上次的位置继续。
 
-[**下载 0.3.0**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.0) · [本版变化](docs/releases/v0.3.0.md) · [更新日志](CHANGELOG.zh-CN.md) · [升级指南](docs/releases.zh-CN.md)
+[**下载 0.3.1**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.1) · [本版变化](docs/releases/v0.3.1.md) · [更新日志](CHANGELOG.zh-CN.md) · [升级指南](docs/releases.zh-CN.md)
 
 ![文件浏览器中的目录标签、地址栏、插画缩略图与右侧预览](docs/screenshots/filemanager-main.zh-CN.png)
 
-<p align="center"><em>截图来自 FileManager 0.3.0 原生窗口，使用示例文件与路径。</em></p>
+<p align="center"><em>FileManager 0.3.1 · 原生窗口使用示例文件与路径。</em></p>
 
-[文件浏览](#文件浏览) · [高级搜索](#高级搜索) · [功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md)
+[文件浏览](#文件浏览) · [系统选择器](#在其他应用中选择文件) · [局域网分享](#在局域网收发文件) · [高级搜索](#高级搜索) · [功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md)
 
 ## 文件浏览
 
@@ -32,6 +32,22 @@
 工作空间把分散的目录和链接放在一起，原文件留在原处。保存当前布局后可一次恢复多个标签和右栏。项目目录搬家时，用「重新定位」更新已保存的布局。
 
 ![设计工坊工作空间中的项目目录和已保存的双栏布局入口](docs/screenshots/filemanager-workspace.zh-CN.png)
+
+右键列表表头可选择扩展名、创建时间、最近访问、权限、硬链接数、Inode 和占用空间等字段。窗口最大化后，可从路径栏与工具按钮之间的空白处拖动。侧栏和「位置」将本机磁盘、外接盘、MTP 手机分组显示。外接盘管理依赖 udisks2，手机需解锁并开启 USB 文件传输，挂载依赖 go-mtpfs 和 FUSE。
+
+## 在其他应用中选择文件
+
+在 KDE 下打开 **设置 → 默认文件管理器 → 一键替换**。从浏览器上传附件或在编辑器中另存为时，使用系统 Portal 的应用会打开 FileManager。点击路径中的任一级目录即可跳转，按 `Alt+←` 或 `Alt+→` 回访目录。可以拖动边缘调整大小，重启后仍会保留尺寸和视图。
+
+![选择文件窗口中的路径层级、导航按钮与图标视图](docs/screenshots/filemanager-picker.zh-CN.png)
+
+点 **使用 KDE 选择器** 可只切回这一次。要撤销接管，在设置中点 **恢复原设置**。切换会重启 Portal，请先结束屏幕共享。应用自带的选择窗口仍由应用提供。[查看接管范围与恢复方法](docs/file-tools.zh-CN.md#kde-默认文件管理器)
+
+## 在局域网收发文件
+
+右键选择 **创建局域网分享链接…**，首次使用时审核插件权限。用手机扫码或复制链接，默认只允许下载，30 分钟后失效。可设临时密码、修改有效期，或指定收件目录并允许上传。文件夹按 ZIP 下载。收起面板可继续分享，关闭主窗口即停止。HTTP 未加密，请仅在可信局域网使用。[分享与收件指南](docs/lan-transfer.md)
+
+![局域网浏览器页面，左侧下载文件和文件夹，右侧拖放上传](docs/screenshots/lan-browser.png)
 
 ## 高级搜索
 
@@ -56,28 +72,34 @@
 | 文件操作   | 复制、移动、副本、批量重命名、链接、同名复核、任务取消，以及持久化撤销和回收站恢复。                                                 |
 | 预览与写作 | 查看图像、PDF 页面、媒体、文本和受支持的 Office 文档；Markdown 支持分屏、本地图片和未保存保护。                                      |
 | 项目组织   | 工作空间保存文件、文件夹与链接的引用；管理书签、集合、标签和收藏。                                                                   |
-| 存储工具   | 查看下载概览、按类别整理、检查重复与大文件、浏览已安装软件包；清理经过复核后执行。                                                   |
-| 远程存储   | 连接 NAS（SMB）、MinIO、S3 兼容存储、阿里云 OSS、SFTP、FTP 和显式 FTPS；浏览目录、预览文件并在后台上传、下载。可管理本机 Docker NAS 的存储卷、校验和账号。见[接入指南](docs/remote-storage.zh-CN.md)。 |
+| 存储工具 | 侧栏和位置页分别列出本机、外接盘和 MTP 手机。智能清理自动列出大文件、旧下载、安装包、录屏和常用缓存，复核后才执行清理。 |
+| 远程存储   | 阿里云盘默认通过本机安装的 CloudDrive2 连接。已有获批开发者应用的用户可扫码直连阿里云盘或百度网盘，只读浏览、预览和下载。通过 WebDAV 连接坚果云、Nextcloud 或 OpenList。另支持 NAS（SMB）、MinIO、S3 兼容存储、阿里云 OSS、SFTP、FTP 和显式 FTPS，可浏览目录、预览文件并在后台上传、下载。可管理本机 Docker NAS 的存储卷、校验和账号。见[接入指南](docs/remote-storage.zh-CN.md)。 |
 | 开发工具   | 只读 Git 状态、终端和编辑器、本地 AI 项目/MCP 配置、受支持日志的用量统计与本机服务。                                                 |
 | 外观定制   | 六套明暗皮肤、自定义强调色、文件夹颜色与符号、跟随系统、快捷键和减少动态效果。                                                       |
-| 桌面集成   | Drop Shelf、托盘、可选登录启动、CLI/深层链接，以及 KDE KRunner/D-Bus。                                                               |
+| 桌面集成   | 可选 KDE 默认文件管理器和系统选择器、托盘、登录启动、CLI、KRunner 和 D-Bus。新配置默认关闭拖动和顶边悬停唤起 Drop Shelf。                                                               |
 | 扩展能力   | 插件安装审核、启停、更新、卸载；从插件中心或文件右键菜单运行工具。                                                                   |
 
 右键支持 ZIP、7z、TAR、TAR.GZ 压缩，以及 ZIP、7z、TAR、TAR.GZ/TGZ 解压；可查看压缩包内容、解压所选项，并为 ZIP/7z 设置密码。支持选择保存位置、取消后台任务和撤销结果，同名输出自动编号。
-
-“插件中心 → 局域网传输”提供局域网扫码双向传文件，也可从选中文件的右键插件菜单打开。电脑先生成二维码，再随时添加或移除共享文件；手机浏览器自动同步清单并选择下载，也可上传到电脑。手机仅能访问当前共享文件，无需重新扫码或安装应用。详见[使用说明](docs/lan-transfer.md)。
 
 右键还可批量转换图片、合并或拆分 PDF。下载整理支持保存规则。详见[功能对照](docs/features.zh-CN.md)和[文件工具指南](docs/file-tools.zh-CN.md)。
 
 ### 清理前先选好保留项
 
-在「智能清理」中指定目录，按内容检查重复文件。在分组中点「改为保留」选定要留下的副本。确认后，应用会重新核对文件，再把勾选项移入回收站。
+打开「智能清理」会自动快速检查常用目录和缓存。每类展示最大的三个文件，点文件名定位，点分类进一步核对。
+
+![智能清理的快速检查与各类文件占用](docs/screenshots/filemanager-overview.zh-CN.png)
+
+查找重复文件时，先指定目录，再按内容比对。点「改为保留」选择要留下的副本。确认后应用再次核对文件，只把勾选项移入回收站。
 
 ![智能清理按内容分组显示保留项和重复副本](docs/screenshots/filemanager-clean.zh-CN.png)
 
 移入回收站不会立即释放空间。可在任务中心查看结果和操作历史，也可以在回收站按原路径搜索，批量恢复到指定目录。永久删除前请核对清单，清空后无法撤销。
 
 ### 远程文件和软件包
+
+本地目录、文件选择器、云盘和 MinIO 等远程存储使用相同的图标、列表和分栏切换按钮。远程文件按类型显示图标，无需下载缩略图。已在 CloudDrive2 授权百度网盘或阿里云盘的用户，可直接使用它提供的 WebDAV 地址和凭据。
+
+![远程存储中的网盘、对象存储、NAS 和文件服务器入口](docs/screenshots/filemanager-remote.zh-CN.png)
 
 - **远程存储**　置顶常用连接，收藏远程目录，按相对路径跳转。上传可跨目录选文件，比较目录时会提示当前页之外的勾选项。任务中心可查看逐项报告并重试失败文件。[接入指南](docs/remote-storage.zh-CN.md)
 - **软件包**　按来源、版本和大小筛选，查看本机 APT 索引中的候选版本、依赖和安装路径。可导出 CSV 或安装脚本，脚本需自行审核和执行。[导出规则](docs/file-tools.zh-CN.md#软件包)
@@ -97,6 +119,8 @@
 在 **设置 → 浏览与恢复** 中可关闭记忆或重置各菜单位置。离开页面仍释放预览；持久化状态最多 256 KiB / 256 项，远程列表元数据最多缓存四分钟、四个位置和 2 MiB。凭据与服务端游标不会写入界面状态快照。
 
 ### 选择你的外观
+
+在 **设置 → 外观 → 界面语言** 中可选择简体中文、英语、日语、德语、法语、西班牙语、俄语和韩语。切换后立即生效，重启后保留选择。
 
 六套协调的皮肤：**鸢尾紫、石墨、深海蓝、林间、暖砂、暮樱**。每套均支持明暗主题，并可调整强调色与文件夹样式。
 
@@ -126,8 +150,8 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.3.0_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.3.0_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.3.1_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.3.1_amd64.AppImage --appimage-extract-and-run`。
 - 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本；可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
@@ -158,12 +182,14 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.3.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.1_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.3.0_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.3.0_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.1_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.1_amd64.AppImage
 ```
+
+KDE 用户安装后可在 **设置 → 默认文件管理器** 选择 **一键替换**，或用 **恢复原设置** 回退。卸载前请先恢复。[适用范围与文件选择器](docs/file-tools.zh-CN.md#kde-默认文件管理器)
 
 构建结束后，可用 `pnpm clean:build` 预览占用，再用 `pnpm clean:build --apply` 清理中间文件。发布程序和安装包会保留。[清理范围](CONTRIBUTING.zh-CN.md#清理本地编译产物)
 
@@ -182,7 +208,7 @@ chmod +x target/release/bundle/appimage/FileManager_0.3.0_amd64.AppImage
 | `Space`             | 快速预览            | `F2`             | 重命名     |
 | `F5` / `F6`         | 跨栏复制 / 移动     | `Ctrl+Alt+Space` | Drop Shelf |
 
-可在设置中修改部分快捷键。`Ctrl+Alt+E` 需要应用在后台运行，可配合登录启动使用；`Win+E` 通常由 Dolphin 占用，不会自动接管；快捷键冲突会在设置中显示未启用，可在那里更换组合键。Wayland 请在系统快捷键中将所需组合键绑定到 `filemanager`，也可在应用未运行时启动它。全局快捷键与跨应用拖放依赖桌面会话。
+可在设置中修改部分快捷键。`Ctrl+Alt+E` 需要应用在后台运行，可配合登录启动使用；只有主动启用 KDE 集成且 `Win+E` 原属 Dolphin 时，才会一并转移该快捷键；快捷键冲突会在设置中显示未启用，可在那里更换组合键。Wayland 请在系统快捷键中将所需组合键绑定到 `filemanager`，也可在应用未运行时启动它。全局快捷键与跨应用拖放依赖桌面会话。
 
 ## 插件
 

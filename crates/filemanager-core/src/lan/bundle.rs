@@ -22,9 +22,7 @@ pub(super) fn prepare(session: &Session, ids: Vec<String>) -> Result<Value> {
             continue;
         }
         let item = session.shared_file(&id)?;
-        total = total
-            .checked_add(item.metadata.len())
-            .ok_or("所选文件过大")?;
+        total = total.checked_add(item.size()).ok_or("所选文件过大")?;
         if total > MAX_FILE - 1024 * 1024 {
             return Err("批量下载总大小不能超过 20 GiB，请分别下载".into());
         }
@@ -35,15 +33,12 @@ pub(super) fn prepare(session: &Session, ids: Vec<String>) -> Result<Value> {
     let mut zip = zip::ZipWriter::new(fs::File::create(&path).map_err(err)?);
     let mut names = HashSet::new();
     let mut buffer = vec![0; 256 * 1024];
+    let stopped = || !session.active() || selected.iter().any(|item| item.revoke.is_cancelled());
     for item in &selected {
-        if !session.active() || selected.iter().any(|item| item.revoke.is_cancelled()) {
+        if stopped() {
             return Err("传输已停止".into());
         }
-        let (mut input, current) = open_file(&item.path)?;
-        if !unchanged(&current, &item.metadata) {
-            return Err("文件已改变，请在电脑上重新添加此文件".into());
-        }
-        let safe = item.name.replace(['\\', '/'], "_");
+        let safe = item.name.replace(['\\', '/', ':'], "_");
         let wanted = Path::new(&safe);
         let mut name = safe.clone();
         let mut number = 1;
@@ -58,40 +53,86 @@ pub(super) fn prepare(session: &Session, ids: Vec<String>) -> Result<Value> {
             .into_owned();
         }
         names.insert(name.clone());
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored)
-            .large_file(current.len() >= u32::MAX as u64)
-            .unix_permissions(0o644);
-        zip.start_file(name, options).map_err(err)?;
-        let mut remaining = current.len();
-        while remaining > 0 {
-            if !session.active() || selected.iter().any(|item| item.revoke.is_cancelled()) {
-                return Err("传输已停止".into());
+        let mut add_file =
+            |name: String, mut input: fs::File, expected: &fs::Metadata| -> Result<()> {
+                let current = input.metadata().map_err(err)?;
+                if !current.is_file() || !unchanged(&current, expected) {
+                    return Err("文件已改变，请在电脑上重新添加此文件".into());
+                }
+                let options = zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Stored)
+                    .large_file(current.len() >= u32::MAX as u64)
+                    .unix_permissions(0o644);
+                zip.start_file(name, options).map_err(err)?;
+                let mut remaining = current.len();
+                while remaining > 0 {
+                    if stopped() {
+                        return Err("传输已停止".into());
+                    }
+                    let limit = remaining.min(buffer.len() as u64) as usize;
+                    let count = input.read(&mut buffer[..limit]).map_err(err)?;
+                    if count == 0 {
+                        return Err("文件已变短，请在电脑上重新添加此文件".into());
+                    }
+                    zip.write_all(&buffer[..count]).map_err(err)?;
+                    remaining -= count as u64;
+                }
+                if !unchanged(&current, &input.metadata().map_err(err)?) {
+                    return Err("打包期间文件发生变化，请重试".into());
+                }
+                Ok(())
+            };
+        if let Some(folder) = &item.folder {
+            use rustix::fs::OFlags;
+            let root = folder::root(&item.path)?;
+            let meta = root.metadata().map_err(err)?;
+            if meta.dev() != item.metadata.dev() || meta.ino() != item.metadata.ino() {
+                return Err("共享文件夹已被替换".into());
             }
-            let limit = remaining.min(buffer.len() as u64) as usize;
-            let count = input.read(&mut buffer[..limit]).map_err(err)?;
-            if count == 0 {
-                return Err("文件已变短，请在电脑上重新添加此文件".into());
+            // Only explicitly captured entries can become ZIP members.
+            for (relative, expected) in &folder.entries {
+                if stopped() {
+                    return Err("传输已停止".into());
+                }
+                if expected.is_file() {
+                    let input = folder::child(&root, relative, OFlags::RDONLY | OFlags::NONBLOCK)
+                        .map_err(err)?;
+                    add_file(format!("{name}/{relative}"), input, expected)?;
+                }
             }
-            zip.write_all(&buffer[..count]).map_err(err)?;
-            remaining -= count as u64;
-        }
-        if !unchanged(&current, &input.metadata().map_err(err)?) {
-            return Err("打包期间文件发生变化，请重试".into());
+            let options = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+            zip.add_directory(format!("{name}/"), options)
+                .map_err(err)?;
+            for (relative, meta) in &folder.entries {
+                if meta.is_dir() {
+                    zip.add_directory(format!("{name}/{relative}/"), options)
+                        .map_err(err)?;
+                }
+            }
+        } else {
+            add_file(name, open_file(&item.path)?.0, &item.metadata)?;
         }
     }
     zip.finish().map_err(err)?.sync_all().map_err(err)?;
     let metadata = fs::metadata(&path).map_err(err)?;
+    if metadata.len() > MAX_FILE {
+        return Err("批量下载总大小不能超过 20 GiB，请分别下载".into());
+    }
     let file = SharedFile {
         id: uuid::Uuid::new_v4().simple().to_string(),
         path,
-        name: "所选文件.zip".into(),
+        name: if selected.len() == 1 && selected[0].folder.is_some() {
+            format!("{}.zip", selected[0].name)
+        } else {
+            "所选文件.zip".into()
+        },
+        folder: None,
         metadata,
         revoke: CancellationToken::new(),
     };
     let result = json!({"id":file.id,"name":file.name,"size":file.metadata.len()});
     let _gate = session.publication.lock().map_err(err)?;
-    if !session.active() || selected.iter().any(|item| item.revoke.is_cancelled()) {
+    if stopped() {
         return Err("传输已停止".into());
     }
     let mut cache = session.prepared.lock().map_err(err)?;

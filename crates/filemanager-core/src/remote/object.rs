@@ -476,6 +476,7 @@ mod tests {
         let secret = Secret {
             value: "fixture-secret".into(),
             token: "fixture-sts".into(),
+            grant: None,
         };
         let op = operator_with_transport(&config, &secret, transport.clone()).unwrap();
         super::super::block(async {

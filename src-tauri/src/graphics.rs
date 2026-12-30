@@ -109,7 +109,13 @@ pub fn configure(preference: &str) -> Graphics {
     } else if preference == "software" || protected {
         unsafe {
             env::set_var(DISABLE, "1");
-            env::set_var(process::GRAPHICS_MARKER, "1");
+            // Software compositing does not need a second GPU buffer path.
+            if env::var_os(process::DMABUF).is_none() {
+                env::set_var(process::DMABUF, "1");
+                env::set_var(process::GRAPHICS_MARKER, process::DMABUF);
+            } else {
+                env::set_var(process::GRAPHICS_MARKER, "1");
+            }
         }
         "software"
     } else {
@@ -164,15 +170,22 @@ mod tests {
                 assert_eq!(graphics.target, "external");
                 assert_eq!(env::var(DEVICE).unwrap(), "/dev/dri/renderD199");
                 assert!(env::var_os(DISABLE).is_none());
+                assert!(env::var_os(process::DMABUF).is_none());
             } else {
                 assert_eq!(graphics.target, "software");
                 assert!(env::var_os(DEVICE).is_none());
                 assert_eq!(env::var(DISABLE).unwrap(), "1");
+                if mode == "custom" {
+                    assert_eq!(env::var(process::DMABUF).unwrap(), "0");
+                    assert!(!process::graphics_overrides().any(|k| k == process::DMABUF));
+                    return;
+                }
+                assert_eq!(env::var(process::DMABUF).unwrap(), "1");
                 let output = process::run(
                     "sh",
                     [
                         "-c",
-                        r#"test -z "$WEBKIT_DISABLE_COMPOSITING_MODE$FILEMANAGER_WEBKIT_OVERRIDE""#,
+                        r#"test -z "$WEBKIT_DISABLE_COMPOSITING_MODE$FILEMANAGER_WEBKIT_OVERRIDE$WEBKIT_DISABLE_DMABUF_RENDERER""#,
                     ],
                     None,
                     2,
@@ -181,14 +194,18 @@ mod tests {
             }
             return;
         }
-        for mode in ["external", "managed"] {
+        for mode in ["external", "managed", "custom"] {
             let mut cmd = std::process::Command::new(env::current_exe().unwrap());
             cmd.args(["--exact", "graphics::tests::restart_replaces_only_managed_overrides_and_keeps_them_out_of_children"])
                 .env_remove(DISABLE).env_remove("WEBKIT_FORCE_COMPOSITING_MODE")
                 .env_remove(process::GRAPHICS_MARKER)
+                .env_remove(process::DMABUF)
                 .env(DEVICE, "/dev/dri/renderD199").env(CHECK,mode);
-            if mode == "managed" {
+            if mode != "external" {
                 cmd.env(process::GRAPHICS_MARKER, "1");
+            }
+            if mode == "custom" {
+                cmd.env(process::DMABUF, "0");
             }
             assert!(cmd.status().unwrap().success());
         }

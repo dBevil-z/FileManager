@@ -21,6 +21,7 @@ import deviceImage from "../assets/system-device.png";
 import { useApp } from "../context";
 import { useViewState } from "../hooks/useViewState";
 import { useAsync } from "../hooks/useAsync";
+import { volumeGroups } from "../hooks/useVolumes";
 import { request } from "../api";
 import { devicePhoto } from "../lib/device-image";
 import { getLocale, t } from "../i18n";
@@ -196,7 +197,9 @@ export function SystemPage() {
   const memoryPercent = usagePercent(memoryUsed, memory?.total);
   const home = s?.home_disk;
   const homePercent = usagePercent(home?.used, home?.total);
-  const disks = s?.disks || [];
+  const disks = [...(s?.disks ?? [])].sort((a, b) =>
+    (a.device?.kind ?? "").localeCompare(b.device?.kind ?? ""),
+  );
   const lowCount = disks.filter(
     ({ disk }) => (usagePercent(disk?.used, disk?.total) ?? 0) >= 90,
   ).length;
@@ -498,12 +501,17 @@ export function SystemPage() {
                         !hide || volume.path === "/" || volume.path === "/home"
                           ? volume.path
                           : null;
+                      const group = volumeGroups.find(
+                        (g) => g.id === volume.device?.kind,
+                      );
+                      const Icon = group?.icon ?? HardDrive;
                       return (
                         <article key={volume.path || index}>
-                          <HardDrive size={19} />
+                          <Icon size={19} />
                           <div className="system-volume-name">
                             <h4>
                               {volumeName(volume, index, hide)}
+                              {group && <Badge>{t(group.title)}</Badge>}
                               {volume.read_only && <Badge>{t("只读")}</Badge>}
                             </h4>
                             <p>
