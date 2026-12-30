@@ -264,11 +264,7 @@ export function AboutPage() {
               <Badge key={v}>{v}</Badge>
             ))}
           </div>
-          <p>
-            {t(
-              "Linux 优先 · 目前已验证 KDE/X11；其他桌面与发行版按路线图逐步验收。",
-            )}
-          </p>
+          <p>{t("Linux 优先 · 支持 KDE 和 GNOME 桌面集成。")}</p>
           <p>{t("项目源码许可证尚未选定；依赖保留各自许可证。")}</p>
         </footer>
       </div>
@@ -301,6 +297,24 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
+              <h3>0.3.2 · FileManager</h3>
+              <ul>
+                <li>
+                  {t(
+                    "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "GNOME 支持一键接管文件夹、文件定位、Win+E 和系统文件选择器，可随时恢复原设置。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "修复使用 VirtIO 显卡且未启用 VirGL 的虚拟机启动 FileManager 时窗口空白的问题。",
+                  )}
+                </li>
+              </ul>
               <h3>0.3.1 · FileManager</h3>
               <ul>
                 <li>
@@ -536,7 +550,7 @@ export function AboutPage() {
               <code>{app.boot.data_dir}</code>
               <p>
                 {t(
-                  "网页书签、远程图片与设备产品图可能访问对应网站。手动检查更新或启用启动检查时，应用会连接官方 GitHub Releases。安装前会验证签名。GitHub 和外部帮助使用系统浏览器打开。无后台遥测、自动上传或云端文件索引。",
+                  "网页书签、远程图片与设备产品图可能访问对应网站。启动检查、手动检查和下载更新可能通过第三方 gh-proxy.org 访问 GitHub Releases。选择“仅 GitHub 直连”可停用加速。安装前验证官方签名。GitHub 和外部帮助使用系统浏览器打开。无后台遥测、自动上传或云端文件索引。",
                 )}
               </p>
               <p>

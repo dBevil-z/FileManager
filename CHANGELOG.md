@@ -2,6 +2,12 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.3.2 — GNOME integration, update mirrors and a VirtIO fix · 2026-12-30
+
+- On GNOME, switch folder opening, Show in Folder, Win+E and the portal file chooser together. Restore your original settings at any time.
+- Update checks and downloads now retry through a mirror when the direct connection to GitHub fails. You can also choose GitHub only or prefer the mirror.
+- Fixed a blank window on startup when the selected VirtIO GPU has VirGL 3D acceleration disabled. If you switched to software rendering, you can now [switch back to Automatic](docs/releases/v0.3.2.md).
+
 ## 0.3.1 — KDE file chooser, LAN sharing and cloud drives · 2026-12-30
 
 - Enable or restore KDE folder handling, Show in Folder, Win+E and the portal chooser in Settings. The resizable picker remembers its size and view and adds breadcrumbs and back and forward navigation.

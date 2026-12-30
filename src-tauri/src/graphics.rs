@@ -23,17 +23,30 @@ struct Device {
     integrated: bool,
     #[serde(skip)]
     nvidia: bool,
+    #[serde(skip)]
+    disable_dmabuf: bool,
 }
 
 fn device(drm: &Path, node: &str) -> Option<Device> {
     node.strip_prefix("renderD")?.parse::<u32>().ok()?;
-    let info = fs::read_to_string(drm.join(node).join("device/uevent")).ok()?;
+    let root = drm.join(node).join("device");
+    let info = fs::read_to_string(root.join("uevent")).ok()?;
     let field = |prefix| info.lines().find_map(|line| line.strip_prefix(prefix));
     let driver = field("DRIVER=")?;
     let pci = field("PCI_ID=")?;
     let slot = field("PCI_SLOT_NAME=")?;
     let nvidia = pci.starts_with("10DE:");
     let integrated = pci.starts_with("8086:") && slot.ends_with(":00:02.0");
+    // Without VIRGL (the first sysfs feature bit), WebKit can fail to allocate GBM buffers.
+    let disable_dmabuf = driver == "virtio-pci"
+        && pci == "1AF4:1050"
+        && fs::read_dir(root).is_ok_and(|entries| {
+            entries.flatten().any(|entry| {
+                entry.file_name().as_encoded_bytes().starts_with(b"virtio")
+                    && fs::read(entry.path().join("features"))
+                        .is_ok_and(|bits| bits.starts_with(b"0"))
+            })
+        });
     let vendor = match pci.split_once(':')?.0 {
         "10DE" => "NVIDIA",
         "1002" => "AMD",
@@ -50,6 +63,7 @@ fn device(drm: &Path, node: &str) -> Option<Device> {
         protected: driver == "i915" && pci == "8086:A788",
         integrated,
         nvidia,
+        disable_dmabuf,
     })
 }
 
@@ -70,6 +84,18 @@ fn select<'a>(devices: &'a [Device], preference: &str, auto_software: bool) -> O
         .or_else(|| devices.iter().find(|d| !d.integrated && !d.protected))
         .or_else(|| devices.first())
         .filter(|d| !d.protected)
+}
+
+fn set_override(key: &str, value: &str, disable_dmabuf: bool) {
+    unsafe {
+        env::set_var(key, value);
+        if disable_dmabuf && env::var_os(process::DMABUF).is_none() {
+            env::set_var(process::DMABUF, "1");
+            env::set_var(process::GRAPHICS_MARKER, process::DMABUF);
+        } else {
+            env::set_var(process::GRAPHICS_MARKER, "1");
+        }
+    }
 }
 
 // Called once, before GTK or worker threads start. Keep the PCI slot across render-node renumbering.
@@ -101,22 +127,10 @@ pub fn configure(preference: &str) -> Graphics {
     {
         "external"
     } else if let Some(selected) = select(&devices, preference, protected) {
-        unsafe {
-            env::set_var(DEVICE, &selected.node);
-            env::set_var(process::GRAPHICS_MARKER, "1");
-        }
+        set_override(DEVICE, &selected.node, selected.disable_dmabuf);
         &selected.id
     } else if preference == "software" || protected {
-        unsafe {
-            env::set_var(DISABLE, "1");
-            // Software compositing does not need a second GPU buffer path.
-            if env::var_os(process::DMABUF).is_none() {
-                env::set_var(process::DMABUF, "1");
-                env::set_var(process::GRAPHICS_MARKER, process::DMABUF);
-            } else {
-                env::set_var(process::GRAPHICS_MARKER, "1");
-            }
-        }
+        set_override(DISABLE, "1", true);
         "software"
     } else {
         "system"
@@ -256,6 +270,17 @@ mod tests {
         assert!(select(&normal, "auto", false).unwrap().nvidia);
         normal[0] = make("renderD129", "0000:00:02.0", "xe", "8086:A788");
         assert!(!normal[0].protected);
+
+        let virtio = || make("renderD133", "0000:00:01.0", "virtio-pci", "1AF4:1050");
+        assert!(!virtio().disable_dmabuf);
+        let gpu = dir.path().join("renderD133/device/virtio7");
+        fs::create_dir(&gpu).unwrap();
+        fs::write(gpu.join("features"), "1100\n").unwrap();
+        assert!(!virtio().disable_dmabuf);
+        fs::write(gpu.join("features"), "0100\n").unwrap();
+        normal[0] = virtio();
+        assert!(select(&normal[..1], "auto", false).unwrap().disable_dmabuf);
+        assert!(!select(&normal, "auto", false).unwrap().disable_dmabuf);
     }
 
     #[test]
@@ -270,6 +295,7 @@ mod tests {
                 protected: false,
                 integrated: false,
                 nvidia: true,
+                disable_dmabuf: false,
             }],
             preference: "auto".into(),
             target: "slot".into(),

@@ -25,15 +25,17 @@ vi.mock("../api", () => ({
 }));
 const rpc = vi.mocked(desktop);
 const initial = {
+  desktop: "KDE",
   supported: true,
   enabled: false,
   folder: false,
   reveal: "disabled",
   shortcut: false,
+  shortcutConflict: false,
   chooser: false,
 };
 const active = {
-  supported: true,
+  ...initial,
   enabled: true,
   folder: true,
   reveal: "active",
@@ -63,14 +65,16 @@ it("mounts only on desktop, and only when the user opens the category or searche
     "desktop_integration",
     expect.anything(),
   );
-  await input(
-    container.querySelector<HTMLInputElement>('[aria-label="搜索设置"]')!,
-    "Dolphin",
-  );
+  const search = container.querySelector<HTMLInputElement>(
+    '[aria-label="搜索设置"]',
+  )!;
+  for (const term of ["Dolphin", "GNOME", "Nautilus", "Ubuntu", "Super+E"]) {
+    await input(search, term);
+    expect(button(container, "一键替换").disabled).toBe(false);
+  }
   expect(rpc).toHaveBeenCalledWith("desktop_integration", {
     operation: "status",
   });
-  expect(button(container, "一键替换").disabled).toBe(false);
 });
 
 it("reads each live state, shows a queued reveal separately, refreshes and restores in one click", async () => {
@@ -80,6 +84,7 @@ it("reads each live state, shows a queued reveal separately, refreshes and resto
     .mockResolvedValueOnce(active)
     .mockResolvedValueOnce(initial);
   const { container } = await mount(<DesktopIntegration />);
+  expect(container.textContent).toContain("FileManager · KDE");
   const states = () =>
     Array.from(container.querySelectorAll(".badge"), (n) => n.textContent);
   expect(states()).toEqual(Array(4).fill("未启用"));
@@ -101,6 +106,38 @@ it("reads each live state, shows a queued reveal separately, refreshes and resto
       { operation },
     ]),
   );
+});
+
+it("keeps a conflicting GNOME shortcut without blocking the other integrations", async () => {
+  const gnome = { ...initial, desktop: "GNOME", shortcutConflict: true };
+  rpc
+    .mockResolvedValueOnce(gnome)
+    .mockResolvedValueOnce({
+      ...gnome,
+      enabled: true,
+      folder: true,
+      chooser: true,
+      reveal: "queued",
+    })
+    .mockResolvedValueOnce({ ...active, desktop: "GNOME" })
+    .mockResolvedValueOnce(gnome);
+  const { container } = await mount(<DesktopIntegration />);
+  expect(container.textContent).toContain("FileManager · GNOME");
+  expect(container.textContent).toContain("Win+E 已被占用");
+  expect(container.textContent).toContain("Portal");
+  expect(button(container, "一键替换").disabled).toBe(false);
+  await click(button(container, "一键替换"));
+  expect(container.textContent).toContain("Nautilus");
+  expect(container.textContent).not.toMatch(/KDE|Dolphin/);
+  expect(container.textContent).toContain("保留原快捷键");
+  expect(
+    Array.from(container.querySelectorAll(".badge"), (n) => n.textContent),
+  ).toEqual(["FileManager", "等待中", "未启用", "FileManager"]);
+  await click(button(container, "刷新"));
+  expect(container.textContent).not.toContain("已被占用");
+  expect(container.querySelectorAll('[data-active="true"]')).toHaveLength(4);
+  await click(button(container, "恢复原设置"));
+  expect(button(container, "一键替换").disabled).toBe(false);
 });
 
 it("prevents a second change while pending, and rechecks the system after a failed change", async () => {
@@ -126,9 +163,16 @@ it("prevents a second change while pending, and rechecks the system after a fail
 
 it("prevents setup on unsupported desktops but still offers a saved rollback", async () => {
   rpc
-    .mockResolvedValueOnce({ ...initial, supported: false })
-    .mockResolvedValueOnce({ ...active, supported: false });
+    .mockResolvedValueOnce({ ...initial, desktop: "", supported: false })
+    .mockResolvedValueOnce({ ...initial, desktop: "GNOME", supported: false })
+    .mockResolvedValueOnce({ ...active, desktop: "", supported: false });
   const { container } = await mount(<DesktopIntegration />);
+  expect(container.textContent).toContain("GNOME 或 KDE");
+  expect(button(container, "一键替换").disabled).toBe(true);
+  await click(button(container, "刷新"));
+  expect(container.textContent).toContain("桌面入口");
+  expect(container.textContent).toContain("Portal");
+  expect(container.textContent).not.toMatch(/KDE|Dolphin/);
   expect(button(container, "一键替换").disabled).toBe(true);
   await click(button(container, "刷新"));
   expect(button(container, "恢复原设置").disabled).toBe(false);

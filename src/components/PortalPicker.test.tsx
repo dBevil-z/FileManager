@@ -124,7 +124,7 @@ it("never returns a file just from double-clicking in an external picker", async
     paths: ["/docs/report1.txt"],
   });
 });
-it("distinguishes directory selection from cancellation and KDE fallback", async () => {
+it("distinguishes directory selection from cancellation and system picker fallback", async () => {
   const { container, done, row } = await open({ directory: true });
   expect(row("banner.JPG")).toBeNull();
   expect(done).not.toHaveBeenCalled();
@@ -134,7 +134,7 @@ it("distinguishes directory selection from cancellation and KDE fallback", async
 it.each(["kde", "cancel"])("returns no paths for %s", async (action) => {
   const { container, done, row } = await open();
   await click(row("file.json"));
-  await click(button(container, action === "kde" ? "使用 KDE 选择器" : "取消"));
+  await click(button(container, action === "kde" ? "使用系统选择器" : "取消"));
   expect(done).toHaveBeenCalledWith({ action });
 });
 it("blocks unsafe save names, folders and symlinks and rechecks before overwriting", async () => {
@@ -161,6 +161,10 @@ it("blocks unsafe save names, folders and symlinks and rechecks before overwriti
     await input(name, invalid);
     await click(save);
   }
+  expect(app.notify).toHaveBeenCalledWith(
+    "请选择普通文件，或使用系统选择器",
+    true,
+  );
   expect(app.confirm).not.toHaveBeenCalled();
   expect(done).not.toHaveBeenCalled();
   await click(row("report1.txt"));

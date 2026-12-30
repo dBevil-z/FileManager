@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Download, ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
 import { desktop, errorText, native } from "../api";
-import { Button, Badge, Modal, Toggle } from "../components/ui";
+import { Button, Badge, Modal, Select, Toggle } from "../components/ui";
 import { useApp } from "../context";
 import { t } from "../i18n";
 import { formatBytes } from "../lib/files";
 import { project } from "../lib/project";
+import type { Settings } from "../types";
 
 type Mode = "user" | "appimage" | "deb" | "rpm" | "manual";
 type Release = { version: string; notes: string; date?: string };
@@ -84,6 +85,7 @@ export function UpdatePanel({
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState(false);
   const [skipping, setSkipping] = useState(false);
+  const [savingSource, setSavingSource] = useState<Settings["updateSource"]>();
   const [error, setError] = useState("");
   const mounted = useRef(true);
   useEffect(() => {
@@ -127,8 +129,22 @@ export function UpdatePanel({
     }, 1000);
     return () => clearInterval(timer);
   }, [status.busy]);
+  const source = savingSource ?? app.settings.updateSource ?? "auto";
+  const busy = status.busy || checking || skipping || !!savingSource;
+  const saveSource = async (updateSource: Settings["updateSource"]) => {
+    if (busy || source === updateSource) return;
+    setSavingSource(updateSource);
+    setError("");
+    try {
+      await app.updateSettings({ updateSource });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSavingSource(undefined);
+    }
+  };
   const check = async () => {
-    if (checking || status.busy) return;
+    if (busy) return;
     setChecking(true);
     setError("");
     try {
@@ -144,7 +160,7 @@ export function UpdatePanel({
     }
   };
   const install = async () => {
-    if (status.busy || !status.update) return;
+    if (busy || !status.update) return;
     if (
       app.jobs.some(
         (job) => job.status === "running" || job.status === "queued",
@@ -190,7 +206,6 @@ export function UpdatePanel({
     progress?.total && progress.downloaded !== undefined
       ? Math.min(100, Math.floor((progress.downloaded / progress.total) * 100))
       : undefined;
-  const busy = status.busy || checking || skipping;
   const actions = (
     <div className="about-links">
       {status.installed ? (
@@ -274,8 +289,33 @@ export function UpdatePanel({
                 : status.mode.toUpperCase()}
         </Badge>
       </div>
+      {!onDismiss && (
+        <label className="update-startup-setting">
+          <span>{t("更新线路")}</span>
+          <Select
+            aria-label={t("更新线路")}
+            disabled={!native || busy}
+            value={source}
+            onChange={(e) =>
+              void saveSource(e.target.value as Settings["updateSource"])
+            }
+          >
+            <option value="auto">{t("自动（优先直连）")}</option>
+            <option value="github">{t("仅 GitHub 直连")}</option>
+            <option value="accelerated">{t("优先加速")}</option>
+          </Select>
+        </label>
+      )}
       <p className="update-description">
-        {t("从官方 GitHub Releases 检查稳定版本，安装前验证签名。")}
+        {source === "github"
+          ? t("仅通过 GitHub 检查和下载更新，安装前验证官方签名。")
+          : source === "accelerated"
+            ? t(
+                "检查和下载更新时优先使用第三方 gh-proxy.org，失败时直连 GitHub。安装前验证官方签名。",
+              )
+            : t(
+                "检查和下载更新时优先直连 GitHub，失败时使用第三方 gh-proxy.org。安装前验证官方签名。",
+              )}
       </p>
       {!onDismiss && (
         <div className="update-startup-setting">

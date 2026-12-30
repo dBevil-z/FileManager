@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "filemanager"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "cairo-rs",
  "filemanager-core",
@@ -1671,6 +1671,7 @@ dependencies = [
  "glib",
  "gtk",
  "libc",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "tauri",
@@ -1690,7 +1691,7 @@ dependencies = [
 
 [[package]]
 name = "filemanager-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "axum",
  "base64 0.22.1",

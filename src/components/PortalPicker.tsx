@@ -144,7 +144,7 @@ export function PortalPicker({
     let overwrite = false;
     if (save) {
       if (!paths[0].startsWith("/")) {
-        notify(t("请选择普通文件，或使用 KDE 选择器"), true);
+        notify(t("请选择普通文件，或使用系统选择器"), true);
         return;
       }
       const path = paths[0].replace(/\/$/, "") + "/" + name;
@@ -156,7 +156,7 @@ export function PortalPicker({
         if (exists) {
           const entry = await request<Entry>("file_info", { path });
           if (isFolder(entry) || entry.is_symlink) {
-            notify(t("请选择普通文件，或使用 KDE 选择器"), true);
+            notify(t("请选择普通文件，或使用系统选择器"), true);
             return;
           }
           if (!(await confirm(t("替换现有文件？"), path, true))) return;

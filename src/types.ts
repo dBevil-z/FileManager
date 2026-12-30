@@ -134,6 +134,7 @@ export type Settings = {
   rememberRecentFiles: boolean;
   rememberSearchHistory: boolean;
   checkUpdatesOnStartup: boolean;
+  updateSource: "auto" | "github" | "accelerated";
   skippedUpdateVersion?: string;
   repositoryUrl: string;
   accent: string;
@@ -263,6 +264,7 @@ export const defaultSettings: Settings = {
   rememberRecentFiles: true,
   rememberSearchHistory: true,
   checkUpdatesOnStartup: true,
+  updateSource: "auto",
   repositoryUrl: project.repository,
   accent: "#8b73ef",
   folderStyle: "glass",

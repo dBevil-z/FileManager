@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 try:
     from gi.repository import Gio, GLib
@@ -68,6 +69,24 @@ class PickerTests(unittest.TestCase):
         for patterns in [[(0, "*.txt")] * 513, [(0, "?" * 513)]]:
             self.assertIsNone(prepare("OpenFile", "", "", {"filters": [("Text", patterns)]}))
 
+    def test_delegate_uses_the_selected_desktop_and_only_retries_missing_gnome_support(self):
+        req = Mock(registration=1)
+        for desktop, method, expected in [("KDE", "OpenFile", "kde"), ("KDE", "SaveFiles", "gtk"),
+                                          ("GNOME", "SaveFile", "gnome"), ("GNOME", "SaveFiles", "gnome")]:
+            with patch.dict(os.environ, FILEMANAGER_PORTAL_DESKTOP=desktop):
+                req.method = method
+                portal["Request"].delegate(req)
+                self.assertEqual(req.bus.call.call_args.args[0], portal["BACKEND"] + expected)
+        req.bus.call_finish.side_effect = Gio.DBusError.new_for_dbus_error(
+            "org.freedesktop.DBus.Error.AccessDenied", "Forbidden")
+        portal["Request"].delegated(req, req.bus, None)
+        req.delegate.assert_not_called()
+        req.finish.assert_called_once_with(portal["reply"](2))
+        req.bus.call_finish.side_effect = Gio.DBusError.new_for_dbus_error(
+            "org.freedesktop.DBus.Error.UnknownMethod", "No SaveFiles")
+        portal["Request"].delegated(req, req.bus, None)
+        req.delegate.assert_called_once_with("gtk")
+
     def test_save_never_creates_files_or_accepts_symlinks(self):
         opts = {"current_file": os.fsencode(self.file) + b"\0", "current_name": "other.txt"}
         request = prepare("SaveFile", "", "", opts)
@@ -112,7 +131,9 @@ class PickerTests(unittest.TestCase):
         with self.assertRaisesRegex(GLib.Error, "AccessDenied"):
             bus.call_sync(*chooser, params, None, 0, 3000)
         own(portal["DESKTOP"])
-        own(portal["BACKEND"] + "kde")
+        gnome = os.getenv("FILEMANAGER_PORTAL_DESKTOP") == "GNOME"
+        own(portal["BACKEND"] + ("gnome" if gnome else "kde"))
+        own(portal["BACKEND"] + "gtk")
         own(portal["RUNNER"][0])
         mock = Gio.DBusNodeInfo.new_for_xml("""
         <node><interface name="io.filemanager.Actions">
@@ -125,6 +146,13 @@ class PickerTests(unittest.TestCase):
             calls.append(method)
             if method == "OpenFile":
                 result.return_value(portal["reply"](1))
+            elif method == "SaveFiles":
+                provider = result.get_message().get_destination().split(".")[-1]
+                calls.append(provider)
+                if provider == "gnome":
+                    result.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "No SaveFiles")
+                else:
+                    result.return_value(portal["reply"](1))
             elif method == "CancelChooser":
                 result.return_value(None)
             elif action == "unavailable":
@@ -154,6 +182,12 @@ class PickerTests(unittest.TestCase):
             loop.run()
             self.assertEqual(calls, expected)
             self.assertEqual(replies.pop(), (status, {} if status else {"uris": [self.file.as_uri()]}))
+
+        calls.clear()
+        bus.call(*chooser[:3], "SaveFiles", params, portal["REPLY"], 0, 3000, None, finished)
+        loop.run()
+        self.assertEqual(calls, (["SaveFiles", "gnome"] if gnome else []) + ["SaveFiles", "gtk"])
+        self.assertEqual(replies.pop(), (1, {}))
 
 
 if __name__ == "__main__":

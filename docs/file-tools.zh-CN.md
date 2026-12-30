@@ -2,6 +2,16 @@
 
 [English](file-tools.md) · [简体中文](file-tools.zh-CN.md)
 
+## GNOME 默认文件管理器
+
+在 Ubuntu GNOME 上安装 FileManager 后，打开 **设置 → 默认文件管理器**，点击 **一键替换**。切换只对当前用户生效，会重启桌面 Portal，请先结束屏幕共享并关闭文件选择窗口。
+
+- 文件夹默认由 FileManager 打开。若 **在文件夹中显示** 一直处于 **等待中**，请关闭所有 Nautilus 窗口或重新登录，让它释放 `FileManager1` 服务，再点 **刷新**。
+- `Win+E` 用于打开主目录。若快捷键空闲，FileManager 会把 `<Super>e` 加入当前用户的 `home` 快捷键列表，保留已有绑定。若已被占用，原快捷键保持不变。
+- 只有通过 Portal 打开、保存或上传文件的应用会使用新选择器。点击 **使用系统选择器** 可单次切回 GNOME 或 GTK。FileManager 不修改全局 `GTK_USE_PORTAL` 设置。
+
+卸载、移动程序或降级前，请在同一页面点击 **恢复原设置**。启用期间请保留 `~/.config/filemanager/desktop-integration/` 中的恢复记录。
+
 ## KDE 默认文件管理器
 
 在 **设置 → 默认文件管理器** 点击 **一键替换**。切换仅对当前用户生效，需使用已安装的 FileManager、KDE Plasma、systemd 用户会话、XDG Desktop Portal、KDE 和 GTK 选择器及 Python 3 的 PyGObject。切换会重启 Portal 服务，请先结束屏幕共享和未完成的文件选择。
@@ -10,7 +20,7 @@
 
 - 文件夹默认由 FileManager 打开。若 Win+E 原来绑定到 Dolphin，该快捷键会一并转移。自定义快捷键保持原样。
 - 其他应用的「在文件夹中显示」通过 FileManager1 定位本地文件。若旧窗口占用服务，关闭它后再点 **刷新**。程序不会强制退出 Dolphin。
-- 使用系统 Portal 的应用可打开文件、选择目录、多选和另存为。点击 **使用 KDE 选择器** 可单次切回。附带额外选项的请求交给 KDE，批量另存为交给 GTK。部分 GTK 应用需重新登录桌面后再启动。自带文件对话框或直接调用其他程序的应用仍按自身设置运行。
+- 使用系统 Portal 的应用可打开文件、选择目录、多选和另存为。点击 **使用系统选择器** 可单次切回 KDE。附带额外选项的请求交给 KDE，批量另存为交给 GTK。部分 GTK 应用需重新登录桌面后再启动。自带文件对话框或直接调用其他程序的应用仍按自身设置运行。
 
 在同一位置点击 **恢复原设置** 可撤销接管。卸载、移动程序或降级前请先恢复。恢复所需的记录位于 `~/.config/filemanager/desktop-integration/`，请勿在启用时删除这个目录。
 

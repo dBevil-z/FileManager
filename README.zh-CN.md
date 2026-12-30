@@ -14,11 +14,11 @@
 
 在一个窗口里找回上次打开的文档，对照两个目录整理素材，再把标签页和双栏布局存进工作空间。下次打开项目，就能从上次的位置继续。
 
-[**下载 0.3.1**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.1) · [本版变化](docs/releases/v0.3.1.md) · [更新日志](CHANGELOG.zh-CN.md) · [升级指南](docs/releases.zh-CN.md)
+[**下载 0.3.2**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.2) · [本版变化](docs/releases/v0.3.2.md) · [更新日志](CHANGELOG.zh-CN.md) · [升级指南](docs/releases.zh-CN.md)
 
 ![文件浏览器中的目录标签、地址栏、插画缩略图与右侧预览](docs/screenshots/filemanager-main.zh-CN.png)
 
-<p align="center"><em>FileManager 0.3.1 · 原生窗口使用示例文件与路径。</em></p>
+<p align="center"><em>FileManager 0.3.2 · 主窗口使用示例文件与路径。</em></p>
 
 [文件浏览](#文件浏览) · [系统选择器](#在其他应用中选择文件) · [局域网分享](#在局域网收发文件) · [高级搜索](#高级搜索) · [功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md)
 
@@ -37,11 +37,11 @@
 
 ## 在其他应用中选择文件
 
-在 KDE 下打开 **设置 → 默认文件管理器 → 一键替换**。从浏览器上传附件或在编辑器中另存为时，使用系统 Portal 的应用会打开 FileManager。点击路径中的任一级目录即可跳转，按 `Alt+←` 或 `Alt+→` 回访目录。可以拖动边缘调整大小，重启后仍会保留尺寸和视图。
+在 GNOME 或 KDE 下打开 **设置 → 默认文件管理器 → 一键替换**。从浏览器上传附件或在编辑器中另存为时，使用系统 Portal 的应用会打开 FileManager。点击路径中的任一级目录即可跳转，按 `Alt+←` 或 `Alt+→` 回访目录。可以拖动边缘调整大小，重启后仍会保留尺寸和视图。
 
 ![选择文件窗口中的路径层级、导航按钮与图标视图](docs/screenshots/filemanager-picker.zh-CN.png)
 
-点 **使用 KDE 选择器** 可只切回这一次。要撤销接管，在设置中点 **恢复原设置**。切换会重启 Portal，请先结束屏幕共享。应用自带的选择窗口仍由应用提供。[查看接管范围与恢复方法](docs/file-tools.zh-CN.md#kde-默认文件管理器)
+点 **使用系统选择器** 可只切回这一次。要撤销接管，在设置中点 **恢复原设置**。切换会重启 Portal，请先结束屏幕共享。应用自带的选择窗口仍由应用提供。查看 [GNOME](docs/file-tools.zh-CN.md#gnome-默认文件管理器) 或 [KDE](docs/file-tools.zh-CN.md#kde-默认文件管理器) 的接管范围与恢复方法。
 
 ## 在局域网收发文件
 
@@ -76,7 +76,7 @@
 | 远程存储   | 阿里云盘默认通过本机安装的 CloudDrive2 连接。已有获批开发者应用的用户可扫码直连阿里云盘或百度网盘，只读浏览、预览和下载。通过 WebDAV 连接坚果云、Nextcloud 或 OpenList。另支持 NAS（SMB）、MinIO、S3 兼容存储、阿里云 OSS、SFTP、FTP 和显式 FTPS，可浏览目录、预览文件并在后台上传、下载。可管理本机 Docker NAS 的存储卷、校验和账号。见[接入指南](docs/remote-storage.zh-CN.md)。 |
 | 开发工具   | 只读 Git 状态、终端和编辑器、本地 AI 项目/MCP 配置、受支持日志的用量统计与本机服务。                                                 |
 | 外观定制   | 六套明暗皮肤、自定义强调色、文件夹颜色与符号、跟随系统、快捷键和减少动态效果。                                                       |
-| 桌面集成   | 可选 KDE 默认文件管理器和系统选择器、托盘、登录启动、CLI、KRunner 和 D-Bus。新配置默认关闭拖动和顶边悬停唤起 Drop Shelf。                                                               |
+| 桌面集成   | 可选 GNOME 或 KDE 默认文件管理器和系统选择器、托盘、登录启动、CLI、KRunner 和 D-Bus。新配置默认关闭拖动和顶边悬停唤起 Drop Shelf。                                                               |
 | 扩展能力   | 插件安装审核、启停、更新、卸载；从插件中心或文件右键菜单运行工具。                                                                   |
 
 右键支持 ZIP、7z、TAR、TAR.GZ 压缩，以及 ZIP、7z、TAR、TAR.GZ/TGZ 解压；可查看压缩包内容、解压所选项，并为 ZIP/7z 设置密码。支持选择保存位置、取消后台任务和撤销结果，同名输出自动编号。
@@ -150,9 +150,10 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.3.1_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.3.1_amd64.AppImage --appimage-extract-and-run`。
-- 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本；可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.3.2_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.3.2_amd64.AppImage --appimage-extract-and-run`。
+- 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本。可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
+- 检查更新和下载安装包默认先直连 GitHub，连接失败后通过第三方 `gh-proxy.org` 重试。可在 [**更新线路**](docs/releases.zh-CN.md#在应用中更新) 选择 **仅 GitHub 直连** 或 **优先加速**。
 
 安装包在 Ubuntu 24.04 构建；AppImage 仍依赖宿主 glibc 基线，不代表已兼容所有 Linux 发行版。每个 Release 包含 `SHA256SUMS` 和绑定版本号的更新签名。
 
@@ -182,14 +183,14 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.3.1_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.2_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.3.1_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.3.1_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.2_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.2_amd64.AppImage
 ```
 
-KDE 用户安装后可在 **设置 → 默认文件管理器** 选择 **一键替换**，或用 **恢复原设置** 回退。卸载前请先恢复。[适用范围与文件选择器](docs/file-tools.zh-CN.md#kde-默认文件管理器)
+[GNOME](docs/file-tools.zh-CN.md#gnome-默认文件管理器) 或 [KDE](docs/file-tools.zh-CN.md#kde-默认文件管理器) 用户安装后，可在 **设置 → 默认文件管理器** 点击 **一键替换**，为当前用户设置打开文件夹、在文件夹中显示、`Win+E` 和系统文件选择器。卸载前请先点击 **恢复原设置**。
 
 构建结束后，可用 `pnpm clean:build` 预览占用，再用 `pnpm clean:build --apply` 清理中间文件。发布程序和安装包会保留。[清理范围](CONTRIBUTING.zh-CN.md#清理本地编译产物)
 
@@ -208,7 +209,9 @@ KDE 用户安装后可在 **设置 → 默认文件管理器** 选择 **一键�
 | `Space`             | 快速预览            | `F2`             | 重命名     |
 | `F5` / `F6`         | 跨栏复制 / 移动     | `Ctrl+Alt+Space` | Drop Shelf |
 
-可在设置中修改部分快捷键。`Ctrl+Alt+E` 需要应用在后台运行，可配合登录启动使用；只有主动启用 KDE 集成且 `Win+E` 原属 Dolphin 时，才会一并转移该快捷键；快捷键冲突会在设置中显示未启用，可在那里更换组合键。Wayland 请在系统快捷键中将所需组合键绑定到 `filemanager`，也可在应用未运行时启动它。全局快捷键与跨应用拖放依赖桌面会话。
+可在设置中修改部分快捷键。快捷键冲突时会显示未启用，可在那里更换组合键。`Ctrl+Alt+E` 需要应用在后台运行，可配合登录启动使用。Wayland 可在系统快捷键中将所需组合键绑定到 `filemanager`，也可在应用未运行时启动它。全局快捷键与跨应用拖放依赖桌面会话。
+
+启用桌面集成后，GNOME 会在 `Win+E` 空闲时将其加入打开主目录的快捷键列表。KDE 只会从 Dolphin 转移该快捷键。其他绑定保持原样。
 
 ## 插件
 
@@ -262,9 +265,11 @@ scripts/                   用户安装与插件打包
 
 仅为 FileManager 的 WebKit 指定渲染设备，不切换桌面显卡。「查看最近日志」会记录启动时选择的目标，实际加速还取决于驱动。启动环境中已有的 `WEBKIT_WEB_RENDER_DEVICE_FILE`、`WEBKIT_DISABLE_COMPOSITING_MODE`、`WEBKIT_FORCE_COMPOSITING_MODE` 优先于应用设置。若启动时显示异常，完全退出后用 `WEBKIT_DISABLE_COMPOSITING_MODE=1 filemanager` 临时使用软件渲染。默认使用一个 GPU 绘制线程，保留已有的 `WEBKIT_SKIA_GPU_PAINTING_THREADS`。离开视口的缩略图会释放，滚回时从有上限的预览缓存恢复。
 
+如果选中的 VirtIO 显卡未启用 VirGL 3D 加速，FileManager 会自动关闭 WebKit 的 DMA-BUF 渲染，避免窗口空白。启动环境中显式设置的 `WEBKIT_DISABLE_DMABUF_RENDERER` 优先。
+
 新安装的数据位于 `${XDG_DATA_HOME:-~/.local/share}/filemanager`。检测到旧版 `fileos/fileos.sqlite` 时原位复用，以保持目录集合与绝对撤销备份路径有效。`FILEMANAGER_DATA_DIR` 覆盖状态目录；`FILEMANAGER_TEST_HOME` 用于隔离测试 Home/Trash。
 
-没有账号系统与遥测。书签元数据、远程图片和主动打开的外部链接可能访问对应网站。跨文件系统移动会在源文件系统回收站中保留原件，直到不再需要撤销时再清空。
+没有账号系统与遥测。书签元数据、远程图片和主动打开的外部链接可能访问对应网站。通过 `gh-proxy.org` 更新时，该服务可以看到你的 IP 地址和公开下载请求。选择 **仅 GitHub 直连** 可停用加速。跨文件系统移动会在源文件系统回收站中保留原件，直到不再需要撤销时再清空。
 
 ## 项目状态与参与开发
 

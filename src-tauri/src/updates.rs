@@ -17,9 +17,10 @@ use tauri::{
     Emitter, Manager,
     utils::{config::BundleType, platform::bundle_type},
 };
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error as UpdateError, Update, UpdaterExt};
 
 const REPOSITORY: &str = "https://github.com/dBevil-z/FileManager";
+const MIRROR: &str = "https://gh-proxy.org/";
 const MAX_BINARY: usize = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -130,33 +131,203 @@ fn ensure_idle(core: &Core) -> Result<()> {
     Ok(())
 }
 
+fn stable_version(version: &str) -> bool {
+    version.split('.').count() == 3
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn validate_artifact(url: &url::Url, version: &str, mode: Mode) -> Result<()> {
-    let extension = match mode {
-        Mode::User => ".bin",
-        Mode::Deb => ".deb",
-        Mode::Rpm => ".rpm",
-        _ => ".AppImage",
+    let suffix = match mode {
+        Mode::User => "linux_x86_64.bin",
+        Mode::Deb => "amd64.deb",
+        Mode::Rpm => "x86_64.rpm",
+        Mode::Appimage | Mode::Manual => "amd64.AppImage",
     };
-    let prefix = format!("{REPOSITORY}/releases/download/v{version}/FileManager_{version}_");
-    if url.scheme() != "https"
-        || url.host_str() != Some("github.com")
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !url.as_str().starts_with(&prefix)
-        || !url.path().ends_with(extension)
-        || url
-            .path()
-            .trim_start_matches("/dBevil-z/FileManager/releases/download/")
-            .split('/')
-            .count()
-            != 2
-    {
+    let expected =
+        format!("{REPOSITORY}/releases/download/v{version}/FileManager_{version}_{suffix}");
+    if !stable_version(version) || url.as_str() != expected {
         return Err("更新包地址不属于官方发行版，已拒绝安装".into());
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Route {
+    Github,
+    Accelerated,
+}
+
+impl Route {
+    fn url(self, official: &str) -> tauri_plugin_updater::Result<url::Url> {
+        Ok(match self {
+            Self::Github => official.parse()?,
+            Self::Accelerated => format!("{MIRROR}{official}").parse()?,
+        })
+    }
+
+    fn download(self, update: &Update) -> tauri_plugin_updater::Result<Update> {
+        let mut request = update.clone();
+        request.download_url = self.url(update.download_url.as_str())?;
+        request.timeout = Some(Duration::from_secs(15 * 60));
+        Ok(request)
+    }
+}
+
+fn routes(core: &Core) -> Result<(Route, Option<Route>)> {
+    let settings = core.request(json!({"op":"catalog_get","args":{"namespace":"settings"}}))?;
+    Ok(match settings["data"]["updateSource"].as_str() {
+        Some("github") => (Route::Github, None),
+        Some("accelerated") => (Route::Accelerated, Some(Route::Github)),
+        _ => (Route::Github, Some(Route::Accelerated)),
+    })
+}
+
+fn allowed_redirect(first: &url::Url, next: &url::Url) -> bool {
+    // GitHub issues short-lived CDN URLs under this repository's numeric ID.
+    const ASSET: &str =
+        "https://release-assets.githubusercontent.com/github-production-release-asset/1457300284/";
+    let prefix = if first.as_str().starts_with(MIRROR) {
+        MIRROR
+    } else {
+        ""
+    };
+    let Some(destination) = next.as_str().strip_prefix(prefix) else {
+        return false;
+    };
+    destination.starts_with(ASSET)
+        || (first
+            .as_str()
+            .ends_with("/releases/latest/download/latest.json")
+            && destination
+                .strip_prefix(&format!("{REPOSITORY}/releases/download/v"))
+                .and_then(|s| s.strip_suffix("/latest.json"))
+                .is_some_and(stable_version))
+}
+
+fn update_client(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    client
+        .https_only(true)
+        .referer(false)
+        .connect_timeout(Duration::from_secs(6))
+        .read_timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() <= 3
+                && attempt
+                    .previous()
+                    .first()
+                    .is_some_and(|first| allowed_redirect(first, attempt.url()))
+            {
+                attempt.follow()
+            } else {
+                attempt.error("Unexpected release redirect")
+            }
+        }))
+}
+
+fn network_error(error: &UpdateError) -> bool {
+    match error {
+        UpdateError::Network(_) | UpdateError::ReleaseNotFound => true,
+        UpdateError::Reqwest(e) => e.is_timeout() || e.is_request() || e.is_body(),
+        _ => false,
+    }
+}
+
+async fn transfer<T, F: Future<Output = tauri_plugin_updater::Result<T>>>(
+    (first, fallback): (Route, Option<Route>),
+    request: impl Fn(Route) -> F,
+) -> Result<T> {
+    let mut result = request(first).await;
+    if let Some(next) = fallback
+        && result.as_ref().is_err_and(network_error)
+    {
+        result = request(next).await;
+    }
+    result.map_err(|error| match error {
+        UpdateError::Reqwest(e) => e.without_url().to_string(),
+        other => other.to_string(),
+    })
+}
+
+async fn check_feed<F: Future<Output = tauri_plugin_updater::Result<Option<Update>>>>(
+    order: (Route, Option<Route>),
+    request: impl Fn(Route) -> F,
+) -> Result<Option<Update>> {
+    let request = &request;
+    transfer(order, |route| async move {
+        let mut result = request(route).await?;
+        if route == Route::Accelerated {
+            if let Some(update) = &mut result {
+                update.body = None;
+                update.date = None;
+            } else if route == order.0 {
+                // Recheck a possibly stale mirror but keep its answer when GitHub is offline.
+                return match request(Route::Github).await {
+                    Err(e) if network_error(&e) => Ok(None),
+                    direct => direct,
+                };
+            }
+        }
+        Ok(result)
+    })
+    .await
+}
+
+async fn check<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    selected: Mode,
+    core: &Core,
+) -> Result<Option<Update>> {
+    let update = check_feed(routes(core)?, |route| async move {
+        app.updater_builder()
+            .target(target(selected))
+            .clear_headers()
+            .endpoints(vec![route.url(&format!(
+                "{REPOSITORY}/releases/latest/download/latest.json"
+            ))?])?
+            .configure_client(update_client)
+            .timeout(Duration::from_secs(15))
+            .version_comparator(|current, release| {
+                release.version > current
+                    && release.version.pre.is_empty()
+                    && release.version.build.is_empty()
+            })
+            .build()?
+            .check()
+            .await
+    })
+    .await?;
+    if let Some(update) = &update {
+        validate_artifact(&update.download_url, &update.version, selected)?;
+    }
+    Ok(update)
+}
+
+async fn download(
+    app: &tauri::AppHandle,
+    update: &Update,
+    route: Route,
+) -> tauri_plugin_updater::Result<Vec<u8>> {
+    let request = route.download(update)?;
+    let mut downloaded = 0u64;
+    let mut last = Instant::now() - Duration::from_secs(1);
+    progress(app, json!({"phase":"downloading","downloaded":0}));
+    request
+        .download(
+            |chunk, total| {
+                downloaded += chunk as u64;
+                if last.elapsed() >= Duration::from_millis(100) {
+                    progress(
+                        app,
+                        json!({"phase":"downloading","downloaded":downloaded,"total":total}),
+                    );
+                    last = Instant::now();
+                }
+            },
+            || progress(app, json!({"phase":"verifying"})),
+        )
+        .await
 }
 
 pub async fn action(
@@ -179,21 +350,7 @@ pub async fn action(
             *state.error.lock().map_err(|e| e.to_string())? = None;
             let selected = mode(&app);
             let result = async {
-                let update = app
-                    .updater_builder()
-                    .target(target(selected))
-                    .timeout(Duration::from_secs(30))
-                    .version_comparator(|current, release| {
-                        release.version > current && release.version.pre.is_empty()
-                    })
-                    .build()
-                    .map_err(|e| e.to_string())?
-                    .check()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if let Some(ref update) = update {
-                    validate_artifact(&update.download_url, &update.version, selected)?;
-                }
+                let update = check(&app, selected, &core).await?;
                 *state.pending.lock().map_err(|e| e.to_string())? = update;
                 Ok::<_, String>(())
             }
@@ -216,35 +373,35 @@ pub async fn action(
             if selected == Mode::Manual {
                 return Err("当前安装方式请通过 GitHub Releases 手动更新".into());
             }
-            let mut update = state
+            let update = state
                 .pending
                 .lock()
                 .map_err(|e| e.to_string())?
                 .clone()
                 .ok_or("请先检查更新")?;
             validate_artifact(&update.download_url, &update.version, selected)?;
-            update.timeout = Some(Duration::from_secs(15 * 60));
             *state.error.lock().map_err(|e| e.to_string())? = None;
             let result = async {
-                let mut downloaded = 0u64;
-                let mut last = Instant::now() - Duration::from_secs(1);
-                progress(&app, json!({"phase":"downloading","downloaded":0}));
-                let bytes = update.download(|chunk, total| {
-                    downloaded += chunk as u64;
-                    if last.elapsed() >= Duration::from_millis(100) {
-                        progress(&app, json!({"phase":"downloading","downloaded":downloaded,"total":total}));
-                        last = Instant::now();
-                    }
-                }, || progress(&app, json!({"phase":"verifying"}))).await.map_err(|e|e.to_string())?;
+                let bytes =
+                    transfer(routes(&core)?, |route| download(&app, &update, route)).await?;
                 ensure_idle(&core)?;
                 progress(&app, json!({"phase":"installing"}));
                 tauri::async_runtime::spawn_blocking(move || match selected {
-                    Mode::User => install_user_binary(&user_executable().ok_or("无法确定用户安装目录")?, &bytes),
+                    Mode::User => install_user_binary(
+                        &user_executable().ok_or("无法确定用户安装目录")?,
+                        &bytes,
+                    ),
                     Mode::Deb | Mode::Rpm => install_package(selected, &bytes),
-                    _ => update.install(bytes).map_err(|e|e.to_string()),
-                }).await.map_err(|e|e.to_string())??;
+                    _ => {
+                        validate_binary(&bytes, Mode::Appimage)?;
+                        update.install(bytes).map_err(|e| e.to_string())
+                    }
+                })
+                .await
+                .map_err(|e| e.to_string())??;
                 Ok::<_, String>(())
-            }.await;
+            }
+            .await;
             if let Err(error) = result {
                 *state.error.lock().map_err(|e| e.to_string())? = Some(error.clone());
                 *state.progress.lock().map_err(|e| e.to_string())? = Value::Null;
@@ -308,7 +465,7 @@ fn install_package(selected: Mode, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn validate_binary(bytes: &[u8]) -> Result<()> {
+fn validate_binary(bytes: &[u8], mode: Mode) -> Result<()> {
     let machine: u16 = if cfg!(target_arch = "x86_64") {
         62
     } else if cfg!(target_arch = "aarch64") {
@@ -317,7 +474,9 @@ fn validate_binary(bytes: &[u8]) -> Result<()> {
         return Err("尚未提供此架构的更新包".into());
     };
     if bytes.len() < 64
-        || bytes.len() > MAX_BINARY
+        || (mode == Mode::User && bytes.len() > MAX_BINARY)
+        // A release signs both ELF artifacts with the same version.
+        || (&bytes[8..11] == b"AI\x02") != (mode == Mode::Appimage)
         || &bytes[..4] != b"\x7fELF"
         || bytes[4] != 2
         || bytes[5] != 1
@@ -329,7 +488,7 @@ fn validate_binary(bytes: &[u8]) -> Result<()> {
 }
 
 fn install_user_binary(path: &Path, bytes: &[u8]) -> Result<()> {
-    validate_binary(bytes)?;
+    validate_binary(bytes, Mode::User)?;
     if !owned_regular(path) {
         return Err("用户安装文件不是本人拥有的普通文件".into());
     }
@@ -382,12 +541,120 @@ mod tests {
             valid.replace("v0.2.4", "v0.2.3"),
             format!("{valid}?token=hidden"),
             valid.replace(".bin", ".deb"),
+            valid.replace("linux_x86_64.bin", "other.bin"),
+            valid.replace("linux_x86_64.bin", "linux_aarch64.bin"),
+            format!("{MIRROR}{valid}"),
             valid.replace("FileManager_0.2.4_linux", "nested/FileManager_0.2.4_linux"),
         ] {
             assert!(
                 validate_artifact(&bad.parse().unwrap(), "0.2.4", Mode::User).is_err(),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn update_routes_reread_settings_and_retry_only_transport_failures() {
+        use Route::{Accelerated, Github};
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(dir.path().to_owned()).unwrap();
+        let order = routes(&core).unwrap();
+        assert_eq!(order, (Github, Some(Accelerated)));
+        let save = |source| {
+            core.request(json!({"op":"catalog_save","args":{
+                "namespace":"settings", "data":{"updateSource":source}
+            }}))
+            .unwrap();
+            routes(&core).unwrap()
+        };
+        let accelerated = save("accelerated");
+        assert_eq!(accelerated, (Accelerated, Some(Github)));
+        let direct = save("github");
+        assert_eq!(direct, (Github, None));
+        tauri::async_runtime::block_on(async {
+            let offline = |route| async move {
+                match route {
+                    Github => Err(UpdateError::Network("offline".into())),
+                    Accelerated => Ok(route),
+                }
+            };
+            assert_eq!(transfer(order, offline).await.unwrap(), Accelerated);
+            assert!(transfer(direct, offline).await.is_err());
+            assert_eq!(
+                transfer(accelerated, |route| async move {
+                    match route {
+                        Accelerated => Err(UpdateError::ReleaseNotFound),
+                        Github => Ok(route),
+                    }
+                })
+                .await
+                .unwrap(),
+                Github
+            );
+            assert!(
+                transfer(order, |route| async move {
+                    assert_eq!(route, Github);
+                    Err::<(), _>(UpdateError::MissingSignedVersion)
+                })
+                .await
+                .is_err()
+            );
+        });
+    }
+
+    #[test]
+    fn stale_mirror_keeps_no_update_only_on_network_failure() {
+        use Route::{Accelerated, Github};
+        let order = (Accelerated, Some(Github));
+        tauri::async_runtime::block_on(async {
+            let calls = std::cell::RefCell::new(Vec::new());
+            let result = check_feed(order, |route| {
+                calls.borrow_mut().push(route);
+                async move {
+                    match route {
+                        Accelerated => Ok(None),
+                        Github => Err(UpdateError::Network("offline".into())),
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert!(result.is_none());
+            assert_eq!(*calls.borrow(), [Accelerated, Github]);
+            assert!(
+                check_feed(order, |route| async move {
+                    match route {
+                        Accelerated => Ok(None),
+                        Github => Err(UpdateError::MissingSignedVersion),
+                    }
+                })
+                .await
+                .is_err()
+            );
+        });
+    }
+
+    #[test]
+    fn redirects_cannot_change_route_or_repository() {
+        let feed = format!("{REPOSITORY}/releases/latest/download/latest.json");
+        let tagged = format!("{REPOSITORY}/releases/download/v0.3.2/latest.json");
+        let cdn = "https://release-assets.githubusercontent.com/github-production-release-asset/1457300284/asset?sig=test";
+        for route in [Route::Github, Route::Accelerated] {
+            let first = route.url(&feed).unwrap();
+            assert!(allowed_redirect(&first, &route.url(&tagged).unwrap()));
+            assert!(allowed_redirect(&first, &route.url(cdn).unwrap()));
+            for bad in [
+                cdn.replace("1457300284", "14573002845"),
+                cdn.replace("https://", "http://"),
+                tagged.replace("dBevil-z", "other"),
+                tagged.replace("latest.json", "other.json"),
+                format!("{MIRROR}{cdn}"),
+            ] {
+                assert!(
+                    !allowed_redirect(&first, &route.url(&bad).unwrap()),
+                    "{bad}"
+                );
+            }
         }
     }
     fn elf() -> Vec<u8> {
@@ -404,6 +671,14 @@ mod tests {
             .to_le_bytes(),
         );
         bytes
+    }
+    #[test]
+    fn appimage_and_user_binaries_are_not_interchangeable() {
+        let mut image = elf();
+        assert!(validate_binary(&image, Mode::Appimage).is_err());
+        image[8..11].copy_from_slice(b"AI\x02");
+        assert!(validate_binary(&image, Mode::Appimage).is_ok());
+        assert!(validate_binary(&image, Mode::User).is_err());
     }
     #[test]
     fn atomic_user_update_retains_the_original_and_executable_permissions() {
@@ -564,6 +839,9 @@ mod tests {
                 .unwrap();
             let bytes = fs::read(directory.join(name)).unwrap();
             update.verify(&bytes).unwrap();
+            if matches!(selected, Mode::User | Mode::Appimage) {
+                validate_binary(&bytes, selected).unwrap();
+            }
         }
         println!(
             "All staged installer signatures match the embedded public key and announced version."
@@ -637,6 +915,35 @@ mod tests {
         );
         println!(
             "Official GitHub feed, HTTPS download, version-bound signature, atomic replacement, rollback copy, new binary version and current-version check verified."
+        );
+    }
+
+    #[test]
+    #[ignore = "contacts the configured acceleration service and downloads the signed user binary"]
+    fn accelerated_release_can_check_and_download() {
+        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let app = test_app(config["plugins"]["updater"]["pubkey"].as_str().unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(dir.path().to_owned()).unwrap();
+        core.request(json!({"op":"catalog_save","args":{
+            "namespace":"settings", "data":{"updateSource":"accelerated"}
+        }}))
+        .unwrap();
+        let update = tauri::async_runtime::block_on(check(app.handle(), Mode::User, &core))
+            .unwrap()
+            .unwrap();
+        assert!(update.body.is_none() && update.date.is_none());
+        validate_artifact(&update.download_url, &update.version, Mode::User).unwrap();
+        let request = Route::Accelerated.download(&update).unwrap();
+        assert_eq!(
+            request.download_url.as_str(),
+            format!("{MIRROR}{}", update.download_url)
+        );
+        let bytes = tauri::async_runtime::block_on(request.download(|_, _| {}, || {})).unwrap();
+        validate_binary(&bytes, Mode::User).unwrap();
+        println!(
+            "Verified accelerated download for FileManager {}",
+            update.version
         );
     }
 }

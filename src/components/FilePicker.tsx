@@ -143,7 +143,7 @@ export function FilePicker({
   function acceptFile(p: string) {
     if (saving) {
       if (!p.startsWith("/")) {
-        notify(t("请选择普通文件，或使用 KDE 选择器"), true);
+        notify(t("请选择普通文件，或使用系统选择器"), true);
         return;
       }
       const folder = p.slice(0, p.lastIndexOf("/")) || "/";
@@ -283,7 +283,7 @@ export function FilePicker({
         <>
           {portal && (
             <Button disabled={busy} onClick={portal.fallback}>
-              {t("使用 KDE 选择器")}
+              {t("使用系统选择器")}
             </Button>
           )}
           <span className="muted flex-1" role="status">

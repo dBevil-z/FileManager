@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """User-session XDG FileChooser backend. Only the portal may request a selection."""
 import json
+import os
 from functools import cache
 from pathlib import Path
 import stat
@@ -187,17 +188,28 @@ class Request:
         except (KeyError, TypeError, ValueError, OSError):
             self.finish(reply(2))
 
-    def delegate(self):
+    def delegate(self, provider=None):
         # KDE 5.27 does not implement SaveFiles. Call native backends directly to avoid recursion.
-        self.fallback = BACKEND + ("gtk" if self.method == "SaveFiles" else "kde")
+        if provider is None:
+            if os.getenv("FILEMANAGER_PORTAL_DESKTOP") == "GNOME":
+                provider = "gnome"
+            else:
+                provider = "gtk" if self.method == "SaveFiles" else "kde"
+        self.fallback = BACKEND + provider
         self.bus.call(self.fallback, ROOT, CHOOSER, self.method, self.params, REPLY,
                       Gio.DBusCallFlags.NONE, GLib.MAXINT, self.pending, self.delegated)
 
     def delegated(self, bus, result):
         try:
             self.finish(bus.call_finish(result))
-        except GLib.Error:
-            self.finish(reply(2))
+        except GLib.Error as error:
+            unavailable = (Gio.DBusError.SERVICE_UNKNOWN, Gio.DBusError.UNKNOWN_METHOD,
+                           Gio.DBusError.UNKNOWN_INTERFACE, Gio.DBusError.NOT_SUPPORTED)
+            if self.registration and self.fallback == BACKEND + "gnome" and any(
+                    error.matches(Gio.dbus_error_quark(), code) for code in unavailable):
+                self.delegate("gtk")
+            else:
+                self.finish(reply(2))
 
     def close(self, bus, sender, path, interface, method, params, invocation):
         if sender != self.sender:

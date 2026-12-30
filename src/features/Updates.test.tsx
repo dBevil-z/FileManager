@@ -90,6 +90,63 @@ it("checks on demand and shows the current version or a real newer release", asy
   expect(ui.container.textContent).toContain("已是最新版本");
 });
 
+it("uses automatic routing for old settings and waits for the chosen route to be saved", async () => {
+  const app = appContext();
+  app.settings = { ...app.settings };
+  Reflect.deleteProperty(app.settings, "updateSource");
+  let finish!: () => void;
+  app.updateSettings = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const ui = await mount(providers(new ViewMemory(), <UpdatePanel />, app));
+  const route = ui.container.querySelector<HTMLSelectElement>(
+    '[aria-label="更新线路"]',
+  )!;
+  expect(route.value).toBe("auto");
+  expect(Array.from(route.options, (o) => o.value)).toEqual([
+    "auto",
+    "github",
+    "accelerated",
+  ]);
+  expect(ui.container.textContent).toContain("第三方 gh-proxy.org");
+  await click(button(ui.container, "检查更新"));
+  await act(async () => {
+    route.value = "github";
+    route.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(app.updateSettings).toHaveBeenCalledWith({ updateSource: "github" });
+  expect(route.disabled).toBe(true);
+  expect(button(ui.container, "重新检查").disabled).toBe(true);
+  expect(button(ui.container, "下载并安装").disabled).toBe(true);
+  app.settings.updateSource = "github";
+  await act(async () => finish());
+  expect(route.disabled).toBe(false);
+  expect(route.value).toBe("github");
+  expect(ui.container.textContent).not.toContain("gh-proxy.org");
+  expect(button(ui.container, "下载并安装").disabled).toBe(false);
+  expect(
+    rpc.mock.calls.filter(([name]) => name === "update_check"),
+  ).toHaveLength(1);
+  app.updateSettings = vi.fn(async () => {
+    throw new Error("Save failed");
+  });
+  await act(async () => {
+    route.value = "accelerated";
+    route.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(app.updateSettings).toHaveBeenCalledWith({
+    updateSource: "accelerated",
+  });
+  expect(route.value).toBe("github");
+  expect(ui.container.querySelector('[role="alert"]')?.textContent).toContain(
+    "Save failed",
+  );
+  expect(button(ui.container, "重新检查").disabled).toBe(false);
+});
+
 it("keeps installation explicit, displays progress and waits for an explicit restart", async () => {
   const app = appContext({
     confirm: vi.fn(async () => true),
@@ -117,6 +174,10 @@ it("keeps installation explicit, displays progress and waits for an explicit res
     }),
   );
   expect(ui.container.textContent).toContain("50%");
+  expect(
+    ui.container.querySelector<HTMLSelectElement>('[aria-label="更新线路"]')
+      ?.disabled,
+  ).toBe(true);
   await act(async () => finish());
   await settle();
   expect(ui.container.textContent).toContain("重启后生效");

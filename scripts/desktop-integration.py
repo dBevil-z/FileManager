@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""User-only KDE integration. The rollback record precedes any desktop changes."""
+"""User-only desktop integration. The rollback record precedes any desktop changes."""
 import fcntl
 import json
 import os
@@ -131,6 +131,80 @@ def move_shortcut(enable, app):
         raise RuntimeError("Win+E is in use")
 
 
+MEDIA_KEYS = "org.gnome.settings-daemon.plugins.media-keys"
+SUPER_E = "<Super>e"
+
+
+def has_super_e(values):
+    return any(key.lower() in ("<super>e", "<mod4>e") for key in values)
+
+
+def gnome_shortcut():
+    source = Gio.SettingsSchemaSource.get_default()
+    schema = source and source.lookup(MEDIA_KEYS, True)
+    if not schema or not schema.has_key("home") or schema.get_key("home").get_value_type().dup_string() != "as":
+        return None, False, False
+    media = Gio.Settings.new_full(schema, None, None)
+    home = ("home", "home-static")
+    active = any(has_super_e(media.get_strv(key)) for key in home if schema.has_key(key))
+    # Custom shortcuts are stored in relocatable schemas, separate from built-in actions.
+    paths = media.get_strv("custom-keybindings") if schema.has_key("custom-keybindings") else []
+    custom = source.lookup(MEDIA_KEYS + ".custom-keybinding", True)
+    for path in paths:
+        if not custom or not path.startswith("/") or not path.endswith("/") or "//" in path:
+            return None, False, False
+        binding = Gio.Settings.new_full(custom, None, path).get_string("binding")
+        if has_super_e([binding]):
+            return media, False, True
+    for name in source.list_schemas(True)[0]:
+        if name == MEDIA_KEYS:
+            settings = media
+        elif name.startswith("org.gnome.") and (name.endswith(".keybindings") or name.startswith("org.gnome.shell.extensions.")):
+            settings = Gio.Settings.new_full(source.lookup(name, True), None, None)
+        else:
+            continue
+        for key in settings.props.settings_schema.list_keys():
+            if name == MEDIA_KEYS and key in home:
+                continue
+            value = settings.get_value(key)
+            if value.get_type_string() in ("s", "as"):
+                values = value.unpack()
+                if has_super_e([values] if isinstance(values, str) else values):
+                    return media, False, True
+    return media, active, False
+
+
+def gnome_shortcut_status():
+    return gnome_shortcut()[1:]
+
+
+def gnome_shortcut_snapshot():
+    media, active, conflict = gnome_shortcut()
+    if media and not active and not conflict and media.is_writable("home"):
+        return dict(bindings=media.get_strv("home"), default=media.get_user_value("home") is None)
+
+
+def apply_gnome_shortcut(snapshot, enable):
+    if not snapshot:
+        return
+    media, active, conflict = gnome_shortcut()
+    if not media or not media.is_writable("home"):
+        return
+    current = media.get_strv("home")
+    default = media.get_user_value("home") is None
+    if enable:
+        if active or conflict or current != snapshot["bindings"] or default != snapshot["default"]:
+            return
+        media.set_strv("home", [*current, SUPER_E])
+    elif not default and SUPER_E in current:
+        current.remove(SUPER_E)
+        if snapshot["default"] and current == snapshot["bindings"]:
+            media.reset("home")
+        else:
+            media.set_strv("home", current)
+    Gio.Settings.sync()
+
+
 def quote(path, systemd=False):
     text = str(path)
     if any(c in text for c in "\n\r\0"):
@@ -140,13 +214,28 @@ def quote(path, systemd=False):
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def generated(exe, backend, gtk):
+def chooser_order(desktop):
+    return "filemanager;gnome;gtk;" if desktop == "GNOME" else "filemanager;kde;"
+
+
+def preferences(desktop, record=None):
+    if desktop != "GNOME":
+        return PREFS
+    ubuntu = PREFS.with_name("ubuntu-portals.conf")
+    if record is not None:
+        use_ubuntu = ubuntu.name in record
+    else:
+        use_ubuntu = "ubuntu" in os.getenv("XDG_CURRENT_DESKTOP", "").lower().split(":") and ubuntu.exists()
+    return ubuntu if use_ubuntu else PREFS.with_name("gnome-portals.conf")
+
+
+def generated(exe, backend, gtk, desktop="KDE"):
     script = ROOT / "filemanager-portal.py"
     args = f"/usr/bin/python3 -I {quote(script)}"
     output = {
         script: backend,
         PORTALS / "filemanager.portal":
-            f"[portal]\nDBusName={PROVIDER}\nInterfaces={CHOOSER};\nUseIn=KDE\n",
+            f"[portal]\nDBusName={PROVIDER}\nInterfaces={CHOOSER};\nUseIn={desktop}\n",
         SERVICES / f"{FILE_MANAGER}.service":
             f"[D-BUS Service]\nName={FILE_MANAGER}\nExec={quote(exe)} --background\n",
         SERVICES / f"{PROVIDER}.service":
@@ -156,6 +245,8 @@ def generated(exe, backend, gtk):
             f"[Service]\nType=dbus\nBusName={PROVIDER}\nExecStart=/usr/bin/python3 -I {quote(script, True)}\n",
         DROPIN: f"[Service]\nEnvironment={quote('XDG_DESKTOP_PORTAL_DIR=' + str(PORTALS), True)}\n",
     }
+    if desktop == "GNOME":
+        output[UNITS / UNIT] += "Environment=FILEMANAGER_PORTAL_DESKTOP=GNOME\n"
     if gtk:
         output[GTK] = '#!/bin/sh\nexport GTK_USE_PORTAL="${GTK_USE_PORTAL:-1}"\n'
     return output
@@ -177,6 +268,8 @@ def reload_services(enable, gtk):
 
 
 def apply_record(record, enable):
+    desktop = record.get("desktop", "KDE")
+    prefs = preferences(desktop, record)
     # 1.18 reads a single backend directory. Keep KDE, GTK and keyring available.
     if PORTALS.is_symlink():
         raise RuntimeError(f"Portal directory redirected: {PORTALS}")
@@ -186,14 +279,14 @@ def apply_record(record, enable):
     directory = SYSTEM / "portals" if enable else PORTALS
     links = [SYSTEM / "portals" / p.name for p in directory.glob("*.portal")
              if "portals" not in record or p.name in record["portals"]]
-    links.append(PREFS)
+    links.append(prefs)
     for src in links:
         link = PORTALS / src.name
         if enable and not link.is_symlink():
             link.symlink_to(src)
         elif not enable and link.is_symlink() and link.readlink() == src:
             link.unlink()
-    files = generated(record["exe"], record["backend"], record["gtk"])
+    files = generated(record["exe"], record["backend"], record["gtk"], desktop)
     for path, text in files.items():
         if enable:
             if path.exists() or path.is_symlink():
@@ -202,7 +295,7 @@ def apply_record(record, enable):
         elif not path.is_symlink() and path.is_file() and path.read_bytes() == text.encode():
             write(path, None)
     for path, key, sections in [(MIME, "inode/directory", ["Default Applications", "Added Associations"]),
-                                (PREFS, CHOOSER, ["preferred"])]:
+                                (prefs, CHOOSER, ["preferred"])]:
         if not enable and path.is_symlink():
             continue
         original, target = record[path.name]
@@ -216,7 +309,7 @@ def apply_record(record, enable):
         elif current == target:
             write(path, original)
         elif current is not None:
-            prior = (original or record["base"]) if path == PREFS else original
+            prior = (original or record["base"]) if path == prefs else original
             updated = current
             for section in sections:
                 if setting(current, section, key) == setting(target, section, key):
@@ -224,7 +317,9 @@ def apply_record(record, enable):
             if updated != current:
                 write(path, updated)
     try:
-        if record["shortcut"]:
+        if desktop == "GNOME":
+            apply_gnome_shortcut(record["shortcut"], enable)
+        elif record["shortcut"]:
             move_shortcut(enable, record.get("app", APP))
     finally:
         if not enable:
@@ -233,30 +328,35 @@ def apply_record(record, enable):
         reload_services(True, record["gtk"])
 
 
-def enable(exe, backend):
+def enable(exe, backend, desktop="KDE"):
     if STATE.exists():
         return
     if not executable_match(exe) or not backend:
         raise RuntimeError("Install FileManager before enabling desktop integration")
     if "XDG_DESKTOP_PORTAL_DIR=" in service("show", PORTAL, "-p", "Environment", "--value"):
         raise RuntimeError("A custom portal directory is already configured")
-    for path in (MIME, PREFS):
+    prefs = preferences(desktop)
+    for path in (MIME, prefs):
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise RuntimeError(f"Cannot update redirected settings: {path}")
-    original = read(PREFS)
-    base = next((read(p) for p in (PREFS, PREFS.with_name("portals.conf"),
-                Path("/etc/xdg/xdg-desktop-portal/kde-portals.conf"),
-                Path("/etc/xdg/xdg-desktop-portal/portals.conf"),
-                SYSTEM / "kde-portals.conf") if p.is_file()), "[preferred]\ndefault=kde\n")
+    original = read(prefs)
+    gnome = desktop == "GNOME"
+    names = [desktop.lower() + "-portals.conf", "portals.conf"]
+    if gnome and "ubuntu" in os.getenv("XDG_CURRENT_DESKTOP", "").lower().split(":"):
+        names.insert(0, "ubuntu-portals.conf")
+    dirs = [prefs.parent, *(Path(p) / "xdg-desktop-portal" for p in GLib.get_system_config_dirs()),
+            DATA / "xdg-desktop-portal", SYSTEM]
+    base = next((read(d / n) for d in dirs for n in names if (d / n).is_file()),
+                f"[preferred]\ndefault={desktop.lower()}\n")
     mime = read(MIME)
-    record = dict(exe=str(exe), backend=backend, base=base, app=APP,
+    record = dict(exe=str(exe), backend=backend, base=base, app=APP, desktop=desktop,
                   portals=[p.name for p in (SYSTEM / "portals").glob("*.portal")],
-                  shortcut=META_E in keys(DOLPHIN) and META_E not in keys(APP),
-                  gtk=not GTK.exists()
+                  shortcut=gnome_shortcut_snapshot() if gnome else META_E in keys(DOLPHIN) and META_E not in keys(APP),
+                  gtk=not gnome and not GTK.exists()
                       and not any(s.startswith("GTK_USE_PORTAL=") for s in service("show-environment").splitlines()))
     record[MIME.name] = [mime, folder_config(mime)]
-    record[PREFS.name] = [original, setting(base, "preferred", CHOOSER, "filemanager;kde;")]
-    for path in generated(exe, backend, record["gtk"]):
+    record[prefs.name] = [original, setting(base, "preferred", CHOOSER, chooser_order(desktop))]
+    for path in generated(exe, backend, record["gtk"], desktop):
         if path.exists() or path.is_symlink():
             raise RuntimeError(f"Already exists: {path}")
     if PORTALS.is_symlink() or (PORTALS.exists() and any(PORTALS.iterdir())):
@@ -264,7 +364,10 @@ def enable(exe, backend):
     write(STATE, json.dumps(record, ensure_ascii=False))
     try:
         apply_record(record, True)
-        if not status(exe)["chooser"]:
+        current = status(exe)
+        if gnome and not current["folder"]:
+            raise RuntimeError("Default folder application did not change")
+        if not current["chooser"]:
             raise RuntimeError("File chooser did not start")
     except Exception:
         disable()
@@ -286,19 +389,28 @@ def executable_match(exe):
 
 
 def status(exe):
-    supported = "KDE" in os.getenv("XDG_CURRENT_DESKTOP", "").split(":") and (SYSTEM/"portals/kde.portal").is_file() and executable_match(exe)
+    desktops = os.getenv("XDG_CURRENT_DESKTOP", "").upper().split(":")
+    desktop = next((d for d in desktops if d in ("GNOME", "KDE")), "")
+    supported = bool(desktop and (SYSTEM / "portals" / (desktop.lower() + ".portal")).is_file()
+                     and executable_match(exe))
     # GIO caches associations for the life of this helper, including across a switch.
     default = subprocess.run(["/usr/bin/xdg-mime", "query", "default", "inode/directory"],
                              text=True, capture_output=True, timeout=8).stdout.strip()
     active = STATE.is_file()
+    prefs = preferences(desktop)
+    conflict = False
     try:
-        shortcut = supported and META_E in keys(APP)
+        if desktop == "GNOME":
+            home, conflict = gnome_shortcut_status()
+            shortcut = home and default == APP
+        else:
+            shortcut = supported and META_E in keys(APP)
     except GLib.Error:
         shortcut = False
-    return dict(supported=supported, enabled=active, folder=default == APP,
-                shortcut=shortcut,
-                chooser=active and not PREFS.is_symlink()
-                        and setting(read(PREFS), "preferred", CHOOSER) == "filemanager;kde;"
+    return dict(desktop=desktop, supported=supported, enabled=active, folder=default == APP,
+                shortcut=shortcut, shortcutConflict=conflict,
+                chooser=active and not prefs.is_symlink()
+                        and setting(read(prefs), "preferred", CHOOSER) == chooser_order(desktop)
                         and call(DBUS, "NameHasOwner", "(s)", PROVIDER)
                         and call(DBUS, "NameHasOwner", "(s)", DESKTOP))
 
@@ -309,12 +421,15 @@ def main(op, exe):
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (ROOT / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if op == "enable" and status(exe)["supported"]:
-            enable(exe, sys.stdin.read())
+        if op == "enable":
+            current = status(exe)
+            if not current["supported"]:
+                raise RuntimeError("Desktop integration unavailable")
+            enable(exe, sys.stdin.read(), current["desktop"])
         elif op == "disable":
             disable()
         else:
-            raise RuntimeError("KDE desktop integration unavailable")
+            raise RuntimeError("Unknown desktop operation")
     return status(exe)
 
 

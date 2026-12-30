@@ -6,13 +6,21 @@ Official repository: [dBevil-z/FileManager](https://github.com/dBevil-z/FileMana
 
 ## Updating in the app
 
-The main window checks the official stable channel once at startup without blocking browsing. Offline or failed checks stay quiet. A newer release opens a prompt with release notes and **Download and install**, **Remind me later**, and **Skip this version** choices. Remind later (including closing the prompt) asks again next launch. Skipping only suppresses that version; a newer release is still offered. The standalone Drop Shelf window never checks.
+The main window checks the official stable channel once at startup without blocking browsing. Offline or failed checks stay quiet. A newer release opens a prompt with **Download and install**, **Remind me later**, and **Skip this version** choices. Remind later (including closing the prompt) asks again next launch. Skipping only suppresses that version. A newer release is still offered. The standalone Drop Shelf window never checks.
 
 Disable **Check for updates on startup**, or check manually, in **Settings → About and updates → Software updates** or **About FileManager**. Manual checks also show skipped versions. Downloads, installation and restart require explicit actions. You can close the prompt during a download and return to the update panel to see progress or restart.
 
-A newer stable release shows its notes and a **Download and install** button. Downloads use HTTPS. The embedded public key verifies both the artifact signature and its signed version before installation. Invalid signatures, failed downloads and active background jobs prevent installation. Choose **Restart now** when ready; the app waits for browsing-session persistence and checks background jobs again.
+**Update route** applies to both the update manifest and the package download.
 
-The editable GitHub display URL does not change the trusted update source or key. The fixed feed is:
+- **Automatic (direct first)** (`auto`, default) tries GitHub first, then `gh-proxy.org` if the connection fails.
+- **GitHub only** (`github`) never uses the proxy.
+- **Proxy first** (`accelerated`) tries `gh-proxy.org` first, then GitHub if the connection fails or the proxy reports no newer version.
+
+The third-party proxy can see your IP address and public download requests. FileManager hides unsigned release notes and dates from proxied manifests. Read them on [GitHub Releases](https://github.com/dBevil-z/FileManager/releases).
+
+All routes use HTTPS. Before installation, the embedded public key verifies the package signature and the signed version. Invalid signatures, failed downloads and active background jobs prevent installation. Choose **Restart now** when ready. The app saves the browsing session and checks background jobs again.
+
+The proxy route only adds the fixed `https://gh-proxy.org/` prefix to official FileManager release URLs. Editing the GitHub display URL leaves the verification key and the following feed unchanged.
 
 ```text
 https://github.com/dBevil-z/FileManager/releases/latest/download/latest.json
@@ -29,9 +37,9 @@ RPM is not published. Its update adapter is reserved for future packaging; RPM c
 
 Version 0.2.3 and earlier only opened a web page. Install 0.2.4 or later once to enable the updater. Use one installation method to avoid duplicate launchers or an older tray process. Save edits and finish transfers before upgrading. Workspaces, settings, sessions and operation history are retained.
 
-**Restore KDE settings first.** If desktop integration is enabled, select **Settings → Default file manager → Restore previous settings** before uninstalling, moving the executable or downgrading to a version such as 0.3.0. Older versions cannot handle the new reveal and chooser requests. Finish screen sharing and close file dialogs before switching because it restarts the portal.
+**Restore GNOME or KDE settings first.** If desktop integration is enabled, select **Settings → Default file manager → Restore previous settings** before uninstalling, moving the executable or downgrading. GNOME integration requires 0.3.2 or later and KDE integration requires 0.3.1 or later. Finish screen sharing and close file dialogs before switching because it restarts the portal.
 
-If the app cannot start, fully exit FileManager. In the same KDE user session, open a trusted source checkout matching the version used to enable integration. Run the command below as your normal user, substituting the original executable path if needed. Keep the recovery record intact.
+If the app cannot start, fully exit FileManager. In the same GNOME or KDE user session, open a trusted source checkout matching the version used to enable integration. Run the command below as your normal user, substituting the original executable path if needed. Keep the recovery record intact.
 
 ```bash
 /usr/bin/python3 -I scripts/desktop-integration.py disable "$HOME/.local/bin/filemanager"
@@ -45,7 +53,7 @@ The user-install directory is `$XDG_DATA_HOME/filemanager-desktop/bin`, or `~/.l
 
 1. Update the versions in `package.json`, `src-tauri/tauri.conf.json`, both crate manifests, lockfiles and desktop metadata. Refresh the in-app changelog, both READMEs, native screenshots and changelogs. Add bilingual `docs/releases/vVERSION.md` notes.
 2. Run frontend, Rust/native and release-script tests plus formatting. Run `python3 scripts/release.py check-version --tag vVERSION`.
-3. Push source, create an annotated stable tag, then push it; for example `git tag -a v0.3.1 -m 'FileManager 0.3.1'` and `git push origin v0.3.1`.
+3. Push source, create an annotated stable tag, then push it; for example `git tag -a v0.3.2 -m 'FileManager 0.3.2'` and `git push origin v0.3.2`.
 4. The [release workflow](../.github/workflows/release.yml) runs checks, builds deb/AppImage/user assets, then generates version-bound signatures, `latest.json` and `SHA256SUMS`. It publishes only after all assets are available.
 5. Download and validate the published packages and native startup. Run the [Linux workflow](../.github/workflows/linux.yml) with `verify_public_update` enabled, or set `FILEMANAGER_UPDATE_BASELINE` to an executable from an earlier version and run `cargo test -p filemanager published_release_can_upgrade_an_isolated_user_install --locked -- --ignored --nocapture`. This checks the public feed, signed download, isolated installation and current-version response.
 

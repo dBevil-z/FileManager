@@ -1,6 +1,6 @@
 [package]
 name = "filemanager"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 repository = "https://github.com/dBevil-z/FileManager"
 description = "A thoughtful file manager for Linux"
@@ -26,6 +26,7 @@ zbus = "5.19"
 webkit2gtk = "2"
 cairo-rs = { version = "0.18", features = ["png"] }
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls"] }
+reqwest = { version = "0.13", default-features = false }
 tempfile = "3"
 [lib]
 name = "filemanager_desktop"

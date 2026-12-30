@@ -2,6 +2,11 @@
 
 [English](verification.md) · [简体中文](verification.zh-CN.md)
 
+## 0.3.2 virtual machines, GNOME and update routes · 2026-12-30
+
+- On an Ubuntu 26.04 GNOME guest with VirtIO and no VirGL, the patched deb opened normally in Automatic mode. With a 0.3.2 test build, we opened a folder using `xdg-open`, opened Home with Win+E and selected a test file via Show in Folder after Nautilus exited. We cancelled an Open request, received the expected Save As path and restored the original desktop settings.
+- With HTTPS requests and DNS bound to physical Ethernet and Wi-Fi interfaces, both GitHub and the mirror returned the official 0.3.1 feed and deb with matching checksums. The updater also verified a signed 0.3.1 user binary downloaded via the mirror. Separate tests covered fallback on network failure and rejection of altered files and incorrect versions.
+
 ## 0.3.1 desktop integration and sharing · 2026-12-30
 
 Local checks passed 456 frontend, 229 Rust and 24 Python tests. Counts exclude duplicate child runs. The Python private bus test ran separately. Eight interface languages passed validation. The 100,000-file paging test also passed separately.

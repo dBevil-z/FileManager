@@ -1,10 +1,11 @@
 """Offline checks for switching the current user's desktop file manager."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 try:
     import gi
@@ -41,9 +42,53 @@ class DesktopIntegrationTests(unittest.TestCase):
         mod.keys = lambda app: self.shortcuts.get(app, [])
         mod.set_keys = self.shortcuts.__setitem__
         mod.call = lambda *_: next(([app] for app, keys in self.shortcuts.items() if mod.META_E in keys), [])
-        mod.status = Mock(return_value={"chooser": True})
+        self.read_status = mod.status
+        mod.status = Mock(return_value={"chooser": True, "folder": True})
         mod.MIME.write_text("[Default Applications]\ninode/directory=previous.desktop;\ntext/plain=editor.desktop;\n")
         mod.PREFS.write_text("[preferred]\ndefault=kde\norg.freedesktop.impl.portal.Settings=kde;gtk;\n")
+
+    def test_gnome_round_trip_uses_the_original_desktop_even_after_logout(self):
+        m = self.desktop
+        (m.SYSTEM / "portals/gnome.portal").touch()
+        m.keys = Mock(side_effect=AssertionError("must not call KDE"))
+        m.gnome_shortcut_snapshot = Mock(return_value={"original": None})
+        m.apply_gnome_shortcut = Mock()
+        prefs = m.PREFS.with_name("gnome-portals.conf")
+        base = "[preferred]\ndefault=gnome;gtk;\norg.freedesktop.impl.portal.Secret=gnome-keyring;\n"
+        prefs.write_text(base)
+        old_mime, old_kde = m.MIME.read_bytes(), m.PREFS.read_bytes()
+        with patch.dict(os.environ, XDG_CURRENT_DESKTOP="ubuntu:GNOME"):
+            m.enable("/example/fm", "example", "GNOME")
+            self.assertEqual(m.setting(prefs.read_text(), "preferred", m.CHOOSER), "filemanager;gnome;gtk;")
+            self.assertIn("Secret=gnome-keyring;", prefs.read_text())
+            self.assertEqual(m.setting(m.MIME.read_text(), "Default Applications", "inode/directory"), m.APP + ";")
+            self.assertIn("FILEMANAGER_PORTAL_DESKTOP=GNOME", (m.UNITS / m.UNIT).read_text())
+            self.assertFalse(m.GTK.exists())
+            m.apply_gnome_shortcut.assert_called_once_with({"original": None}, True)
+        with patch.dict(os.environ, XDG_CURRENT_DESKTOP="KDE"):
+            m.disable()
+        m.apply_gnome_shortcut.assert_called_with({"original": None}, False)
+        self.assertEqual(prefs.read_text(), base)
+        self.assertEqual(m.MIME.read_bytes(), old_mime)
+        self.assertEqual(m.PREFS.read_bytes(), old_kde)
+        self.assertFalse(m.STATE.exists())
+        self.assertFalse(any(m.PORTALS.iterdir()))
+
+    def test_status_requires_a_matching_desktop_backend_and_launcher(self):
+        m = self.desktop
+        m.gnome_shortcut_status = Mock(return_value=(True, False))
+        with patch.dict(os.environ, XDG_CURRENT_DESKTOP="ubuntu:GNOME"), \
+                patch.object(m.subprocess, "run", return_value=Mock(stdout=m.APP)):
+            self.assertFalse(self.read_status("/example/fm")["supported"])
+            (m.SYSTEM / "portals/gnome.portal").touch()
+            status = self.read_status("/example/fm")
+            self.assertEqual(status["desktop"], "GNOME")
+            self.assertTrue(status["supported"] and status["shortcut"])
+            m.executable_match.return_value = False
+            self.assertFalse(self.read_status("/example/fm")["supported"])
+        with patch.dict(os.environ, XDG_CURRENT_DESKTOP="XFCE"), \
+                patch.object(m.subprocess, "run", return_value=Mock(stdout="")):
+            self.assertFalse(self.read_status("/example/fm")["supported"])
 
     def test_round_trip_and_keep_later_edits(self):
         m = self.desktop

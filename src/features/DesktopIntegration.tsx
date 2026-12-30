@@ -15,11 +15,13 @@ import { t } from "../i18n";
 import "../styles/desktop-integration.css";
 
 type IntegrationStatus = {
+  desktop: "GNOME" | "KDE" | "";
   supported: boolean;
   enabled: boolean;
   folder: boolean;
   reveal: "active" | "queued" | "disabled";
   shortcut: boolean;
+  shortcutConflict: boolean;
   chooser: boolean;
 };
 
@@ -37,7 +39,16 @@ export function DesktopIntegration() {
   if (!data)
     return error ? <ErrorState error={error} retry={refresh} /> : <Loading />;
 
-  const { enabled, supported, folder, reveal, shortcut, chooser } = data;
+  const {
+    desktop,
+    enabled,
+    supported,
+    folder,
+    reveal,
+    shortcut,
+    shortcutConflict,
+    chooser,
+  } = data;
   const busy = saving || loading;
   const rows = [
     { icon: FolderOpen, title: t("打开文件夹"), active: folder },
@@ -46,8 +57,23 @@ export function DesktopIntegration() {
       title: t("在文件夹中显示"),
       active: reveal === "active",
       queued: reveal === "queued",
+      description:
+        reveal === "queued" &&
+        desktop &&
+        t(
+          "关闭所有 {0} 窗口或重新登录后，点击刷新以接管文件定位。",
+          desktop === "GNOME" ? "Nautilus" : "Dolphin",
+        ),
     },
-    { icon: Keyboard, title: "Win+E", active: shortcut },
+    {
+      icon: Keyboard,
+      title: "Win+E",
+      active: shortcut,
+      description:
+        shortcutConflict &&
+        !shortcut &&
+        t("Win+E 已被占用。保留原快捷键，其他功能不受影响。"),
+    },
     {
       icon: FileInput,
       title: t("系统文件选择器"),
@@ -73,11 +99,19 @@ export function DesktopIntegration() {
     <div className="desktop-integration" aria-busy={busy}>
       <div className="setting-row">
         <div className="setting-copy">
-          <strong>FileManager · KDE · {t("当前用户")}</strong>
+          <strong>
+            FileManager · {desktop && `${desktop} · `}
+            {t("当前用户")}
+          </strong>
           <p>
             {supported || enabled
               ? t("切换时会重启桌面 Portal 服务。可随时恢复切换前的设置。")
-              : t("当前桌面无法启用 KDE 集成。")}
+              : desktop
+                ? t(
+                    "请检查 FileManager 的桌面入口是否指向当前版本，并确认已安装 {0} 的文件选择器 Portal 组件。",
+                    desktop,
+                  )
+                : t("请在 GNOME 或 KDE 桌面中使用一键替换。")}
           </p>
         </div>
         <Button
@@ -110,15 +144,7 @@ export function DesktopIntegration() {
             <Icon size={16} aria-hidden />
             <div className="setting-copy">
               <strong>{title}</strong>
-              {queued ? (
-                <p>
-                  {t(
-                    "Dolphin 正在处理文件定位。关闭所有 Dolphin 窗口或重新登录后，点击刷新。",
-                  )}
-                </p>
-              ) : (
-                description && <p>{description}</p>
-              )}
+              {description && <p>{description}</p>}
             </div>
             <span className="badge" data-active={active}>
               {active && <Check size={12} aria-hidden />}

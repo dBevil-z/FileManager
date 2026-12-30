@@ -6,13 +6,21 @@
 
 ## 在应用中更新
 
-默认在主窗口启动后后台检查一次官方稳定版本，不阻塞浏览；离线或检查失败时不弹窗。发现新版本后显示版本说明，可选择“下载并安装”“稍后提醒”或“跳过此版本”。“稍后提醒”（包括关闭弹窗）会在下次启动时再次提示；“跳过此版本”仅忽略该版本的启动提醒，发布更高版本后仍会提醒。Drop Shelf 独立窗口不会检查更新。
+默认在主窗口启动后后台检查一次官方稳定版本，不阻塞浏览。离线或检查失败时不弹窗。发现新版本后，可选择“下载并安装”“稍后提醒”或“跳过此版本”。“稍后提醒”（包括关闭弹窗）会在下次启动时再次提示。“跳过此版本”仅忽略该版本的启动提醒，发布更高版本后仍会提醒。Drop Shelf 独立窗口不会检查更新。
 
 从 **设置 → 关于与更新 → 软件更新** 或 **关于 FileManager → 软件更新** 可关闭“启动时检查更新”，也可点击“检查更新”手动检查，包括曾跳过的版本。不会自动下载安装或重启。下载过程中可关闭提示，稍后到软件更新面板查看进度或重启。
 
-检测到更高的稳定版本后，可查看更新说明，选择“下载并安装”。安装包使用 HTTPS 下载，并由内置公钥验证签名及签名内的版本号。签名不匹配、下载失败或仍有后台任务时不会继续安装。安装完成后由你点击“立即重启”；重启前等待浏览会话保存，再次检查后台任务。
+**更新线路** 同时用于获取更新清单和下载安装包。
 
-修改设置中的 GitHub 展示地址，不会改变更新源和公钥。更新源固定为：
+- **自动（优先直连）**（`auto`，默认）先连接 GitHub，连接失败后通过 `gh-proxy.org` 重试。
+- **仅 GitHub 直连**（`github`）始终直连 GitHub。
+- **优先加速**（`accelerated`）先通过 `gh-proxy.org` 下载。连接失败或加速服务未发现更新时，直连 GitHub 重试。
+
+第三方加速服务可以看到你的 IP 地址和公开下载请求。经加速服务获取清单时，应用会隐藏未经签名验证的更新说明和发布日期，可在 [GitHub Releases](https://github.com/dBevil-z/FileManager/releases) 查看。
+
+所有线路均使用 HTTPS，安装前都由内置公钥验证安装包签名及签名内的版本号。签名不匹配、下载失败或仍有后台任务时不会继续安装。安装完成后由你点击“立即重启”。重启前应用会保存浏览会话，再次检查后台任务。
+
+加速线路只在 FileManager 官方发布地址前添加固定前缀 `https://gh-proxy.org/`。修改设置中的 GitHub 展示地址不会改变公钥和以下更新源。
 
 ```text
 https://github.com/dBevil-z/FileManager/releases/latest/download/latest.json
@@ -29,9 +37,9 @@ RPM 尚未发布；对应更新适配为将来打包预留，当前不宣称 RPM
 
 0.2.3 及以前的“检查更新”只打开网页。请先安装 0.2.4 或更新版本，以启用真正的更新功能。选择一种安装方式，避免多个桌面入口或旧进程继续驻留。升级前保存正在编辑的文件，完成文件传输。应用保留工作空间、设置、会话和操作历史。
 
-**先恢复 KDE 设置。** 如果启用了桌面集成，卸载、移动程序或降级到 0.3.0 等旧版本之前，先在 **设置 → 默认文件管理器** 点击 **恢复原设置**。旧版无法处理新的文件定位和系统选择请求。切换会重启 Portal，请先结束屏幕共享并关闭选择窗口。
+**先恢复 GNOME 或 KDE 设置。** 如果启用了桌面集成，卸载、移动程序或降级前，先在 **设置 → 默认文件管理器** 点击 **恢复原设置**。GNOME 集成需要 0.3.2 或更高版本，KDE 集成需要 0.3.1 或更高版本。切换会重启 Portal，请先结束屏幕共享并关闭选择窗口。
 
-如果程序无法启动，先完全退出 FileManager，在当前 KDE 用户会话中进入与启用集成时版本对应的可信源码目录，运行以下命令。最后一个参数可换成原可执行文件的绝对路径。请保留恢复记录，勿使用 sudo。
+如果程序无法启动，先完全退出 FileManager，在启用集成的 GNOME 或 KDE 用户会话中进入与启用时版本对应的可信源码目录，运行以下命令。最后一个参数可换成原可执行文件的绝对路径。请保留恢复记录，勿使用 sudo。
 
 ```bash
 /usr/bin/python3 -I scripts/desktop-integration.py disable "$HOME/.local/bin/filemanager"
@@ -45,7 +53,7 @@ RPM 尚未发布；对应更新适配为将来打包预留，当前不宣称 RPM
 
 1. 更新 `package.json`、`src-tauri/tauri.conf.json`、两个 crate 的版本、锁文件和桌面元数据，同步更新应用内日志、两种语言的 README、原生截图和更新日志，并添加 `docs/releases/v版本.md` 中英文版本说明。
 2. 运行前端、Rust/native、发布脚本测试和格式检查；执行 `python3 scripts/release.py check-version --tag v版本` 确认版本一致。
-3. 推送源码，创建并推送稳定版本标签，例如 `git tag -a v0.3.1 -m 'FileManager 0.3.1'`、`git push origin v0.3.1`。
+3. 推送源码，创建并推送稳定版本标签，例如 `git tag -a v0.3.2 -m 'FileManager 0.3.2'`、`git push origin v0.3.2`。
 4. [发布工作流](../.github/workflows/release.yml) 先执行检查，再构建 deb/AppImage/用户安装包，生成版本绑定签名、`latest.json` 与 `SHA256SUMS`。安装包齐备后才公开 Release。
 5. 下载 Release 产物，核对签名、校验和与原生启动。运行 [Linux 工作流](../.github/workflows/linux.yml) 并启用 `verify_public_update`，或将 `FILEMANAGER_UPDATE_BASELINE` 指向旧版可执行文件后运行 `cargo test -p filemanager published_release_can_upgrade_an_isolated_user_install --locked -- --ignored --nocapture`。测试覆盖公开更新源、签名下载、隔离安装和同版本检查。
 

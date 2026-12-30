@@ -2,6 +2,16 @@
 
 [English](file-tools.md) · [简体中文](file-tools.zh-CN.md)
 
+## GNOME default file manager
+
+On Ubuntu GNOME, install FileManager and select **Settings → Default file manager → Use FileManager**. This affects only your account. Finish screen sharing and close file dialogs first because switching restarts the desktop portal.
+
+- Folders open in FileManager. If **Show in folder** stays **Queued**, close all Nautilus windows or sign out and back in to release `FileManager1`, then select **Refresh**.
+- GNOME opens your home folder with `Win+E`. FileManager adds `<Super>e` to your `home` shortcuts only if available. Existing bindings stay in place.
+- Only apps using the portal for opening, saving or uploading files get the new picker. **Use system file chooser** switches back to GNOME or GTK for one request. FileManager leaves the global `GTK_USE_PORTAL` setting alone.
+
+Select **Restore previous settings** on the same page before uninstalling, moving the executable or downgrading. Keep `~/.config/filemanager/desktop-integration/` while enabled.
+
 ## KDE default file manager
 
 In **Settings → Default file manager**, select **Use FileManager** for the current user. This requires an installed copy, KDE Plasma, a systemd user session, XDG Desktop Portal with KDE and GTK backends, and Python 3 with PyGObject. Switching restarts the portal service. Finish screen sharing and open file dialogs first.
@@ -10,7 +20,7 @@ In **Settings → Default file manager**, select **Use FileManager** for the cur
 
 - Folders open in FileManager. Win+E moves with them if Dolphin held the binding. Custom bindings are left alone.
 - FileManager1 handles requests to reveal local items. If another file manager owns the service, close its windows and refresh the status. FileManager leaves existing windows open.
-- Portal clients can open files, select directories and multiple items, and save files. Switch to KDE for an individual request from the picker. Requests with extra choices use KDE and batch saves use GTK. Some GTK apps need a new login session. Applications with private dialogs or explicit launchers keep their own behavior.
+- Portal clients can open files, select directories and multiple items, and save files. Select **Use system file chooser** to switch to KDE for one request. Requests with extra choices use KDE and batch saves use GTK. Some GTK apps need a new login session. Applications with private dialogs or explicit launchers keep their own behavior.
 
 Select **Restore previous settings** on the same page before uninstalling, moving the executable or downgrading. Keep the rollback record in `~/.config/filemanager/desktop-integration/` while enabled.
 

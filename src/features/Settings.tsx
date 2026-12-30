@@ -536,7 +536,7 @@ export function SettingsPage() {
                   title: t("默认文件管理器"),
                   icon: FolderOpen,
                   keywords: [
-                    "Dolphin KDE Portal Win+E Meta+E",
+                    "Dolphin KDE GNOME Nautilus Ubuntu Portal Win+E Meta+E Super+E",
                     t("一键替换"),
                     t("恢复原设置"),
                     t("打开文件夹"),
@@ -934,7 +934,14 @@ export function SettingsPage() {
             id: "about",
             title: t("关于与更新"),
             icon: Info,
-            keywords: t("检查更新") + " " + t("版本"),
+            keywords: [
+              t("检查更新"),
+              t("版本"),
+              t("更新线路"),
+              t("优先加速"),
+              t("仅 GitHub 直连"),
+              "gh-proxy.org",
+            ].join(" "),
             content: (
               <>
                 <Row

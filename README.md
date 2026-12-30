@@ -14,11 +14,11 @@
 
 Find a recent document, organize files side by side and save the tabs and panes in a workspace. Reopen the project to pick up where you left off.
 
-[**Download 0.3.1**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.1) · [What’s new](docs/releases/v0.3.1.md) · [Changelog](CHANGELOG.md) · [Upgrade guide](docs/releases.md)
+[**Download 0.3.2**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.2) · [What’s new](docs/releases/v0.3.2.md) · [Changelog](CHANGELOG.md) · [Upgrade guide](docs/releases.md)
 
 ![Folder tabs, breadcrumbs, illustrations and a live preview in the file browser](docs/screenshots/filemanager-main.png)
 
-<p align="center"><em>Native FileManager 0.3.1 windows with sample files and paths.</em></p>
+<p align="center"><em>FileManager 0.3.2 main window with sample files and paths.</em></p>
 
 [File browser](#file-browser) · [File picker](#pick-files-in-other-apps) · [LAN sharing](#share-files-on-your-lan) · [Advanced Search](#advanced-search) · [Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
 
@@ -37,11 +37,11 @@ Right-click the list header to show extensions, creation and access times, permi
 
 ## Pick files in other apps
 
-On KDE, select **Settings → Default file manager → Use FileManager**. Apps that use the desktop portal can now open FileManager when you attach a document or save a file. Click any folder in the path, or press `Alt+←` and `Alt+→` to go back and forward. Drag an edge to resize. The picker remembers its size and view after a restart.
+On GNOME or KDE, select **Settings → Default file manager → Use FileManager**. Apps that use the desktop portal can now open FileManager when you attach a document or save a file. Click any folder in the path, or press `Alt+←` and `Alt+→` to go back and forward. Drag an edge to resize. The picker remembers its size and view after a restart.
 
 ![The picker showing folder breadcrumbs, navigation controls and an icon grid](docs/screenshots/filemanager-picker.png)
 
-Choose **Use KDE file chooser** for a single request or **Restore previous settings** in Settings to switch back. Finish screen sharing first because switching restarts the portal. Apps with private dialogs keep using them. [Scope and recovery](docs/file-tools.md#kde-default-file-manager)
+Choose **Use system file chooser** for a single request or **Restore previous settings** in Settings to switch back. Finish screen sharing first because switching restarts the portal. Apps with private dialogs keep using them. See setup and recovery for [GNOME](docs/file-tools.md#gnome-default-file-manager) or [KDE](docs/file-tools.md#kde-default-file-manager).
 
 ## Share files on your LAN
 
@@ -76,7 +76,7 @@ Search can use an existing `plocate` index. Press Enter to scan directories even
 | Remote storage       | Connect Aliyun Drive through a local CloudDrive2 installation. With an approved developer app, sign in directly to Aliyun Drive or Baidu Netdisk by QR for read-only access. WebDAV supports Nutstore, Nextcloud and OpenList. Browse, preview and transfer files over NAS (SMB), MinIO, S3-compatible storage, Alibaba Cloud OSS, SFTP, FTP, and explicit FTPS. Inspect volumes and manage parity and accounts on the local Docker NAS. See the [connection guide](docs/remote-storage.md). |
 | Developer tools      | Inspect Git status, open terminals and editors, manage local AI project/MCP configuration, review supported usage logs, and inspect local services.                                 |
 | Personalization      | Choose six light/dark skins, folder colours and symbols, a system theme, shortcuts, and reduced motion.                                                                             |
-| Desktop integration  | Opt into the KDE default file manager and file chooser, tray, login startup, CLI, KRunner and D-Bus. New profiles leave automatic Drop Shelf triggers off.                                                                         |
+| Desktop integration  | Opt into the GNOME or KDE default file manager and file chooser, tray, login startup, CLI, KRunner and D-Bus. New profiles leave automatic Drop Shelf triggers off.                                                                         |
 | Extensions           | Install, review, enable, update, or remove local plugins. Launch tools from the plugin center or a file's context menu.                                                             |
 
 The context menu also supports batch image conversion and PDF merging and splitting. Save rules to organize downloads. See the [feature matrix](docs/features.md) and [file tools guide](docs/file-tools.md).
@@ -148,9 +148,10 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.3.1_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.3.1_amd64.AppImage --appimage-extract-and-run`.
-- Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed; installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.3.2_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.3.2_amd64.AppImage --appimage-extract-and-run`.
+- Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed. Installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
+- By default, update checks and downloads try GitHub first, then the third-party proxy `gh-proxy.org` if the connection fails. Choose **GitHub only** or **Proxy first** under [**Update route**](docs/releases.md#updating-in-the-app).
 
 Packages are built on Ubuntu 24.04. AppImage does not remove the host glibc baseline or guarantee every Linux distribution. `SHA256SUMS` and version-bound updater signatures accompany each release.
 
@@ -180,14 +181,14 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.3.1_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.2_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.3.1_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.3.1_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.2_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.2_amd64.AppImage
 ```
 
-On KDE, open **Settings → Default file manager** after installation and select **Use FileManager**. Select **Restore previous settings** before uninstalling. [Desktop integration and file dialogs](docs/file-tools.md#kde-default-file-manager)
+On [GNOME](docs/file-tools.md#gnome-default-file-manager) or [KDE](docs/file-tools.md#kde-default-file-manager), select **Settings → Default file manager → Use FileManager** after installation. This sets up folders, **Show in folder**, `Win+E` and the portal file chooser for your account. Select **Restore previous settings** before uninstalling.
 
 After building, run `pnpm clean:build` to preview disk usage and `pnpm clean:build --apply` to remove intermediate files. The release executable and installers are preserved. [Cleanup details](CONTRIBUTING.md#clean-local-builds)
 
@@ -206,7 +207,9 @@ Choose one installation method to avoid duplicate launchers. Search for **FileMa
 | `Space`             | Quick preview             | `F2`             | Rename          |
 | `F5` / `F6`         | Copy / move between panes | `Ctrl+Alt+Space` | Drop Shelf      |
 
-Some shortcuts can be customized in Settings. `Control+Alt+E` shows the main window while the app is running in the background; login startup is available in Settings. Win+E moves to FileManager only if you enable KDE integration and Dolphin owns the shortcut. Conflicts are shown as inactive in Settings, where you can choose another combination. On Wayland, bind `filemanager` in system shortcuts; a system binding can also launch the app when it is not running. Global shortcuts and drag-and-drop depend on the desktop session.
+Some shortcuts can be customized in Settings. Conflicting shortcuts appear as inactive there, so you can choose another combination. `Ctrl+Alt+E` shows the main window while the app is running in the background. Login startup is available in Settings. On Wayland, you can bind `filemanager` in system shortcuts to launch it even when closed. Global shortcuts and drag-and-drop depend on the desktop session.
+
+When you enable desktop integration, GNOME adds `Win+E` to the home folder shortcuts if free. KDE transfers it only from Dolphin. Other bindings stay in place.
 
 ## Plugins
 
@@ -260,9 +263,11 @@ Choose Automatic, a specific GPU or software rendering in **Settings → Appeara
 
 The selection targets FileManager’s WebKit renderer and leaves the desktop GPU unchanged. Recent logs show the launch target. Actual acceleration depends on the driver. Existing `WEBKIT_WEB_RENDER_DEVICE_FILE`, `WEBKIT_DISABLE_COMPOSITING_MODE` or `WEBKIT_FORCE_COMPOSITING_MODE` overrides take precedence. If the window fails to render, quit fully and run `WEBKIT_DISABLE_COMPOSITING_MODE=1 filemanager` for a software-rendered session. The default is one GPU painting worker unless `WEBKIT_SKIA_GPU_PAINTING_THREADS` is set. Thumbnails outside the viewport are released and restored from the bounded preview cache when scrolling back.
 
+When the selected VirtIO GPU reports that VirGL 3D acceleration is off, FileManager disables WebKit's DMA-BUF renderer to prevent a blank window. An explicit `WEBKIT_DISABLE_DMABUF_RENDERER` setting takes precedence.
+
 New installations store data under `${XDG_DATA_HOME:-~/.local/share}/filemanager`. An existing `fileos/fileos.sqlite` is reused in place so catalogs and absolute undo backup paths remain valid. `FILEMANAGER_DATA_DIR` overrides storage; `FILEMANAGER_TEST_HOME` isolates test home/Trash paths.
 
-FileManager has no account system or telemetry. Bookmark metadata, remote images, and explicitly opened external links can contact their respective websites. Cross-filesystem moves retain originals in the source filesystem's Trash for recovery; keep those backups until you no longer need undo.
+FileManager has no account system or telemetry. Bookmark metadata, remote images, and explicitly opened external links can contact their respective websites. When used for updates, `gh-proxy.org` sees your IP address and public download requests. Select **GitHub only** to disable the proxy. Cross-filesystem moves retain originals in the source filesystem's Trash for recovery. Keep those backups until you no longer need undo.
 
 ## Project status and contributing
 
