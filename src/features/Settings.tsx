@@ -1,5 +1,5 @@
 import { getLocale, languageOptions as languages, t } from "../i18n";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   Check,
   ArrowDown,
@@ -46,7 +46,7 @@ import {
 } from "../components/ui";
 import { builtinBackgrounds, skins } from "../lib/themes";
 import { customSkins } from "../lib/theme-packages";
-import { readThemeImage } from "../lib/theme-background";
+import { validateThemeBackground } from "../lib/theme-background";
 import { ThemePackages } from "./ThemePackages";
 import { CatalogBackup } from "./CatalogBackup";
 import { project, repository } from "../lib/project";
@@ -143,13 +143,30 @@ export function SettingsPage() {
   const themes = [...skins, ...customSkins(s.customSkins)];
   const current = themes.find((theme) => theme.id === s.skin) || skins[1];
   const [clearing, setClearing] = useState(false);
-  const backgroundInput = useRef<HTMLInputElement>(null);
   const [backgroundBusy, setBackgroundBusy] = useState(false);
   const shortcuts = Object.entries(shortcutLabels).map(([id, label]) => ({
     id,
     label: t(label),
     value: s.shortcuts[id] || shortcutDefaults[id],
   }));
+  async function chooseBackground() {
+    setBackgroundBusy(true);
+    try {
+      const [path] = await app.pickFiles({ filesOnly: true, multiple: false });
+      if (!path) return;
+      const { data_url } = await request<{ data_url: string }>(
+        "read_theme_image",
+        { path },
+      );
+      const background = { kind: "image" as const, dataUrl: data_url };
+      await validateThemeBackground(background);
+      await app.updateSettings({ themeBackground: background });
+    } catch (error) {
+      app.notify(errorText(error), true);
+    } finally {
+      setBackgroundBusy(false);
+    }
+  }
   function movePin(path: string, delta: number) {
     void app
       .updateCatalog((catalog) => {
@@ -323,27 +340,9 @@ export function SettingsPage() {
                   ))}
                 </div>
                 <div className="theme-background-actions">
-                  <input
-                    ref={backgroundInput}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    hidden
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = "";
-                      if (!file) return;
-                      setBackgroundBusy(true);
-                      void readThemeImage(file)
-                        .then((themeBackground) =>
-                          app.updateSettings({ themeBackground }),
-                        )
-                        .catch((error) => app.notify(errorText(error), true))
-                        .finally(() => setBackgroundBusy(false));
-                    }}
-                  />
                   <Button
                     disabled={backgroundBusy}
-                    onClick={() => backgroundInput.current?.click()}
+                    onClick={() => void chooseBackground()}
                   >
                     {t("选择背景图片")}
                   </Button>

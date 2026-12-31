@@ -282,6 +282,7 @@ impl Core {
             "path_complete" => files::complete(self, &args),
             "search" => files::search(self, &args),
             "read_text" => files::read_text(self, &args),
+            "read_theme_image" => files::read_theme_image(self, &args),
             "write_text" => operations::write_text(self, &args),
             "create_text" => {
                 let parent = paths::decode(self, str_arg(&args, "directory")?)?;

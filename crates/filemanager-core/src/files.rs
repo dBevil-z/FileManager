@@ -1,4 +1,6 @@
 use crate::{Core, Result, err, paths, str_arg};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use image::ImageDecoder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -6,6 +8,7 @@ use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 use std::sync::Arc;
 use std::{
     fs,
+    io::Cursor,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -233,6 +236,44 @@ pub fn read_text(core: &Core, args: &Value) -> Result<Value> {
         json!({"text":text,"revision":revision,"entry":entry(&path)?,"line_ending":if text.contains("\r\n"){"crlf"}else{"lf"}}),
     )
 }
+pub fn read_theme_image(core: &Core, args: &Value) -> Result<Value> {
+    const MAX_BYTES: u64 = 512 * 1024;
+    const MAX_PIXELS: u64 = 16_000_000;
+    let path = paths::decode(core, str_arg(args, "path")?)?;
+    let mime = match path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        _ => return Err("背景图片仅支持 PNG、JPEG 或 WebP".into()),
+    };
+    let metadata = fs::metadata(&path).map_err(err)?;
+    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        return Err("背景图片仅支持 512 KiB 以内的 PNG、JPEG 或 WebP".into());
+    }
+    let bytes = fs::read(&path).map_err(err)?;
+    let mut reader = image::ImageReader::new(Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|_| "背景图片格式无效")?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    limits.max_image_width = Some(12000);
+    limits.max_image_height = Some(12000);
+    reader.limits(limits);
+    let decoder = reader.into_decoder().map_err(|_| "背景图片格式无效")?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err("背景图片像素数量过大".into());
+    }
+    Ok(json!({
+        "data_url": format!("data:{mime};base64,{}", STANDARD.encode(&bytes))
+    }))
+}
 pub(crate) fn directory_usage(core: &Core, args: &Value) -> Result<Value> {
     let path = paths::decode(core, str_arg(args, "path")?)?;
     if !fs::metadata(&path).map_err(err)?.is_dir() {
@@ -357,3 +398,41 @@ pub fn complete(core: &Core, args: &Value) -> Result<Value> {
     Ok(json!({"items":items,"exists":paths::existing(&path),"parent":paths::encode(&parent)}))
 }
 pub use crate::search::search;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_theme_image_returns_original_bounded_data() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let path = home.join("pixel.png");
+        let bytes = STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            .unwrap();
+        fs::write(&path, bytes).unwrap();
+        let core =
+            Core::with_paths(root.path().join("data"), home, root.path().join("Trash")).unwrap();
+        let result = read_theme_image(&core, &json!({"path": paths::encode(&path)})).unwrap();
+        assert!(
+            result["data_url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+    }
+
+    #[test]
+    fn read_theme_image_rejects_unsupported_extensions() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let path = home.join("pixel.gif");
+        fs::write(&path, b"GIF89a").unwrap();
+        let core =
+            Core::with_paths(root.path().join("data"), home, root.path().join("Trash")).unwrap();
+        assert!(read_theme_image(&core, &json!({"path": paths::encode(&path)})).is_err());
+    }
+}

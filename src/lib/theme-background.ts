@@ -3,7 +3,6 @@ import type { ThemeBackground } from "./themes";
 const MAX_IMAGE_BYTES = 512 * 1024;
 const MAX_DATA_URL = 700 * 1024;
 const MAX_PIXELS = 16_000_000;
-const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 export function isThemeImageData(value: unknown): value is string {
   if (
@@ -51,21 +50,4 @@ async function validateThemeImageData(dataUrl: string) {
 export async function validateThemeBackground(background: ThemeBackground) {
   if (background.kind === "image")
     await validateThemeImageData(background.dataUrl);
-}
-
-export async function readThemeImage(file: File): Promise<ThemeBackground> {
-  if (!IMAGE_TYPES.has(file.type) || file.size > MAX_IMAGE_BYTES)
-    throw new Error("背景图片仅支持 512 KiB 以内的 PNG、JPEG 或 WebP");
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("无法读取背景图片"));
-    reader.onload = () =>
-      typeof reader.result === "string"
-        ? resolve(reader.result)
-        : reject(new Error("无法读取背景图片"));
-    reader.readAsDataURL(file);
-  });
-  const background = { kind: "image" as const, dataUrl };
-  await validateThemeBackground(background);
-  return background;
 }
