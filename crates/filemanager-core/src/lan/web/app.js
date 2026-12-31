@@ -66,6 +66,146 @@ let refreshTimer = null;
 let rendered = "";
 const selected = new Map();
 let preparingDownload = false;
+let previewUrl = null;
+let previewAbort = null;
+const previewDialog = document.querySelector("#preview-dialog");
+const previewTitle = document.querySelector("#preview-title");
+const previewContent = document.querySelector("#preview-content");
+const previewStatus = document.querySelector("#preview-status");
+function previewType(file) {
+  if (file.folder || file.size > 64 * 1024 ** 2) return "";
+  const name = file.name.toLowerCase();
+  if (/\.(png|jpe?g|webp|gif|bmp|avif)$/.test(name)) return "image";
+  if (/\.(mp4|webm|mov|m4v)$/.test(name)) return "video";
+  if (/\.(mp3|wav|m4a|flac|ogg)$/.test(name)) return "audio";
+  if (/\.pdf$/.test(name)) return "pdf";
+  if (/\.(doc|docx|xls|xlsx|ppt|pptx|odt|ods|odp)$/.test(name)) return "office";
+  if (/\.(txt|md|csv|json|log|ya?ml|xml)$/.test(name) && file.size <= 8 * 1024 ** 2)
+    return "text";
+  return "";
+}
+function previewMime(file, kind) {
+  const ext = file.name.toLowerCase().split(".").pop();
+  const types = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    webp: "image/webp",
+    gif: "image/gif",
+    bmp: "image/bmp",
+    avif: "image/avif",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    mov: "video/quicktime",
+    m4v: "video/mp4",
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    m4a: "audio/mp4",
+    flac: "audio/flac",
+    ogg: "audio/ogg",
+    pdf: "application/pdf",
+    doc: "image/jpeg",
+    docx: "image/jpeg",
+    xls: "image/jpeg",
+    xlsx: "image/jpeg",
+    ppt: "image/jpeg",
+    pptx: "image/jpeg",
+    odt: "image/jpeg",
+    ods: "image/jpeg",
+    odp: "image/jpeg",
+  };
+  return types[ext] || (kind === "text" ? "text/plain" : "application/octet-stream");
+}
+function closePreview() {
+  previewAbort?.abort();
+  previewAbort = null;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  previewContent.replaceChildren();
+  previewStatus.textContent = "";
+  if (previewDialog.open) previewDialog.close();
+}
+document.querySelector("#preview-close").addEventListener("click", closePreview);
+previewDialog.addEventListener("click", (event) => {
+  if (event.target === previewDialog) closePreview();
+});
+previewDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  closePreview();
+});
+async function previewFile(file) {
+  const kind = previewType(file);
+  if (!kind || preparingDownload) return;
+  preparingDownload = true;
+  previewAbort?.abort();
+  const abort = new AbortController();
+  previewAbort = abort;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = null;
+  previewTitle.textContent = file.name;
+  previewContent.replaceChildren();
+  previewStatus.className = "";
+  previewStatus.textContent = "正在载入预览…";
+  if (!previewDialog.open) previewDialog.showModal();
+  try {
+    const endpoint = kind === "office" ? "preview" : "download";
+    const response = await fetch(`/api/${endpoint}/${encodeURIComponent(file.id)}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ token }).toString(),
+      signal: abort.signal,
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw Error(data.error || "预览失败，请重试");
+    }
+    const blob = await response.blob();
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(
+      new Blob([blob], { type: previewMime(file, kind) }),
+    );
+    if (kind === "text") {
+      const text = document.createElement("pre");
+      text.textContent = await blob.text();
+      previewContent.append(text);
+    } else if (kind === "image" || kind === "office") {
+      const image = document.createElement("img");
+      image.src = previewUrl;
+      image.alt = file.name;
+      previewContent.append(image);
+    } else if (kind === "pdf") {
+      const frame = document.createElement("iframe");
+      frame.src = previewUrl;
+      frame.title = file.name;
+      previewContent.append(frame);
+    } else if (kind === "video") {
+      const video = document.createElement("video");
+      video.src = previewUrl;
+      video.controls = true;
+      video.playsInline = true;
+      video.title = file.name;
+      previewContent.append(video);
+    } else {
+      const audio = document.createElement("audio");
+      audio.src = previewUrl;
+      audio.controls = true;
+      audio.title = file.name;
+      previewContent.append(audio);
+    }
+    previewStatus.textContent = "";
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    previewStatus.className = "error";
+    previewStatus.textContent = error.message || "预览失败，请重试";
+  } finally {
+    if (previewAbort === abort) previewAbort = null;
+    preparingDownload = false;
+    selectionChanged();
+  }
+}
 function selectionChanged() {
   const button = document.querySelector("#download-selected");
   button.textContent = `下载所选 (${selected.size})`;
@@ -182,7 +322,14 @@ function renderFiles(files) {
     row.querySelector("strong").textContent = file.name;
     row.querySelector("small").textContent =
       (file.folder ? "文件夹 · ZIP · " : "") + bytes(file.size);
-    const link = row.querySelector("button");
+    const preview = row.querySelector(".preview");
+    if (previewType(file)) {
+      preview.hidden = false;
+      preview.disabled = preparingDownload;
+      preview.setAttribute("aria-label", `预览 ${file.name}`);
+      preview.addEventListener("click", () => void previewFile(file));
+    }
+    const link = row.querySelector(".download");
     link.append(file.folder ? "下载 ZIP" : "下载");
     link.disabled = preparingDownload;
     link.setAttribute(

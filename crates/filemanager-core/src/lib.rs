@@ -34,6 +34,40 @@ use std::{
     sync::{Arc, Condvar, Mutex},
 };
 
+fn usable_trash(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let uid = unsafe { libc::geteuid() };
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    if !fs::metadata(parent)
+        .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0)
+    {
+        return false;
+    }
+    [path, &path.join("files"), &path.join("info")]
+        .into_iter()
+        .all(|entry| match fs::symlink_metadata(entry) {
+            Ok(meta) => meta.is_dir() && meta.uid() == uid && meta.mode() & 0o022 == 0,
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        })
+}
+
+fn default_trash(home: &std::path::Path) -> PathBuf {
+    let standard = dirs::data_local_dir()
+        .unwrap_or_else(|| home.join(".local/share"))
+        .join("Trash");
+    choose_trash(home, &standard)
+}
+
+fn choose_trash(home: &std::path::Path, standard: &std::path::Path) -> PathBuf {
+    if usable_trash(&standard) {
+        return standard.to_owned();
+    }
+    // A previous root-owned XDG Trash must not make the normal user's Trash unusable.
+    home.join(format!(".Trash-{}", unsafe { libc::geteuid() }))
+}
+
 pub type Result<T> = std::result::Result<T, String>;
 pub fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
@@ -82,9 +116,7 @@ impl Core {
 
     pub fn new(data_dir: PathBuf) -> Result<Self> {
         let home = dirs::home_dir().ok_or("找不到用户主目录")?;
-        let trash = dirs::data_local_dir()
-            .unwrap_or_else(|| home.join(".local/share"))
-            .join("Trash");
+        let trash = default_trash(&home);
         Self::with_paths(data_dir, home, trash)
     }
 
@@ -282,5 +314,33 @@ impl Core {
             ),
             _ => Err(format!("未知操作：{op}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{choose_trash, usable_trash};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn trash_is_unusable_when_an_existing_part_is_group_writable() {
+        let root = tempfile::tempdir().unwrap();
+        let trash = root.path().join("Trash");
+        fs::create_dir_all(trash.join("files")).unwrap();
+        fs::set_permissions(trash.join("files"), fs::Permissions::from_mode(0o770)).unwrap();
+        assert!(!usable_trash(&trash));
+    }
+
+    #[test]
+    fn default_trash_falls_back_to_a_user_owned_home_bin() {
+        let root = tempfile::tempdir().unwrap();
+        let standard = root.path().join("Trash");
+        fs::create_dir_all(standard.join("info")).unwrap();
+        fs::set_permissions(standard.join("info"), fs::Permissions::from_mode(0o770)).unwrap();
+        assert_eq!(
+            choose_trash(root.path(), &standard),
+            root.path()
+                .join(format!(".Trash-{}", unsafe { libc::geteuid() }))
+        );
     }
 }

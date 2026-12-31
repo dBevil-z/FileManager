@@ -363,6 +363,10 @@ kbd {
   font-size: 12px;
   color: var(--muted);
 }
+.main-content > .loading {
+  width: 100%;
+  flex: 1 1 auto;
+}
 .empty-state {
   display: flex;
   align-items: center;

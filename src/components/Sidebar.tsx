@@ -54,6 +54,7 @@ import { useViewState } from "../hooks/useViewState";
 import { useViewScroll } from "../hooks/useViewScroll";
 import { useVolumes, volumeGroups, type VolumeRow } from "../hooks/useVolumes";
 import { pageKey } from "../lib/view-memory";
+import { usagePercent } from "../lib/system-info";
 import type { Entry, Page, Place } from "../types";
 import {
   addFavourites,
@@ -71,6 +72,7 @@ import {
 import { webDropPaths, leaveDropTarget } from "../lib/drag";
 import { IconButton, Menu, type MenuItem } from "./ui";
 import { RecentFolders } from "../features/RecentFolders";
+import { UpdatePanel } from "../features/Updates";
 import { BookmarkEditor, CollectionEditor } from "../features/Bookmarks";
 import logo from "../../src-tauri/icons/128x128.png";
 import "../styles/sidebar.css";
@@ -130,7 +132,7 @@ export function Sidebar({
   createWorkspace: () => void;
 }) {
   const app = useApp();
-  const { catalog, activeMenu } = app;
+  const { catalog, activeMenu, updateVersion } = app;
   const { primary, tools, pinned, remote, search } = sidebarLinks();
   const ref = useRef<HTMLElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
@@ -290,6 +292,7 @@ export function Sidebar({
     row?: VolumeRow,
   ) {
     const disk = row?.volume.disk;
+    const percent = usagePercent(disk?.used, disk?.total);
     const readOnly = row?.volume.read_only;
     path = normalizePath(path, app.boot.home);
     const selected =
@@ -417,13 +420,16 @@ export function Sidebar({
       >
         <Icon size={16} />
         <span>{name}</span>
-        {disk?.total != null && disk.used != null && disk.total > 0 && (
-          <meter
-            min={0}
-            max={disk.total}
-            value={disk.used}
+        {percent !== null && (
+          <span
+            className={percent >= 90 ? "system-meter high" : "system-meter"}
+            role="meter"
             aria-label={t("已用空间")}
-          />
+            aria-valuenow={percent}
+            aria-valuetext={`${percent}%`}
+          >
+            <span style={{ width: `${percent}%` }} />
+          </span>
         )}
       </button>
     );
@@ -682,6 +688,19 @@ export function Sidebar({
           ) : null,
         )}
         {link(pinned[1])}
+        {updateVersion &&
+          updateVersion !== app.settings.skippedUpdateVersion && (
+            <button
+              className="sidebar-item sidebar-update"
+              title={t("发现新版本 {0}", updateVersion)}
+              aria-haspopup="dialog"
+              onClick={() => app.showModal(<UpdatePanel onDismiss={close} />)}
+            >
+              <Download size={16} />
+              <span>{t("有新版本")}</span>
+              <small>v{updateVersion}</small>
+            </button>
+          )}
         <div>
           {link(pinned[2])}
           <IconButton

@@ -28,6 +28,7 @@ export function appContext(
     boot,
     catalog: emptyCatalog,
     settings: defaultSettings,
+    setUpdateVersion: vi.fn(),
     page: { type: "remote" },
     activeMenu: { type: "remote" },
     jobs: [],

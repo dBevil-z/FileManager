@@ -14,6 +14,7 @@ import {
   RefreshCw,
   RotateCcw,
   Undo2,
+  Wifi,
   X,
 } from "lucide-react";
 import { useApp, type AppContextValue } from "../context";
@@ -35,7 +36,7 @@ import {
   Select,
 } from "../components/ui";
 import { TransferReport, type TransferSummary } from "./RemoteStorageTools";
-import type { HistoryItem, Job } from "../types";
+import type { HistoryItem, Job, LanTask } from "../types";
 
 import { DevSearch, matchTerms } from "./DevTools";
 import "../styles/tasks.css";
@@ -68,6 +69,7 @@ const operations: Record<string, string> = {
   plugin_run: "运行插件",
   agent_usage: "用量统计",
   agent_projects: "扫描项目",
+  lan_transfer: "局域网传输",
 };
 const statuses: Record<Job["status"], string> = {
   queued: "等待中",
@@ -497,6 +499,120 @@ export function TaskRow({
   );
 }
 
+export function LanTaskRow({
+  task,
+  open,
+  toggle,
+  openLan,
+  stopLan,
+}: {
+  task: LanTask;
+  open: boolean;
+  toggle: () => void;
+  openLan?: () => void;
+  stopLan?: () => Promise<void>;
+}) {
+  const app = useApp();
+  const [stopping, setStopping] = useState(false);
+  const total = task.transfers.reduce((sum, item) => sum + item.total, 0);
+  const bytes = task.transfers.reduce((sum, item) => sum + item.bytes, 0);
+  async function stop() {
+    if (!stopLan || stopping) return;
+    setStopping(true);
+    try {
+      await stopLan();
+    } catch (error) {
+      app.notify(errorText(error), true);
+      setStopping(false);
+    }
+  }
+  return (
+    <article
+      className="tasks-entry"
+      data-status={task.active ? "running" : "cancelled"}
+    >
+      <div className="tasks-line">
+        <button className="tasks-expand" aria-expanded={open} onClick={toggle}>
+          <ChevronRight className="tasks-chevron" size={14} />
+          <span className="tasks-mark">
+            <Wifi size={17} />
+          </span>
+          <span className="tasks-name">
+            <b>{t("局域网传输")}</b>
+            <small>
+              {t(task.active ? "等待设备连接 / 传输中" : "传输已停止或到期")}
+            </small>
+          </span>
+          <span className="tasks-progress">
+            <span>
+              {task.transfers.length > 0 &&
+                t("{0} 个任务", task.transfers.length)}
+              {bytes > 0 && <small>{formatBytes(bytes)}</small>}
+            </span>
+            {total > 0 && (
+              <progress aria-label={t("任务进度")} max={total} value={bytes} />
+            )}
+          </span>
+          <span className="tasks-time">
+            <small>
+              {t("有效期")} · {timestamp(task.expires_at)}
+            </small>
+          </span>
+          <span className="tasks-status">
+            {t(task.active ? "进行中" : "已取消")}
+          </span>
+        </button>
+        <IconButton
+          label={t("停止并关闭")}
+          disabled={stopping || !stopLan}
+          onClick={() => void stop()}
+        >
+          <X size={14} />
+        </IconButton>
+      </div>
+      {open && (
+        <div className="tasks-detail">
+          <div className="tasks-meta">
+            <span>
+              {t("局域网地址")} · {task.url.split("#")[0]}
+              {task.url.includes("#") && "#…"}
+            </span>
+            <span>
+              {t("共享文件")} · {t("{0} 项", task.files.length)}
+            </span>
+          </div>
+          {task.transfers.length > 0 ? (
+            <div className="tasks-tools">
+              {task.transfers.map((transfer) => (
+                <span key={transfer.id}>
+                  {transfer.name} ·{" "}
+                  {t(
+                    transfer.status === "running"
+                      ? "进行中"
+                      : transfer.status === "done"
+                        ? "已完成"
+                        : transfer.status === "failed"
+                          ? "失败"
+                          : "已取消",
+                  )}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p>{t("等待设备连接 / 传输中")}</p>
+          )}
+          <div className="tasks-tools">
+            {openLan && <Button onClick={openLan}>{t("打开")}</Button>}
+            <Button disabled={stopping || !stopLan} onClick={() => void stop()}>
+              {t("停止并关闭")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
+
 export async function undoOperation(app: AppContextValue, item: HistoryItem) {
   try {
     if (
@@ -531,7 +647,15 @@ export async function undoOperation(app: AppContextValue, item: HistoryItem) {
   }
 }
 
-export function TaskCenter() {
+export function TaskCenter({
+  lan,
+  openLan,
+  stopLan,
+}: {
+  lan?: LanTask | null;
+  openLan?: () => void;
+  stopLan?: () => Promise<void>;
+}) {
   const app = useApp();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
@@ -546,8 +670,10 @@ export function TaskCenter() {
   );
   const records = history.data?.items || [];
   const types = [...new Set(app.jobs.map((job) => job.op))];
+  if (lan) types.push("lan_transfer");
   if (type && !types.includes(type)) types.push(type);
-  const running = app.jobs.filter(active).length;
+  let running = app.jobs.filter(active).length;
+  if (lan?.active) running++;
   const filtered = Boolean(status || query || type);
   const jobs = app.jobs
     .filter(
@@ -569,6 +695,20 @@ export function TaskCenter() {
     )
     .reverse()
     .sort((a, b) => Number(active(b)) - Number(active(a)));
+  const lanVisible =
+    !showHistory &&
+    !!lan &&
+    (!status || status === (lan.active ? "running" : "cancelled")) &&
+    (!type || type === "lan_transfer") &&
+    matchTerms(
+      query,
+      [
+        t("局域网传输"),
+        lan.id,
+        t(lan.active ? "进行中" : "已取消"),
+        ...lan.files.map((file) => file.name),
+      ].join(" "),
+    );
   const log = records.filter(
     (item) =>
       (!status || item.status === status) &&
@@ -612,7 +752,7 @@ export function TaskCenter() {
                 ],
               ]
             : [
-                [t("后台任务"), app.jobs.length],
+                [t("后台任务"), app.jobs.length + (lan ? 1 : 0)],
                 [t("运行与排队"), running],
                 [
                   t("失败"),
@@ -642,7 +782,10 @@ export function TaskCenter() {
           </IconButton>
         )}
         <span className="tasks-count">
-          {t("{0} 项", showHistory ? log.length : jobs.length)}
+          {t(
+            "{0} 项",
+            showHistory ? log.length : jobs.length + (lanVisible ? 1 : 0),
+          )}
         </span>
       </div>
       <div className="dev-body table-scroll" key={String(showHistory)}>
@@ -697,7 +840,7 @@ export function TaskCenter() {
           />
         ) : showHistory && !history.data ? (
           <Loading />
-        ) : !(showHistory ? log : jobs).length ? (
+        ) : !(showHistory ? log : jobs).length && !lanVisible ? (
           <Empty
             icon={<ListChecks size={24} />}
             title={
@@ -761,16 +904,29 @@ export function TaskCenter() {
             );
           })
         ) : (
-          jobs.map((job) => (
-            <TaskRow
-              key={job.id}
-              job={job}
-              open={expanded === job.id}
-              toggle={() =>
-                setExpanded(expanded === job.id ? undefined : job.id)
-              }
-            />
-          ))
+          <>
+            {lanVisible && (
+              <LanTaskRow
+                task={lan!}
+                open={expanded === lan.id}
+                toggle={() =>
+                  setExpanded(expanded === lan.id ? undefined : lan.id)
+                }
+                openLan={openLan}
+                stopLan={stopLan}
+              />
+            )}
+            {jobs.map((job) => (
+              <TaskRow
+                key={job.id}
+                job={job}
+                open={expanded === job.id}
+                toggle={() =>
+                  setExpanded(expanded === job.id ? undefined : job.id)
+                }
+              />
+            ))}
+          </>
         )}
       </div>
     </section>

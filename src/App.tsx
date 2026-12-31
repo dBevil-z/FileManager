@@ -53,6 +53,7 @@ import {
   type Entry,
   type HistoryItem,
   type Job,
+  type LanTask,
   type OperationResult,
   type Page,
   type Revision,
@@ -93,7 +94,12 @@ import {
   type PluginCatalog,
 } from "./features/Plugins";
 import { GitChanges, type Repository } from "./components/GitChanges";
-import { TaskCenter, TaskRow, undoOperation } from "./features/TaskCenter";
+import {
+  LanTaskRow,
+  TaskCenter,
+  TaskRow,
+  undoOperation,
+} from "./features/TaskCenter";
 import { DirectoryCompare } from "./features/DirectoryCompare";
 import { StartupUpdatePrompt } from "./features/Updates";
 import { LanTransfer } from "./features/LanTransfer";
@@ -472,9 +478,20 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     directory: string;
     selection: string[];
   } | null>(null);
+  const [lanTask, setLanTask] = useState<LanTask | null>(null);
   const [lanHidden, setLanHidden] = useState(false);
+  const openLan = useCallback(() => setLanHidden(false), []);
+  const stopLan = useCallback(async () => {
+    const current = lanTask;
+    if (!current) return;
+    await request("lan_stop", { id: current.id });
+    setLanTask(null);
+    setLan(null);
+    setLanHidden(false);
+  }, [lanTask]);
   const [modal, setModal] = useState<ReactNode>(null);
   const [auxModal, setAuxModal] = useState<ReactNode>(null);
+  const [updateVersion, setUpdateVersion] = useState<string>();
   const [properties, setProperties] = useState<string[]>([]);
   const [toast, setToast] = useState<{
     message: string;
@@ -1434,6 +1451,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     boot,
     catalog,
     settings,
+    updateVersion,
+    setUpdateVersion,
     page,
     activeMenu,
     switchMenu,
@@ -1681,6 +1700,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const running = jobs.filter(
     (j) => j.status === "running" || j.status === "queued",
   );
+  const runningCount = running.length + (lanTask?.active ? 1 : 0);
   if (standalone)
     return (
       <AppContext.Provider value={context}>
@@ -2283,7 +2303,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                     favourites={page.type === "favourites"}
                   />
                 ) : page.type === "tasks" ? (
-                  <TaskCenter />
+                  <TaskCenter
+                    lan={lanTask}
+                    openLan={openLan}
+                    stopLan={stopLan}
+                  />
                 ) : page.type === "checksums" ? (
                   <Checksums />
                 ) : page.type === "workspace" ? (
@@ -2346,13 +2370,13 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               aria-expanded={showJobs}
               onClick={() => setShowJobs((v) => !v)}
             >
-              {running.length ? (
+              {runningCount ? (
                 <LoaderCircle size={12} className="spin" />
               ) : (
                 <Check size={12} />
               )}
-              {running.length
-                ? t("{0} 个任务", running.length)
+              {runningCount
+                ? t("{0} 个任务", runningCount)
                 : t("所有操作已同步")}
             </button>
             {page.type === "folder" && dual && (
@@ -2384,29 +2408,44 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                 <X size={14} />
               </IconButton>
             </header>
-            {jobs.length ? (
-              [
-                ...running.slice().reverse(),
-                ...jobs
-                  .filter(
-                    (job) =>
-                      job.status !== "running" && job.status !== "queued",
-                  )
-                  .reverse(),
-              ]
-                .slice(0, Math.max(8, running.length))
-                .map((job) => (
-                  <TaskRow
-                    key={job.id}
-                    job={job}
-                    open={expandedJob === job.id}
+            {jobs.length || lanTask ? (
+              <>
+                {lanTask && (
+                  <LanTaskRow
+                    task={lanTask}
+                    open={expandedJob === lanTask.id}
                     toggle={() =>
                       setExpandedJob((current) =>
-                        current === job.id ? undefined : job.id,
+                        current === lanTask.id ? undefined : lanTask.id,
                       )
                     }
+                    openLan={openLan}
+                    stopLan={stopLan}
                   />
-                ))
+                )}
+                {[
+                  ...running.slice().reverse(),
+                  ...jobs
+                    .filter(
+                      (job) =>
+                        job.status !== "running" && job.status !== "queued",
+                    )
+                    .reverse(),
+                ]
+                  .slice(0, Math.max(8, running.length))
+                  .map((job) => (
+                    <TaskRow
+                      key={job.id}
+                      job={job}
+                      open={expandedJob === job.id}
+                      toggle={() =>
+                        setExpandedJob((current) =>
+                          current === job.id ? undefined : job.id,
+                        )
+                      }
+                    />
+                  ))}
+              </>
             ) : (
               <p className="muted">{t("暂无后台任务")}</p>
             )}
@@ -2431,7 +2470,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
                       <div>
                         <Button
                           disabled={
-                            running.length > 0 || undoing || history.loading
+                            runningCount > 0 || undoing || history.loading
                           }
                           onClick={() => {
                             setUndoing(true);
@@ -2502,7 +2541,9 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             {...lan}
             minimized={lanHidden}
             minimize={() => setLanHidden(true)}
+            onTask={setLanTask}
             close={() => {
+              setLanTask(null);
               setLan(null);
               setLanHidden(false);
             }}

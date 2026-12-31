@@ -1,7 +1,7 @@
 {
   "name": "filemanager-linux",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.3.3",
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "engines": {
@@ -47,6 +47,7 @@
     "vitest": "^4.0.0"
   },
   "description": "A desktop file manager for Linux with workspaces, themes, and on-demand plugins.",
+  "license": "MIT",
   "homepage": "https://github.com/dBevil-z/FileManager#readme",
   "repository": {
     "type": "git",

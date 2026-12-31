@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.3.3 — LAN task center, browser previews and desktop fixes · 2026-12-31
+
+- Keep LAN sharing sessions visible in Task Center with progress, details, an open action and a stop action.
+- Add browser previews for images, PDFs, text, media and the first page of common Word, Excel, PowerPoint and OpenDocument files.
+- Fix LAN preview routing and token validation, default file manager takeover conflicts, ordinary-user Trash access on Debian and transient menu loading states.
+- Adopt the MIT License for FileManager source code.
+
 ## 0.3.2 — GNOME integration, update mirrors and a VirtIO fix · 2026-12-30
 
 - On GNOME, switch folder opening, Show in Folder, Win+E and the portal file chooser together. Restore your original settings at any time.

@@ -140,6 +140,17 @@ it("keeps a conflicting GNOME shortcut without blocking the other integrations",
   expect(button(container, "一键替换").disabled).toBe(false);
 });
 
+it("offers an explicit takeover when the existing file manager owns the bus name", async () => {
+  rpc
+    .mockResolvedValueOnce({ ...active, reveal: "queued" })
+    .mockResolvedValueOnce(active);
+  const { container } = await mount(<DesktopIntegration />);
+  await click(button(container, "停用现有文件管理器并接管"));
+  expect(rpc).toHaveBeenNthCalledWith(2, "desktop_integration", {
+    operation: "takeover",
+  });
+});
+
 it("prevents a second change while pending, and rechecks the system after a failed change", async () => {
   const { container } = await mount(<DesktopIntegration />);
   let reject!: (reason: string) => void;

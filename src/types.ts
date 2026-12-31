@@ -233,6 +233,28 @@ export type Job = {
     >
   > & { selection_count?: number };
 };
+export type LanTask = {
+  id: string;
+  url: string;
+  expires_at: number;
+  active: boolean;
+  transfers: {
+    id: string;
+    name: string;
+    direction: "upload" | "download";
+    total: number;
+    bytes: number;
+    status: "running" | "done" | "failed" | "cancelled";
+    error?: string;
+  }[];
+  files: {
+    id: string;
+    name: string;
+    path: string;
+    size: number;
+    folder?: boolean;
+  }[];
+};
 export type HistoryItem = {
   id: string;
   label: string;

@@ -41,7 +41,8 @@ FileManager focuses on Linux desktop workflows. Items below distinguish implemen
 - [ ] Validate GNOME/KDE Wayland on Ubuntu 26.04 KVM: file drag-and-drop, clipboard, portals, global shortcuts, Shelf, scaling, and multiple monitors.
 - [x] Prepare GitHub CI, issue templates, and pull-request guidance.
 - [ ] Expand CI into installation/desktop/resource regressions across distributions.
-- [ ] Select the project license and complete third-party distribution notices.
+- [x] Select and document the MIT source license.
+- [ ] Complete third-party distribution notices.
 - [x] Publish versioned release notes, checksums, installation instructions, and recoverable updates (0.2.4).
 - [ ] Evaluate ARM64 and Flatpak after the x86_64/glibc baseline is stable.
 

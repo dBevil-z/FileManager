@@ -166,12 +166,12 @@ it("allows manual checks for a skipped version and persists the startup preferen
   expect(button(ui.container, "下载并安装")).toBeDefined();
 });
 
-function mockDesktopBoot() {
+function mockDesktopBoot(checkUpdatesOnStartup = true) {
   vi.mocked(request).mockImplementation(async (op, args: any = {}) => {
     if (op === "bootstrap")
       return {
         ...boot,
-        settings: { revision: 0, data: {} },
+        settings: { revision: 0, data: { checkUpdatesOnStartup } },
         session: { revision: 0, data: { page: { type: "about" } } },
       } as any;
     if (op === "jobs" || op === "mounts") return [] as any;
@@ -187,6 +187,46 @@ function mockDesktopBoot() {
     return null as any;
   });
 }
+
+it("keeps a version above Settings after Later and reopens the dialog without another check", async () => {
+  mockDesktopBoot();
+  const ui = await mount(<App />);
+  await settle();
+  const footer = ui.container.querySelector(".sidebar-footer")!;
+  await click(button(ui.container, "稍后提醒"));
+  const notice = button(footer, "有新版本");
+  expect(notice.querySelector("small")?.textContent).toBe("v9.0.0");
+  expect(notice.nextElementSibling?.contains(button(footer, "设置"))).toBe(
+    true,
+  );
+  await click(notice);
+  const dialog = ui.container.querySelector(
+    '[role="dialog"][aria-label="软件更新"]',
+  )!;
+  expect(dialog.textContent).toContain("Release notes");
+  expect(button(dialog, "下载并安装")).toBeDefined();
+  expect(rpc.mock.calls.filter(([op]) => op === "update_check")).toHaveLength(
+    1,
+  );
+  expect(rpc.mock.calls.some(([op]) => op === "update_install")).toBe(false);
+  await click(button(dialog, "跳过此版本"));
+  expect(footer.textContent).not.toContain("有新版本");
+  expect(ui.container.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("reflects manual checks even when startup checks are off", async () => {
+  mockDesktopBoot(false);
+  const ui = await mount(<App />);
+  await settle();
+  const footer = ui.container.querySelector(".sidebar-footer")!;
+  expect(footer.textContent).not.toContain("有新版本");
+  await click(button(ui.container, "检查更新"));
+  expect(footer.textContent).toContain("v9.0.0");
+  expect(ui.container.querySelector('[role="dialog"]')).toBeNull();
+  rpc.mockResolvedValueOnce({ mode: "user", update: null });
+  await click(button(ui.container, "重新检查"));
+  expect(footer.textContent).not.toContain("有新版本");
+});
 
 it("integrates with the desktop confirmation and keeps the installed result visible", async () => {
   mockDesktopBoot();
@@ -213,6 +253,9 @@ it("integrates with the desktop confirmation and keeps the installed result visi
   ).toHaveLength(1);
   expect(prompt.textContent).toContain("更新已安装，重启后生效。");
   expect(button(prompt, "立即重启")).toBeDefined();
+  expect(
+    ui.container.querySelector(".sidebar-footer")?.textContent,
+  ).not.toContain("有新版本");
 });
 
 it("never starts an update check in the standalone Shelf window", async () => {

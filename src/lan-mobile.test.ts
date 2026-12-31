@@ -33,7 +33,7 @@ it("keeps download errors in the sharing page without navigating away from uploa
     .mockImplementation(() => {});
   new Function(source)();
   await vi.advanceTimersByTimeAsync(0);
-  document.querySelector<HTMLButtonElement>(".file button")!.click();
+  document.querySelector<HTMLButtonElement>(".file button.download")!.click();
   const form = submit.mock.instances[0] as HTMLFormElement;
   expect(form.method).toBe("post");
   expect(form.getAttribute("action")).toBe("/api/download/one");

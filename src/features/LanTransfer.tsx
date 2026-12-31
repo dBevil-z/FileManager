@@ -29,6 +29,7 @@ import { request, errorText } from "../api";
 import { useApp } from "../context";
 import { getLocale, t } from "../i18n";
 import { basename, formatBytes, displayPath } from "../lib/files";
+import type { LanTask } from "../types";
 import { Button, Field, IconButton, Modal, Select } from "../components/ui";
 import { useAsync } from "../hooks/useAsync";
 import "../styles/transfer-dialogs.css";
@@ -58,6 +59,7 @@ export function LanTransfer({
   selection: initialSelection = [],
   minimized,
   minimize,
+  onTask,
   directory,
   close,
 }: {
@@ -65,6 +67,7 @@ export function LanTransfer({
   selection?: string[];
   minimized?: boolean;
   minimize?: () => void;
+  onTask?: (task: LanTask | null) => void;
   directory: string;
   close: () => void;
 }) {
@@ -99,15 +102,30 @@ export function LanTransfer({
   const submitting = useRef(false);
   const completed = useRef(new Set<string>());
   const shareRevision = useRef(0);
+  const taskCallback = useRef(onTask);
+  useEffect(() => {
+    taskCallback.current = onTask;
+  }, [onTask]);
   function updateStatus(value: Status) {
     setStatus(value);
     // Expiry clears the server list. Reconfigure from the last active list, including Shelf edits.
     if (value.active) setSelection(value.files.map((file) => file.path));
+    const current = sessionRef.current;
+    if (current)
+      taskCallback.current?.({
+        id: current.id,
+        url: current.url,
+        expires_at: current.expires_at,
+        active: value.active,
+        transfers: value.transfers,
+        files: value.files,
+      });
   }
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      taskCallback.current?.(null);
       const current = sessionRef.current;
       if (current) void request("lan_stop", { id: current.id }).catch(() => {});
     };
@@ -179,6 +197,14 @@ export function LanTransfer({
       sessionRef.current = value;
       setSession(value);
       setStatus({ active: true, transfers: [], files: [] });
+      taskCallback.current?.({
+        id: value.id,
+        url: value.url,
+        expires_at: value.expires_at,
+        active: true,
+        transfers: [],
+        files: [],
+      });
     } catch (e) {
       if (mounted.current) setError(errorText(e));
     } finally {
@@ -196,6 +222,7 @@ export function LanTransfer({
       sessionRef.current = null;
       setSession(null);
       setStatus(null);
+      taskCallback.current?.(null);
       completed.current.clear();
       if (closeAfter) close();
     } catch (e) {
@@ -256,7 +283,11 @@ export function LanTransfer({
       wide
       className="lan-transfer"
       onClose={() => {
-        if (!busy) void stop(true);
+        if (busy) return;
+        // Keep an active share alive when the user clicks another menu. The
+        // explicit stop button still tears down the session.
+        if (session && minimize) minimize();
+        else void stop(true);
       }}
       footer={
         <>

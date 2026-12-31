@@ -13,6 +13,10 @@
         <symbol id="download-icon" viewBox="0 0 24 24">
           <path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4" />
         </symbol>
+        <symbol id="preview-icon" viewBox="0 0 24 24">
+          <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+          <circle cx="12" cy="12" r="2.5" />
+        </symbol>
         <symbol id="upload-icon" viewBox="0 0 24 24">
           <path d="M12 15V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4" />
         </symbol>
@@ -140,9 +144,15 @@
                   ><strong dir="auto"></strong><small></small
                 ></span>
               </label>
-              <button type="button">
+              <div class="file-actions">
+                <button class="preview" type="button" hidden>
+                  <svg aria-hidden="true"><use href="#preview-icon" /></svg>
+                  预览
+                </button>
+                <button class="download" type="button">
                 <svg aria-hidden="true"><use href="#download-icon" /></svg>
-              </button>
+                </button>
+              </div>
             </div>
           </template>
           <p class="download-hint">文件夹和多项内容会打包为 ZIP 下载。</p>
@@ -170,5 +180,13 @@
       <footer hidden>请保持设备在同一局域网。HTTP 传输未加密。</footer>
     </main>
     <iframe hidden name="download" title="文件下载"></iframe>
+    <dialog id="preview-dialog" aria-labelledby="preview-title">
+      <div class="preview-head">
+        <h2 id="preview-title"></h2>
+        <button id="preview-close" type="button">关闭</button>
+      </div>
+      <div id="preview-content"></div>
+      <p id="preview-status" role="status"></p>
+    </dialog>
   </body>
 </html>

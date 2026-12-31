@@ -1,8 +1,9 @@
 [package]
 name = "filemanager"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 repository = "https://github.com/dBevil-z/FileManager"
+license = "MIT"
 description = "A thoughtful file manager for Linux"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

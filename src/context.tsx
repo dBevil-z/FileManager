@@ -17,6 +17,8 @@ export type AppContextValue = {
   boot: Bootstrap;
   catalog: Catalog;
   settings: Settings;
+  updateVersion?: string;
+  setUpdateVersion: (version?: string) => void;
   page: Page;
   activeMenu: Page;
   switchMenu: (page: Page, reset?: boolean) => void;

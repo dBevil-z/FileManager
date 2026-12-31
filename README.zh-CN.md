@@ -14,13 +14,13 @@
 
 在一个窗口里找回上次打开的文档，对照两个目录整理素材，再把标签页和双栏布局存进工作空间。下次打开项目，就能从上次的位置继续。
 
-[**下载 0.3.2**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.2) · [本版变化](docs/releases/v0.3.2.md) · [更新日志](CHANGELOG.zh-CN.md) · [升级指南](docs/releases.zh-CN.md)
+[**下载 0.3.3**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.3) · [本版变化](docs/releases/v0.3.3.md) · [更新日志](CHANGELOG.zh-CN.md) · [升级指南](docs/releases.zh-CN.md)
 
 ![文件浏览器中的目录标签、地址栏、插画缩略图与右侧预览](docs/screenshots/filemanager-main.zh-CN.png)
 
-<p align="center"><em>FileManager 0.3.2 · 主窗口使用示例文件与路径。</em></p>
+<p align="center"><em>FileManager 0.3.3 · 主窗口使用示例文件与路径。</em></p>
 
-[文件浏览](#文件浏览) · [系统选择器](#在其他应用中选择文件) · [局域网分享](#在局域网收发文件) · [高级搜索](#高级搜索) · [功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md)
+[文件浏览](#文件浏览) · [系统选择器](#在其他应用中选择文件) · [局域网分享](#在局域网收发文件) · [高级搜索](#高级搜索) · [功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md) · [许可证](LICENSE)
 
 ## 文件浏览
 
@@ -45,7 +45,7 @@
 
 ## 在局域网收发文件
 
-右键选择 **创建局域网分享链接…**，首次使用时审核插件权限。用手机扫码或复制链接，默认只允许下载，30 分钟后失效。可设临时密码、修改有效期，或指定收件目录并允许上传。文件夹按 ZIP 下载。收起面板可继续分享，关闭主窗口即停止。HTTP 未加密，请仅在可信局域网使用。[分享与收件指南](docs/lan-transfer.md)
+右键选择 **创建局域网分享链接…**，首次使用时审核插件权限。用手机扫码或复制链接，默认只允许下载，30 分钟后失效。可设临时密码、修改有效期，或指定收件目录并允许上传。文件夹按 ZIP 下载。浏览器页面支持预览图片、PDF、文本、媒体，以及 Word、Excel、PPT 文档首页。桌面端会在任务中心持续显示传输任务，可查看进度和详情、打开传输页或结束会话。收起面板可继续分享，关闭主窗口即停止。HTTP 未加密，请仅在可信局域网使用。[分享与收件指南](docs/lan-transfer.md)
 
 ![局域网浏览器页面，左侧下载文件和文件夹，右侧拖放上传](docs/screenshots/lan-browser.png)
 
@@ -150,8 +150,8 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.3.2_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.3.2_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.3.3_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.3.3_amd64.AppImage --appimage-extract-and-run`。
 - 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本。可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 - 检查更新和下载安装包默认先直连 GitHub，连接失败后通过第三方 `gh-proxy.org` 重试。可在 [**更新线路**](docs/releases.zh-CN.md#在应用中更新) 选择 **仅 GitHub 直连** 或 **优先加速**。
 
@@ -183,11 +183,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.3.2_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.3_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.3.2_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.3.2_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.3_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.3_amd64.AppImage
 ```
 
 [GNOME](docs/file-tools.zh-CN.md#gnome-默认文件管理器) 或 [KDE](docs/file-tools.zh-CN.md#kde-默认文件管理器) 用户安装后，可在 **设置 → 默认文件管理器** 点击 **一键替换**，为当前用户设置打开文件夹、在文件夹中显示、`Win+E` 和系统文件选择器。卸载前请先点击 **恢复原设置**。
@@ -277,4 +277,4 @@ scripts/                   用户安装与插件打包
 
 欢迎阅读[贡献指南](CONTRIBUTING.zh-CN.md)、提交 [Issue](https://github.com/dBevil-z/FileManager/issues) 或开发插件。视觉参考来自 [FileOS for Mac](https://fileosmac.com/)，Linux 实现与扩展架构保存在本仓库。
 
-项目尚未选择开源许可证，目前没有声明 MIT/Apache/GPL 授权；依赖保留各自许可证。
+FileManager 源码采用 [MIT 许可证](LICENSE)。第三方依赖保留各自许可证。

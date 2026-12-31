@@ -281,6 +281,28 @@ it("groups drives and phones separately and only offers actions for discovered d
   expect(app.volumeUnmounted).toHaveBeenCalledExactlyOnceWith("/media/Stick");
 });
 
+it("shows measured usage in the sidebar and flags volumes at 90 percent", async () => {
+  rpc.mockResolvedValueOnce([
+    { path: "/", disk: { used: 68, total: 200 } },
+    { path: "/home", disk: { used: 90, total: 100 } },
+    { path: "/media/empty", disk: { used: 0, total: 0 } },
+  ]);
+  const { container } = await mount(
+    providers(
+      new ViewMemory(),
+      <Sidebar createWorkspace={vi.fn()} quickSearch={vi.fn()} />,
+    ),
+  );
+  const meters = container.querySelectorAll('.sidebar-volume [role="meter"]');
+  expect([...meters].map((m) => m.getAttribute("aria-valuenow"))).toEqual([
+    "34",
+    "90",
+  ]);
+  expect(meters[0].querySelector("span")?.style.width).toBe("34%");
+  expect(meters[0].classList.contains("high")).toBe(false);
+  expect(meters[1].classList.contains("high")).toBe(true);
+});
+
 it("refreshes sidebar devices on focus and leaves an ejected folder after success", async () => {
   rpc.mockResolvedValueOnce([]).mockResolvedValueOnce([
     {

@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import signal
+import time
 
 from gi.repository import Gio, GLib
 
@@ -39,6 +41,57 @@ def call(dest, method, signature="()", *args):
     reply = Gio.bus_get_sync(Gio.BusType.SESSION).call_sync(
         *dest, method, GLib.Variant(signature, args), None, Gio.DBusCallFlags.NONE, 5000)
     return reply.unpack()[0] if reply.n_children() else None
+
+
+def stop_file_manager_owner():
+    """Release a queued FileManager1 owner when the user explicitly asks to take over."""
+    try:
+        owner = call(DBUS, "GetNameOwner", "(s)", FILE_MANAGER)
+    except GLib.Error:
+        return False
+    if not owner or not owner.startswith(":"):
+        return False
+    try:
+        pid = int(call(DBUS, "GetConnectionUnixProcessID", "(s)", owner))
+    except (TypeError, ValueError, GLib.Error):
+        return False
+    if pid == os.getpid() or pid <= 1:
+        return False
+    status = Path(f"/proc/{pid}/status")
+    try:
+        uid = next(line for line in status.read_text().splitlines() if line.startswith("Uid:"))
+        if int(uid.split()[1]) != os.geteuid():
+            raise RuntimeError("The existing file manager belongs to another user")
+        try:
+            current = call(DBUS, "GetNameOwner", "(s)", FILE_MANAGER)
+        except GLib.Error:
+            return True
+        if current != owner:
+            return False
+        os.kill(pid, signal.SIGTERM)
+    except (OSError, StopIteration, ValueError, GLib.Error) as error:
+        raise RuntimeError(f"Cannot stop the existing file manager: {error}")
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            if not call(DBUS, "NameHasOwner", "(s)", FILE_MANAGER):
+                return True
+        except GLib.Error:
+            return True
+        time.sleep(0.1)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        try:
+            if not call(DBUS, "NameHasOwner", "(s)", FILE_MANAGER):
+                return True
+        except GLib.Error:
+            return True
+        time.sleep(0.1)
+    raise RuntimeError("The existing file manager did not release its D-Bus service")
 
 
 def service(*args):
@@ -426,6 +479,10 @@ def main(op, exe):
             if not current["supported"]:
                 raise RuntimeError("Desktop integration unavailable")
             enable(exe, sys.stdin.read(), current["desktop"])
+        elif op == "takeover":
+            if not STATE.is_file():
+                raise RuntimeError("请先启用 FileManager 桌面集成")
+            stop_file_manager_owner()
         elif op == "disable":
             disable()
         else:

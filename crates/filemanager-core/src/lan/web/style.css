@@ -368,10 +368,84 @@ h2 {
 .file small {
   font-size: 12px;
 }
+.file-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.file-actions button {
+  padding-inline: 8px;
+}
+.file-actions .preview {
+  color: var(--good);
+}
 .download-hint {
   border-top: 1px solid var(--line);
   padding: 16px 24px;
   font-size: 12px;
+}
+dialog#preview-dialog {
+  width: min(900px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 18px 70px #08132355;
+}
+dialog#preview-dialog::backdrop {
+  background: #08132399;
+}
+.preview-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.preview-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+#preview-content {
+  display: grid;
+  place-items: center;
+  min-height: 180px;
+  max-height: calc(100vh - 150px);
+  overflow: auto;
+  padding: 18px;
+}
+#preview-content img,
+#preview-content video {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 210px);
+  object-fit: contain;
+}
+#preview-content audio {
+  width: min(620px, 100%);
+}
+#preview-content iframe {
+  width: 100%;
+  height: min(70vh, 720px);
+  border: 0;
+}
+#preview-content pre {
+  width: 100%;
+  margin: 0;
+  padding: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: var(--tint);
+  border-radius: 10px;
+}
+#preview-status {
+  padding: 0 18px 14px;
 }
 .empty {
   text-align: center;

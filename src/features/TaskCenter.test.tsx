@@ -13,7 +13,7 @@ import {
   mount,
   providers,
 } from "../test/view-ui";
-import type { Job } from "../types";
+import type { Job, LanTask } from "../types";
 import { TaskCenter } from "./TaskCenter";
 
 vi.mock("../api", () => ({
@@ -103,6 +103,45 @@ it("isolates late results, exposes batch failures and reveals outputs only on de
   expect(app.saveText).toHaveBeenCalledWith(
     expect.stringContaining("/tmp/in · broken"),
   );
+});
+
+it("shows an active LAN transfer and can open or stop it", async () => {
+  const lan: LanTask = {
+    id: "lan-session",
+    url: "http://192.168.1.2:1234/#secret",
+    expires_at: Date.now() + 60_000,
+    active: true,
+    transfers: [
+      {
+        id: "transfer",
+        name: "report.txt",
+        direction: "download",
+        total: 10,
+        bytes: 4,
+        status: "running",
+      },
+    ],
+    files: [
+      { id: "file", name: "report.txt", path: "/tmp/report.txt", size: 10 },
+    ],
+  };
+  const openLan = vi.fn();
+  const stopLan = vi.fn(async () => {});
+  const app = appContext();
+  const { container } = await mount(
+    providers(
+      new ViewMemory(),
+      <TaskCenter lan={lan} openLan={openLan} stopLan={stopLan} />,
+      app,
+    ),
+  );
+  expect(container.textContent).toContain("局域网传输");
+  await click(container.querySelector(".tasks-expand")!);
+  expect(container.textContent).toContain("report.txt");
+  await click(button(container, "打开"));
+  expect(openLan).toHaveBeenCalledTimes(1);
+  await click(button(container, "停止并关闭"));
+  expect(stopLan).toHaveBeenCalledTimes(1);
 });
 
 it("keeps remote uploads remote and links to the matching partial transfer report", async () => {

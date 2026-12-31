@@ -265,7 +265,7 @@ export function AboutPage() {
             ))}
           </div>
           <p>{t("Linux 优先 · 支持 KDE 和 GNOME 桌面集成。")}</p>
-          <p>{t("项目源码许可证尚未选定；依赖保留各自许可证。")}</p>
+          <p>{t("项目源码采用 MIT 许可证；依赖保留各自许可证。")}</p>
         </footer>
       </div>
       {notes && (
@@ -297,8 +297,23 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
-              <h3>0.3.2 · FileManager</h3>
+              <h3>0.3.3 · FileManager</h3>
               <ul>
+                <li>
+                  {t(
+                    "局域网传输现在会在任务中心持续显示，可查看进度、打开传输页或停止会话。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "局域网网页支持图片、PDF、文本、媒体和 Word、Excel、PPT 文档首页预览。",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "修复局域网预览请求路径和令牌校验，避免显示找不到传输项目或二维码无效。",
+                  )}
+                </li>
                 <li>
                   {t(
                     "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。",

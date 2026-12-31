@@ -435,7 +435,7 @@ pub fn desktop_settings(app: &tauri::AppHandle, args: &Value) -> Result<Value, S
     };
     let op = args["operation"]
         .as_str()
-        .filter(|v| matches!(*v, "status" | "enable" | "disable"))
+        .filter(|v| matches!(*v, "status" | "enable" | "disable" | "takeover"))
         .ok_or("Unknown desktop operation")?;
     let mut child = Command::new("/usr/bin/python3")
         .args([

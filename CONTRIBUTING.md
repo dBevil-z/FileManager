@@ -63,4 +63,4 @@ English and Simplified Chinese contributions are welcome. Keep the paired public
 
 ## License status
 
-The project owner has not selected a source license yet. Do not add a license claim or replace third-party licensing without an explicit project decision.
+The FileManager source code is licensed under the [MIT License](LICENSE). Keep third-party dependencies under their respective licenses and record any new distribution notices.

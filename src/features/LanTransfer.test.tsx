@@ -96,6 +96,72 @@ it("starts an explicitly configured session, shows its QR and stops it on close"
   expect(rpc).toHaveBeenCalledWith("lan_stop", { id: "session" });
   expect(close).toHaveBeenCalled();
 });
+
+it("publishes the active share to the task center callback", async () => {
+  const onTask = vi.fn();
+  const ui = await mount(
+    providers(
+      memory,
+      <LanTransfer
+        plugin="official.lan-transfer"
+        directory="/files"
+        close={() => {}}
+        onTask={onTask}
+      />,
+    ),
+  );
+  await click(button(ui.container, "生成二维码"));
+  expect(onTask).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "session", active: true }),
+  );
+  await click(button(ui.container, "停止并关闭"));
+  expect(onTask).toHaveBeenLastCalledWith(null);
+});
+
+it("minimizes an active share when its modal backdrop is clicked", async () => {
+  const minimize = vi.fn();
+  const ui = await mount(
+    providers(
+      memory,
+      <LanTransfer
+        plugin="official.lan-transfer"
+        selection={[]}
+        directory="/files"
+        close={() => {}}
+        minimize={minimize}
+      />,
+    ),
+  );
+  await click(button(ui.container, "生成二维码"));
+  await click(
+    ui.container.querySelector<HTMLElement>(".modal-backdrop")!,
+    "mousedown",
+  );
+  expect(minimize).toHaveBeenCalledTimes(1);
+  expect(rpc).not.toHaveBeenCalledWith("lan_stop", { id: "session" });
+});
+
+it("publishes the active session for the task center and clears it on stop", async () => {
+  const onTask = vi.fn();
+  const ui = await mount(
+    providers(
+      memory,
+      <LanTransfer
+        plugin="official.lan-transfer"
+        selection={[]}
+        directory="/files"
+        close={() => {}}
+        onTask={onTask}
+      />,
+    ),
+  );
+  await click(button(ui.container, "生成二维码"));
+  expect(onTask).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "session", active: true }),
+  );
+  await click(button(ui.container, "停止并关闭"));
+  expect(onTask).toHaveBeenLastCalledWith(null);
+});
 it("keeps startup errors actionable and does not open a session automatically", async () => {
   const ui = await mount(
     providers(

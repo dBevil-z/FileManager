@@ -7,6 +7,7 @@ use axum::{
     response::Response,
 };
 use futures_util::StreamExt;
+use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::{io, net::SocketAddr};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -47,7 +48,7 @@ pub(super) async fn handle(
     {
         "default-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
     } else {
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
     };
     let mut response = match dispatch(state, remote, request).await {
         Ok(value) => value,
@@ -69,6 +70,19 @@ pub(super) async fn handle(
     }
     response
 }
+
+fn bearer_token(request: &Request) -> Option<&str> {
+    request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+}
+
+fn form_has_token(body: &[u8], expected: &str) -> bool {
+    url::form_urlencoded::parse(body).any(|(key, value)| key == "token" && value == expected)
+}
+
 async fn dispatch(state: HttpState, remote: SocketAddr, request: Request) -> HttpResult {
     let s = &state.session;
     if !s.active() {
@@ -177,6 +191,7 @@ async fn dispatch(state: HttpState, remote: SocketAddr, request: Request) -> Htt
     // Browser downloads use a form body, keeping the credential out of the URL.
     if request.method() == Method::POST && path.starts_with("/api/download/") {
         let id = path["/api/download/".len()..].to_owned();
+        let bearer = bearer_token(&request) == Some(s.token.as_str());
         let body = tokio::time::timeout(
             Duration::from_secs(5),
             axum::body::to_bytes(request.into_body(), 128),
@@ -184,20 +199,31 @@ async fn dispatch(state: HttpState, remote: SocketAddr, request: Request) -> Htt
         .await
         .map_err(|_| failure(408, "请求超时"))?
         .map_err(|_| failure(400, "请求无效"))?;
-        if body.as_ref() != format!("token={}", s.token).as_bytes() {
+        if !bearer && !form_has_token(&body, &s.token) {
             return Err(failure(403, "下载凭据无效"));
         }
         return download(&state, &id).await;
+    }
+    if request.method() == Method::POST && path.starts_with("/api/preview/") {
+        let id = path["/api/preview/".len()..].to_owned();
+        let bearer = bearer_token(&request) == Some(s.token.as_str());
+        let body = tokio::time::timeout(
+            Duration::from_secs(5),
+            axum::body::to_bytes(request.into_body(), 128),
+        )
+        .await
+        .map_err(|_| failure(408, "请求超时"))?
+        .map_err(|_| failure(400, "请求无效"))?;
+        if !bearer && !form_has_token(&body, &s.token) {
+            return Err(failure(403, "预览凭据无效"));
+        }
+        return office_preview(&state, &id).await;
     }
     let query: HashMap<_, _> =
         url::form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes())
             .into_owned()
             .collect();
-    let bearer = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
+    let bearer = bearer_token(&request);
     let token = if s.password.is_none() && path.starts_with("/api/download/") {
         bearer.or_else(|| query.get("token").map(String::as_str))
     } else {
@@ -320,6 +346,82 @@ async fn upload(state: &HttpState, name: String, request: Request) -> HttpResult
     Ok(json_response(
         json!({"name":path.file_name().unwrap().to_string_lossy(),"size":bytes}),
     ))
+}
+
+fn is_office(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "odt" | "ods" | "odp"
+    )
+}
+
+async fn office_preview(state: &HttpState, id: &str) -> HttpResult {
+    const MAX_PREVIEW: u64 = 64 * 1024 * 1024;
+    let s = state.session.clone();
+    let shared = s.shared_file(id).map_err(|e| failure(404, e))?;
+    if shared.folder.is_some() || !is_office(&shared.path) {
+        return Err(failure(415, "暂不支持预览此格式，请下载后查看"));
+    }
+    let (source, current) = open_file(&shared.path).map_err(|e| failure(409, e))?;
+    if !unchanged(&current, &shared.metadata) {
+        return Err(failure(409, "文件已改变，请在电脑上重新添加此文件"));
+    }
+    if current.len() > MAX_PREVIEW {
+        return Err(failure(413, "文件超过 64 MiB 预览限制，请下载后查看"));
+    }
+    if shared.revoke.is_cancelled() {
+        return Err(failure(404, "文件已停止共享"));
+    }
+    let permit = s
+        .slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| failure(503, "已有文件正在传输或预览，请稍后重试"))?;
+    let core = state.core.clone();
+    let extension = shared
+        .path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("docx")
+        .to_ascii_lowercase();
+    let original_path = shared.path.clone();
+    let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        let _permit = permit;
+        let _gate = core.preview_gate.lock().map_err(err)?;
+        let directory = tempfile::Builder::new()
+            .prefix("filemanager-lan-preview-")
+            .tempdir()
+            .map_err(err)?;
+        let source_path = directory.path().join(format!("source.{extension}"));
+        let mut copy = fs::File::create(&source_path).map_err(err)?;
+        let copied = io::copy(&mut source.take(MAX_PREVIEW + 1), &mut copy).map_err(err)?;
+        if copied > MAX_PREVIEW {
+            return Err("文件超过 64 MiB 预览限制，请下载后查看".into());
+        }
+        copy.sync_all().map_err(err)?;
+        let (_, after) = open_file(&original_path)?;
+        if !unchanged(&current, &after) {
+            return Err("文件在预览期间发生变化，请重试".into());
+        }
+        let pdf = crate::preview::office_pdf(&source_path, directory.path())?;
+        if fs::metadata(&pdf).map_err(err)?.len() > MAX_PREVIEW {
+            return Err("转换后的文档超过 64 MiB 预览限制，请下载后查看".into());
+        }
+        let output = directory.path().join("preview.jpg");
+        crate::preview::pdf_page(&pdf, &output, 1, "1400")?;
+        fs::read(output).map_err(err)
+    })
+    .await
+    .map_err(|e| failure(500, e))?
+    .map_err(|e| failure(422, e))?;
+    if !s.active() || shared.revoke.is_cancelled() {
+        return Err(failure(410, "传输已停止"));
+    }
+    Ok(response(StatusCode::OK, result, "image/jpeg"))
 }
 
 struct UploadStage {

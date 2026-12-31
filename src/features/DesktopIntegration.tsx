@@ -25,7 +25,7 @@ type IntegrationStatus = {
   chooser: boolean;
 };
 
-function integration(operation: "status" | "enable" | "disable") {
+function integration(operation: "status" | "enable" | "disable" | "takeover") {
   return desktop<IntegrationStatus>("desktop_integration", { operation });
 }
 
@@ -95,6 +95,18 @@ export function DesktopIntegration() {
       setSaving(false);
     }
   }
+  async function takeover() {
+    setSaving(true);
+    setFailure("");
+    try {
+      setData(await integration("takeover"));
+    } catch (e) {
+      setFailure(errorText(e));
+      await refresh();
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <div className="desktop-integration" aria-busy={busy}>
       <div className="setting-row">
@@ -145,6 +157,11 @@ export function DesktopIntegration() {
             <div className="setting-copy">
               <strong>{title}</strong>
               {description && <p>{description}</p>}
+              {queued && (
+                <Button disabled={busy} onClick={takeover}>
+                  {t("停用现有文件管理器并接管")}
+                </Button>
+              )}
             </div>
             <span className="badge" data-active={active}>
               {active && <Check size={12} aria-hidden />}

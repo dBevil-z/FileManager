@@ -25,8 +25,19 @@ type Status = {
   error?: string;
 };
 
+async function checkUpdate(setVersion: (version?: string) => void) {
+  let status: Status | undefined;
+  try {
+    status = await desktop<Status>("update_check");
+    return status;
+  } finally {
+    setVersion(status?.installed ? undefined : status?.update?.version);
+  }
+}
+
 export function StartupUpdatePrompt({ paused = false }: { paused?: boolean }) {
   const app = useApp();
+  const { setUpdateVersion } = app;
   const enabled = app.settings.checkUpdatesOnStartup;
   const check = useRef<Promise<Status | null> | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
@@ -36,14 +47,14 @@ export function StartupUpdatePrompt({ paused = false }: { paused?: boolean }) {
     if (!native || !enabled) return;
     let active = true;
     // Reuse the request when StrictMode replays the effect.
-    check.current ??= desktop<Status>("update_check").catch(() => null);
+    check.current ??= checkUpdate(setUpdateVersion).catch(() => null);
     void check.current.then((result) => {
       if (active) setStatus(result);
     });
     return () => {
       active = false;
     };
-  }, [enabled]);
+  }, [enabled, setUpdateVersion]);
   useEffect(() => {
     if (status?.update && !paused) setPresented(true);
   }, [status, paused]);
@@ -56,27 +67,17 @@ export function StartupUpdatePrompt({ paused = false }: { paused?: boolean }) {
     status.update.version === app.settings.skippedUpdateVersion
   )
     return null;
-  const dismiss = () => setDismissed(true);
   return (
-    <UpdatePanel
-      initialStatus={status}
-      onDismiss={dismiss}
-      onSkip={async (version) => {
-        await app.updateSettings({ skippedUpdateVersion: version });
-        dismiss();
-      }}
-    />
+    <UpdatePanel initialStatus={status} onDismiss={() => setDismissed(true)} />
   );
 }
 
 export function UpdatePanel({
   initialStatus,
   onDismiss,
-  onSkip,
 }: {
   initialStatus?: Status;
   onDismiss?: () => void;
-  onSkip?: (version: string) => Promise<void>;
 }) {
   const app = useApp();
   const [status, setStatus] = useState<Status>(
@@ -148,7 +149,7 @@ export function UpdatePanel({
     setChecking(true);
     setError("");
     try {
-      const result = await desktop<Status>("update_check");
+      const result = await checkUpdate(app.setUpdateVersion);
       if (mounted.current) {
         setStatus(result);
         setChecked(true);
@@ -187,6 +188,7 @@ export function UpdatePanel({
     }));
     try {
       await desktop("update_install");
+      app.setUpdateVersion(undefined);
       if (mounted.current)
         setStatus((s) => ({
           ...s,
@@ -242,12 +244,14 @@ export function UpdatePanel({
           {t(busy || status.installed ? "关闭" : "稍后提醒")}
         </Button>
       )}
-      {onSkip && status.update && !status.installed && (
+      {onDismiss && status.update && !status.installed && (
         <Button
           disabled={!!busy}
           onClick={() => {
             setSkipping(true);
-            void onSkip(status.update!.version)
+            void app
+              .updateSettings({ skippedUpdateVersion: status.update!.version })
+              .then(onDismiss)
               .catch((e) => setError(errorText(e)))
               .finally(() => setSkipping(false));
           }}

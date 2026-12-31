@@ -6,7 +6,7 @@
 
 ## 在应用中更新
 
-默认在主窗口启动后后台检查一次官方稳定版本，不阻塞浏览。离线或检查失败时不弹窗。发现新版本后，可选择“下载并安装”“稍后提醒”或“跳过此版本”。“稍后提醒”（包括关闭弹窗）会在下次启动时再次提示。“跳过此版本”仅忽略该版本的启动提醒，发布更高版本后仍会提醒。Drop Shelf 独立窗口不会检查更新。
+默认在主窗口启动后后台检查一次官方稳定版本，不阻塞浏览。离线或检查失败时不弹窗。发现新版本后，可选择“下载并安装”“稍后提醒”或“跳过此版本”。选择“稍后提醒”或关闭弹窗后，可点击左下角“设置”上方的“有新版本”再次打开弹窗，下次启动时也会提醒。跳过或安装该版本后，侧栏提示消失。Drop Shelf 独立窗口不会检查更新。
 
 从 **设置 → 关于与更新 → 软件更新** 或 **关于 FileManager → 软件更新** 可关闭“启动时检查更新”，也可点击“检查更新”手动检查，包括曾跳过的版本。不会自动下载安装或重启。下载过程中可关闭提示，稍后到软件更新面板查看进度或重启。
 
@@ -53,7 +53,7 @@ RPM 尚未发布；对应更新适配为将来打包预留，当前不宣称 RPM
 
 1. 更新 `package.json`、`src-tauri/tauri.conf.json`、两个 crate 的版本、锁文件和桌面元数据，同步更新应用内日志、两种语言的 README、原生截图和更新日志，并添加 `docs/releases/v版本.md` 中英文版本说明。
 2. 运行前端、Rust/native、发布脚本测试和格式检查；执行 `python3 scripts/release.py check-version --tag v版本` 确认版本一致。
-3. 推送源码，创建并推送稳定版本标签，例如 `git tag -a v0.3.2 -m 'FileManager 0.3.2'`、`git push origin v0.3.2`。
+3. 推送源码，创建并推送稳定版本标签，例如 `git tag -a v0.3.3 -m 'FileManager 0.3.3'`、`git push origin v0.3.3`。
 4. [发布工作流](../.github/workflows/release.yml) 先执行检查，再构建 deb/AppImage/用户安装包，生成版本绑定签名、`latest.json` 与 `SHA256SUMS`。安装包齐备后才公开 Release。
 5. 下载 Release 产物，核对签名、校验和与原生启动。运行 [Linux 工作流](../.github/workflows/linux.yml) 并启用 `verify_public_update`，或将 `FILEMANAGER_UPDATE_BASELINE` 指向旧版可执行文件后运行 `cargo test -p filemanager published_release_can_upgrade_an_isolated_user_install --locked -- --ignored --nocapture`。测试覆盖公开更新源、签名下载、隔离安装和同版本检查。
 

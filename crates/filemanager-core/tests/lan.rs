@@ -1,6 +1,6 @@
 use filemanager_core::Core;
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
+use std::{fs, process::Command, time::Duration};
 
 fn setup() -> (tempfile::TempDir, Core) {
     let t = tempfile::tempdir().unwrap();
@@ -49,8 +49,18 @@ fn browser_clients_send_receive_keep_both_and_undo_received_files() {
     assert_eq!(page.headers()["referrer-policy"], "same-origin");
     let policy = page.headers()["content-security-policy"].to_str().unwrap();
     assert!(policy.contains("frame-src 'self'"));
+    assert!(policy.contains("blob:"));
     assert!(policy.contains("frame-ancestors 'none'"));
-    assert!(page.text().unwrap().contains("局域网传输"));
+    let page_text = page.text().unwrap();
+    assert!(page_text.contains("局域网传输"));
+    assert!(page_text.contains("preview-dialog"));
+    let app = http
+        .get(format!("{base}app.js"))
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(app.contains("fetch(`/api/${endpoint}/"));
     assert_eq!(
         http.get(format!("{base}api/files"))
             .send()
@@ -73,6 +83,12 @@ fn browser_clients_send_receive_keep_both_and_undo_received_files() {
         .send()
         .unwrap();
     assert_eq!(response.text().unwrap(), "computer file");
+    let preview = http
+        .post(format!("{base}api/preview/{id}"))
+        .body(format!("token={token}"))
+        .send()
+        .unwrap();
+    assert_eq!(preview.status(), 415);
     for expected in ["手机.txt", "手机 2.txt"] {
         let r = http
             .post(format!(
@@ -97,6 +113,54 @@ fn browser_clients_send_receive_keep_both_and_undo_received_files() {
         call(&c, "lan_status", json!({"id":s["id"]}))["active"],
         false
     );
+}
+
+#[test]
+fn office_documents_can_be_previewed_as_a_jpeg_page() {
+    if Command::new("libreoffice")
+        .arg("--version")
+        .status()
+        .is_err()
+    {
+        return;
+    }
+    let (_t, c) = setup();
+    let source = c.home_dir.join("office-source.txt");
+    fs::write(&source, "LAN Office preview").unwrap();
+    let profile = c.home_dir.join("office-profile");
+    let profile_url = url::Url::from_directory_path(&profile).unwrap();
+    assert!(
+        Command::new("libreoffice")
+            .arg(format!("-env:UserInstallation={profile_url}"))
+            .args(["--headless", "--convert-to", "docx", "--outdir"])
+            .arg(c.home_dir.to_string_lossy().as_ref())
+            .arg(source.to_string_lossy().as_ref())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let office = c.home_dir.join("office-source.docx");
+    assert!(office.is_file());
+    let session = start(&c, json!([office]));
+    let (base, token) = session["url"].as_str().unwrap().split_once('#').unwrap();
+    let http = client();
+    let listing: Value = http
+        .get(format!("{}api/files", base))
+        .bearer_auth(token)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let id = listing["files"][0]["id"].as_str().unwrap();
+    let response = http
+        .post(format!("{}api/preview/{}", base, id))
+        .bearer_auth(token)
+        .send()
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "image/jpeg");
+    assert_eq!(&response.bytes().unwrap()[..2], &[0xff, 0xd8]);
+    call(&c, "lan_stop", json!({"id":session["id"]}));
 }
 
 #[test]

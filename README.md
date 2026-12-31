@@ -14,13 +14,13 @@
 
 Find a recent document, organize files side by side and save the tabs and panes in a workspace. Reopen the project to pick up where you left off.
 
-[**Download 0.3.2**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.2) · [What’s new](docs/releases/v0.3.2.md) · [Changelog](CHANGELOG.md) · [Upgrade guide](docs/releases.md)
+[**Download 0.3.3**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.3) · [What’s new](docs/releases/v0.3.3.md) · [Changelog](CHANGELOG.md) · [Upgrade guide](docs/releases.md)
 
 ![Folder tabs, breadcrumbs, illustrations and a live preview in the file browser](docs/screenshots/filemanager-main.png)
 
-<p align="center"><em>FileManager 0.3.2 main window with sample files and paths.</em></p>
+<p align="center"><em>FileManager 0.3.3 main window with sample files and paths.</em></p>
 
-[File browser](#file-browser) · [File picker](#pick-files-in-other-apps) · [LAN sharing](#share-files-on-your-lan) · [Advanced Search](#advanced-search) · [Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md)
+[File browser](#file-browser) · [File picker](#pick-files-in-other-apps) · [LAN sharing](#share-files-on-your-lan) · [Advanced Search](#advanced-search) · [Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [License](LICENSE)
 
 ## File browser
 
@@ -45,7 +45,7 @@ Choose **Use system file chooser** for a single request or **Restore previous se
 
 ## Share files on your LAN
 
-Right-click files or folders and choose **Create LAN sharing link…**. Review the plugin permissions on first use. Scan the QR code or copy the link. Links default to downloads only and expire after 30 minutes. Set a temporary password, change the expiry or allow uploads to a chosen folder. Folders download as ZIP archives. Minimize the panel to keep sharing or close the main window to stop. HTTP is unencrypted, so use a trusted LAN only. [Sharing and uploads](docs/lan-transfer.en.md)
+Right-click files or folders and choose **Create LAN sharing link…**. Review the plugin permissions on first use. Scan the QR code or copy the link. Links default to downloads only and expire after 30 minutes. Set a temporary password, change the expiry or allow uploads to a chosen folder. Folders download as ZIP archives. The browser page previews images, PDFs, text, media, and the first page of common Word, Excel, and PowerPoint documents. The desktop Task Center keeps the session visible in the background with progress, details, and a stop action. Minimize the panel to keep sharing or close the main window to stop. HTTP is unencrypted, so use a trusted LAN only. [Sharing and uploads](docs/lan-transfer.en.md)
 
 ![Browser transfer page in Chinese, with shared downloads on the left and a drop zone for uploads on the right](docs/screenshots/lan-browser.png)
 
@@ -148,8 +148,8 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.3.2_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.3.2_amd64.AppImage --appimage-extract-and-run`.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.3.3_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.3.3_amd64.AppImage --appimage-extract-and-run`.
 - Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed. Installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 - By default, update checks and downloads try GitHub first, then the third-party proxy `gh-proxy.org` if the connection fails. Choose **GitHub only** or **Proxy first** under [**Update route**](docs/releases.md#updating-in-the-app).
 
@@ -181,11 +181,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.3.2_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.3_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.3.2_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.3.2_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.3_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.3_amd64.AppImage
 ```
 
 On [GNOME](docs/file-tools.md#gnome-default-file-manager) or [KDE](docs/file-tools.md#kde-default-file-manager), select **Settings → Default file manager → Use FileManager** after installation. This sets up folders, **Show in folder**, `Win+E` and the portal file chooser for your account. Select **Restore previous settings** before uninstalling.
@@ -275,4 +275,4 @@ The **0.3 series** is still an early preview. Media codecs and desktop integrati
 
 Read [CONTRIBUTING](CONTRIBUTING.md), browse [Issues](https://github.com/dBevil-z/FileManager/issues), or propose a plugin. Visual inspiration comes from [FileOS for Mac](https://fileosmac.com/); Linux implementation and the extension architecture live in this repository.
 
-A project license has not yet been selected. No MIT/Apache/GPL license is currently declared for this repository; dependencies retain their respective licenses.
+FileManager source code is licensed under the [MIT License](LICENSE). Third-party dependencies retain their respective licenses.
