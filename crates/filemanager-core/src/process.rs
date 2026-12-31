@@ -11,10 +11,11 @@ use std::{
 pub const GRAPHICS_MARKER: &str = "FILEMANAGER_WEBKIT_OVERRIDE";
 pub const DMABUF: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
 pub const RUNTIME_MARKER: &str = "FILEMANAGER_RUNTIME_DEFAULTS";
-pub const RUNTIME_DEFAULTS: [(&str, &str); 3] = [
+pub const RUNTIME_DEFAULTS: [(&str, &str); 4] = [
     ("WEBKIT_SKIA_GPU_PAINTING_THREADS", "1"),
     ("TOKIO_WORKER_THREADS", "4"),
     ("JSC_useJIT", "false"),
+    ("GTK_USE_PORTAL", "0"),
 ];
 const TERMINAL_APPS: &[&str] = &[
     "konsole",

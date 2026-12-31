@@ -136,13 +136,14 @@ fn configure_process() {
     #[cfg(target_os = "linux")]
     {
         use filemanager_core::process;
-        // Bound both async pools and skip the WebKit JIT code cache. Respect launcher overrides.
+        // Keep FileManager's own GTK chooser local to avoid routing its file input back
+        // through the FileManager portal. External apps still get the desktop portal.
         let mut managed = Vec::new();
         for key in process::runtime_overrides() {
             unsafe { std::env::remove_var(key) };
         }
         for (key, value) in process::RUNTIME_DEFAULTS {
-            if std::env::var_os(key).is_none() {
+            if key == "GTK_USE_PORTAL" || std::env::var_os(key).is_none() {
                 unsafe { std::env::set_var(key, value) };
                 managed.push(key);
             }
@@ -304,6 +305,8 @@ mod process_tests {
             assert!(keys.contains(&"TOKIO_WORKER_THREADS"));
             assert!(!keys.contains(&"JSC_useJIT"));
             assert_eq!(std::env::var("JSC_useJIT").unwrap(), "true");
+            assert!(keys.contains(&"GTK_USE_PORTAL"));
+            assert_eq!(std::env::var("GTK_USE_PORTAL").unwrap(), "0");
             println!("graphics-threads={}", std::env::var(KEY).unwrap());
             return;
         }
