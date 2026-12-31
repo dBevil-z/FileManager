@@ -73,7 +73,7 @@ export function CatalogBackup() {
     <>
       <p className="muted">
         {t(
-          "备份工作空间、收藏目录、书签集合、书签和智能文件夹；保存文件引用，实际文件需另行备份。",
+          "备份工作空间、收藏目录、书签集合、书签、智能文件夹和文件标签；保存文件引用，实际文件需另行备份。",
         )}
       </p>
       <p className="muted">
@@ -129,6 +129,17 @@ export function CatalogBackup() {
                 </small>
               </div>
             ))}
+            <div className="workflow-row">
+              <span>{t("文件标签")}</span>
+              <small>
+                {t(
+                  "新增 {0} 项 · 跳过 {1} 项",
+                  preview.added.fileTags,
+                  Object.keys(incoming.fileTags).length -
+                    preview.added.fileTags,
+                )}
+              </small>
+            </div>
           </div>
           <p className="muted">
             {t(

@@ -14,6 +14,10 @@ import {
 } from "lucide-react";
 import { useApp } from "../context";
 import { request, errorText } from "../api";
+import {
+  applyFileTagChanges,
+  type FileTagChange,
+} from "../lib/file-tags";
 import { useAsync } from "../hooks/useAsync";
 import { useViewState } from "../hooks/useViewState";
 import { getLocale, t } from "../i18n";
@@ -453,6 +457,21 @@ export function TrashPage() {
         };
       });
       const failed = details.filter((d) => d.result.error).length;
+      const tagChanges = details.flatMap(({ row, result }): FileTagChange[] => {
+        if (result.error) return [];
+        if (action === "delete") {
+          return [{ from: row.item.original, remove: true }];
+        }
+        return typeof result.path === "string"
+          ? [{ from: row.item.original, to: result.path }]
+          : [];
+      });
+      if (tagChanges.length) {
+        await app.updateCatalog((catalog) => ({
+          ...catalog,
+          fileTags: applyFileTagChanges(catalog.fileTags, tagChanges),
+        }));
+      }
       const retained = details.filter(
         (d) => d.result.trash_copy_retained,
       ).length;

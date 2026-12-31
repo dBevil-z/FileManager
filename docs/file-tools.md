@@ -34,9 +34,9 @@ The manifest directory is the scope. Linux openat2 enforces beneath-root resolut
 
 ## Import and export themes
 
-In **Settings → Appearance**, select **Import theme package**. Review both light and dark previews, then choose **Import and apply**. Cancellation leaves settings unchanged. Custom themes persist across restarts and can be selected or deleted like other skins. **Export current theme** asks for a destination folder and saves a JSON package including current accent and folder-color overrides; an existing filename is not overwritten. Exports can be undone from operation history.
+In **Settings → Appearance**, select **Import theme package**. Review both light and dark previews, then choose **Import and apply**. Cancellation leaves settings unchanged. Select one of the built-in low-saturation backgrounds or choose a local PNG, JPEG or WebP image. Custom themes persist across restarts and can be selected or deleted like other skins. **Export current theme** asks for a destination folder and saves a JSON package including current accent, folder-color and optional background settings; an existing filename is not overwritten. Exports can be undone from operation history.
 
-Packages are JSON objects containing exactly `schema_version: 1`, `name`, `accent`, `folder`, `dark` and `light`. Colors use `#RRGGBB`; the two surface arrays each contain five colors. Packages must preserve text contrast, contain no CSS/scripts or unknown fields, and be at most 16 KiB. Up to 12 custom themes are supported. Export a built-in theme to obtain a valid starting template.
+Packages are JSON objects using schema v1 or v2. They contain `name`, `accent`, `folder`, `dark` and `light`, with an optional background descriptor in v2. Colors use `#RRGGBB`; the two surface arrays each contain five colors. Packages must preserve text contrast, contain no CSS/scripts or unknown fields, and be at most 768 KiB. Background images are limited to 512 KiB and are validated before saving. Up to 12 custom themes are supported. Export a built-in theme to obtain a valid starting template.
 
 ## Directory pagination
 
@@ -99,7 +99,7 @@ Creation refreshes the directory and selects the new entry. Existing files and s
 
 ## Work data backup and migration
 
-Use **Settings → Work data backup** to export or import a JSON backup, limited to 1 MiB and 2000 entries per section. It includes workspaces and layouts, favourite folders, bookmark collections, bookmarks and smart folders. It stores references; back up actual files separately. Remote connections, credentials, app settings and browsing history are excluded. Backups contain local paths and bookmark URLs, so store them carefully.
+Use **Settings → Work data backup** to export or import a JSON backup, limited to 1 MiB, 2000 entries per regular section and 20000 file-tag paths. It includes workspaces and layouts, favourite folders, bookmark collections, bookmarks, smart folders and file tags. It stores references; back up actual files separately. Remote connections, credentials, app settings and browsing history are excluded. Backups contain local paths and bookmark URLs, so store them carefully.
 
 Imports validate the format, version, fields, URL protocols and counts, then preview additions and skipped entries. Nothing is saved until **Merge work data** is selected. Existing records are retained with these duplicate rules:
 

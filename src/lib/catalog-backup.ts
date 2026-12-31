@@ -1,4 +1,9 @@
 import { webAddress } from "./web-address";
+import {
+  MAX_FILE_TAGS,
+  MAX_FILE_TAG_LENGTH,
+  normalizeFileTags,
+} from "./file-tags";
 import type {
   Bookmark,
   Catalog,
@@ -15,7 +20,9 @@ export const backupSections = [
   ["bookmarks", "书签"],
   ["searches", "智能文件夹"],
 ] as const;
-export type BackupData = Pick<Catalog, (typeof backupSections)[number][0]>;
+export type BackupData = Pick<Catalog, (typeof backupSections)[number][0]> & {
+  fileTags: Catalog["fileTags"];
+};
 const maxBytes = 1024 * 1024;
 type Row = Record<string, unknown>;
 function check(valid: unknown): asserts valid {
@@ -40,6 +47,25 @@ const optional = (value: unknown, valid: (value: unknown) => boolean) =>
   value === undefined || valid(value);
 const color = (value: unknown) =>
   string(value, 7) && /^#[\da-f]{6}$/i.test(value);
+function fileTags(value: unknown): Catalog["fileTags"] {
+  check(value && typeof value === "object" && !Array.isArray(value));
+  const result: Catalog["fileTags"] = {};
+  const rows = value as Record<string, unknown>;
+  check(Object.keys(rows).length <= 20000);
+  for (const [pathKey, tags] of Object.entries(rows)) {
+    check(
+      path(pathKey) &&
+        Array.isArray(tags) &&
+        tags.length <= MAX_FILE_TAGS &&
+        tags.every(
+          (tag) => string(tag, MAX_FILE_TAG_LENGTH) && tag.trim().length > 0,
+        ),
+    );
+    const clean = normalizeFileTags(tags as string[]);
+    if (clean.length) result[pathKey] = clean;
+  }
+  return result;
+}
 function url(value: unknown) {
   return string(value) && !!webAddress(value);
 }
@@ -185,11 +211,14 @@ export function parseBackup(text: string): BackupData {
     throw new Error("备份不是有效的 JSON");
   }
   const root = object(parsed, ["format", "schema_version", "data"]);
-  check(root.format === "filemanager-catalog" && root.schema_version === 1);
-  const data = object(
-    root.data,
-    backupSections.map(([key]) => key),
+  check(
+    root.format === "filemanager-catalog" &&
+      (root.schema_version === 1 || root.schema_version === 2),
   );
+  const data = object(root.data, [
+    ...backupSections.map(([key]) => key),
+    "fileTags",
+  ]);
   rows(data.workspaces, workspace);
   rows(data.bookmarks, bookmark);
   rows(data.collections, (value) => {
@@ -201,15 +230,20 @@ export function parseBackup(text: string): BackupData {
     check(name(v.name) && path(v.path));
   });
   rows(data.searches, search);
-  return data as unknown as BackupData;
+  const tags = root.schema_version === 2 ? fileTags(data.fileTags) : {};
+  return {
+    ...(data as unknown as Omit<BackupData, "fileTags">),
+    fileTags: tags,
+  };
 }
 export function exportBackup(catalog: Catalog): string {
   const data = Object.fromEntries(
     backupSections.map(([key]) => [key, catalog[key]]),
   );
+  Object.assign(data, { fileTags: catalog.fileTags });
   const text =
     JSON.stringify(
-      { format: "filemanager-catalog", schema_version: 1, data },
+      { format: "filemanager-catalog", schema_version: 2, data },
       null,
       2,
     ) + "\n";
@@ -296,6 +330,14 @@ export function mergeBackup(catalog: Catalog, data: BackupData) {
     data.favourites,
     (row) => row.path,
   );
+  const fileTags: Catalog["fileTags"] = { ...catalog.fileTags };
+  let fileTagsAdded = 0;
+  for (const [pathKey, tags] of Object.entries(data.fileTags)) {
+    const before = fileTags[pathKey] || [];
+    const merged = normalizeFileTags([...before, ...tags]);
+    if (merged.length > before.length) fileTagsAdded++;
+    if (merged.length) fileTags[pathKey] = merged;
+  }
   return {
     catalog: {
       ...catalog,
@@ -304,6 +346,7 @@ export function mergeBackup(catalog: Catalog, data: BackupData) {
       workspaces: workspaces.items,
       searches: searches.items,
       favourites: favourites.items,
+      fileTags,
     },
     added: {
       collections: collections.added,
@@ -311,6 +354,7 @@ export function mergeBackup(catalog: Catalog, data: BackupData) {
       workspaces: workspaces.added,
       searches: searches.added,
       favourites: favourites.added,
+      fileTags: fileTagsAdded,
     },
   };
 }

@@ -1,7 +1,17 @@
-import { contrast, type Skin } from "./themes";
+import { builtinBackgrounds, contrast, type Skin } from "./themes";
+import { isThemeBackground } from "./theme-background";
 
 export const MAX_CUSTOM_SKINS = 12;
-const fields = ["schema_version", "name", "accent", "folder", "dark", "light"];
+const MAX_THEME_BYTES = 768 * 1024;
+const fields = [
+  "schema_version",
+  "name",
+  "accent",
+  "folder",
+  "dark",
+  "light",
+  "background",
+];
 const color = (v: unknown): v is string =>
   typeof v === "string" && /^#[\da-f]{6}$/i.test(v);
 
@@ -9,8 +19,8 @@ export function parseTheme(
   text: string,
   id = `custom-${crypto.randomUUID()}`,
 ): Skin {
-  if (new TextEncoder().encode(text).length > 16 * 1024)
-    throw new Error("主题包最多 16 KiB");
+  if (new TextEncoder().encode(text).length > MAX_THEME_BYTES)
+    throw new Error("主题包最多 768 KiB");
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -22,7 +32,7 @@ export function parseTheme(
   const v = value as Record<string, unknown>;
   if (
     Object.keys(v).some((key) => !fields.includes(key)) ||
-    v.schema_version !== 1 ||
+    ![1, 2].includes(v.schema_version as number) ||
     typeof v.name !== "string" ||
     !v.name.trim() ||
     v.name.length > 64 ||
@@ -44,6 +54,17 @@ export function parseTheme(
     )
       throw new Error("主题背景与文字对比度不足");
   }
+  let background = undefined;
+  if (v.background !== undefined) {
+    if (v.schema_version !== 2 || !isThemeBackground(v.background))
+      throw new Error("主题背景字段无效");
+    if (
+      v.background.kind === "builtin" &&
+      !Object.hasOwn(builtinBackgrounds, v.background.id)
+    )
+      throw new Error("主题背景字段无效");
+    background = v.background;
+  }
   return {
     id,
     name: v.name.trim(),
@@ -52,6 +73,7 @@ export function parseTheme(
     folder: v.folder,
     dark: [...(v.dark as string[])],
     light: [...(v.light as string[])],
+    ...(background ? { background } : {}),
   };
 }
 
@@ -59,12 +81,13 @@ export function exportTheme(skin: Skin): string {
   return (
     JSON.stringify(
       {
-        schema_version: 1,
+        schema_version: skin.background ? 2 : 1,
         name: skin.name,
         accent: skin.accent,
         folder: skin.folder,
         dark: skin.dark,
         light: skin.light,
+        ...(skin.background ? { background: skin.background } : {}),
       },
       null,
       2,

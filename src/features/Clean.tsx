@@ -33,6 +33,7 @@ import { useAsync } from "../hooks/useAsync";
 import { useTask } from "../hooks/useTask";
 import { useViewState } from "../hooks/useViewState";
 import { viewKey } from "../lib/view-memory";
+import { applyFileTagChanges } from "../lib/file-tags";
 import {
   basename,
   displayPath,
@@ -255,6 +256,12 @@ export function Clean({
     setPending(true);
     try {
       const result = await request<UndoResult>("undo", { id: receipt.id });
+      if (result.completed?.length) {
+        await app.updateCatalog((catalog) => ({
+          ...catalog,
+          fileTags: applyFileTagChanges(catalog.fileTags, result.completed!),
+        }));
+      }
       refreshAll();
       if (!result.conflicts.length) setReceipt(null);
       app.notify(undoMessage(result), !!result.conflicts.length);

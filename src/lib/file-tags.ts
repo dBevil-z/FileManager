@@ -20,24 +20,44 @@ export function tagsForPath(catalog: Catalog, path: string) {
   return normalizeFileTags(catalog.fileTags[path] || []);
 }
 
+export type FileTagChange = {
+  from: string;
+  to?: string;
+  remove?: boolean;
+};
+
+/** Apply path changes in order so a later move sees the previous result. */
+export function applyFileTagChanges(
+  fileTags: Catalog["fileTags"],
+  changes: FileTagChange[],
+) {
+  const next = { ...fileTags };
+  for (const change of changes) {
+    const from = change.from;
+    if (!from) continue;
+    if (!change.remove && change.to === from) continue;
+    const prefix = from.endsWith("/") ? from : `${from}/`;
+    for (const [path, tags] of Object.entries(next)) {
+      if (path !== from && !path.startsWith(prefix)) continue;
+      if (change.remove || !change.to) {
+        delete next[path];
+        continue;
+      }
+      const suffix = path === from ? "" : path.slice(from.length);
+      const target = `${change.to}${suffix}`;
+      next[target] = normalizeFileTags([...(next[target] || []), ...tags]);
+      if (target !== path) delete next[path];
+    }
+  }
+  return next;
+}
+
 /** Remap exact files and all descendants when a file or folder changes path. */
 export function remapFileTags(
   fileTags: Catalog["fileTags"],
   mappings: { from: string; to: string }[],
 ) {
-  const next = { ...fileTags };
-  for (const { from, to } of mappings) {
-    if (!from || !to || from === to) continue;
-    const prefix = from.endsWith("/") ? from : `${from}/`;
-    for (const [path, tags] of Object.entries(fileTags)) {
-      if (path !== from && !path.startsWith(prefix)) continue;
-      const suffix = path === from ? "" : path.slice(from.length);
-      const target = `${to}${suffix}`;
-      next[target] = [...tags];
-      delete next[path];
-    }
-  }
-  return next;
+  return applyFileTagChanges(fileTags, mappings);
 }
 
 export function pruneFileTags(fileTags: Catalog["fileTags"]) {

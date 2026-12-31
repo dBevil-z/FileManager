@@ -556,7 +556,7 @@ fn process(
             fs::remove_file(&source).map_err(err)?;
         }
         finish(batch)?;
-        return Ok(json!({}));
+        return Ok(json!({"deleted_path":row.item.original}));
     }
     let original = paths::decode(core, &row.item.original)?;
     let parent = match destination {
@@ -707,6 +707,7 @@ pub fn empty(core: &Core, args: &Value) -> Result<Value> {
         .collect();
     let mut count = 0;
     let mut errors = Vec::new();
+    let mut removed = Vec::new();
     for (bin, file, token) in items {
         match process(
             core,
@@ -717,11 +718,16 @@ pub fn empty(core: &Core, args: &Value) -> Result<Value> {
             Action::Delete,
             None,
         ) {
-            Ok(_) => count += 1,
+            Ok(result) => {
+                count += 1;
+                if let Some(path) = result.get("deleted_path").and_then(Value::as_str) {
+                    removed.push(path.to_owned());
+                }
+            }
             Err(e) => errors.push(e),
         }
     }
-    Ok(json!({"count":count,"errors":errors}))
+    Ok(json!({"count":count,"errors":errors,"removed":removed}))
 }
 
 #[cfg(test)]

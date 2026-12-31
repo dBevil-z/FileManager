@@ -1,5 +1,5 @@
 import { getLocale, languageOptions as languages, t } from "../i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Check,
   ArrowDown,
@@ -44,8 +44,9 @@ import {
   Select,
   Toggle,
 } from "../components/ui";
-import { skins } from "../lib/themes";
+import { builtinBackgrounds, skins } from "../lib/themes";
 import { customSkins } from "../lib/theme-packages";
+import { readThemeImage } from "../lib/theme-background";
 import { ThemePackages } from "./ThemePackages";
 import { CatalogBackup } from "./CatalogBackup";
 import { project, repository } from "../lib/project";
@@ -142,6 +143,8 @@ export function SettingsPage() {
   const themes = [...skins, ...customSkins(s.customSkins)];
   const current = themes.find((theme) => theme.id === s.skin) || skins[1];
   const [clearing, setClearing] = useState(false);
+  const backgroundInput = useRef<HTMLInputElement>(null);
+  const [backgroundBusy, setBackgroundBusy] = useState(false);
   const shortcuts = Object.entries(shortcutLabels).map(([id, label]) => ({
     id,
     label: t(label),
@@ -182,7 +185,14 @@ export function SettingsPage() {
                   ) {
                     const { skin, theme, accent, folderColor, folderStyle } =
                       defaultSettings;
-                    update({ skin, theme, accent, folderColor, folderStyle });
+                    update({
+                      skin,
+                      theme,
+                      accent,
+                      folderColor,
+                      folderStyle,
+                      themeBackground: null,
+                    });
                   }
                 }}
               >
@@ -279,12 +289,21 @@ export function SettingsPage() {
                           skin: skin.id,
                           accent: skin.accent,
                           folderColor: skin.folder,
+                          themeBackground: skin.background,
                         })
                       }
                     >
                       <span
                         className="skin-sample"
-                        style={{ background: skin.dark[0], color: skin.accent }}
+                        style={{
+                          background: skin.dark[0],
+                          backgroundImage:
+                            skin.background?.kind === "builtin"
+                              ? `linear-gradient(#0002, #0002), url("${builtinBackgrounds[skin.background.id]?.dark}")`
+                              : undefined,
+                          backgroundSize: "cover",
+                          color: skin.accent,
+                        }}
                       >
                         <i style={{ background: skin.dark[1] }} />
                         <span style={{ background: skin.dark[2] }} />
@@ -302,6 +321,45 @@ export function SettingsPage() {
                       {s.skin === skin.id && <Check size={13} />}
                     </button>
                   ))}
+                </div>
+                <div className="theme-background-actions">
+                  <input
+                    ref={backgroundInput}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    hidden
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file) return;
+                      setBackgroundBusy(true);
+                      void readThemeImage(file)
+                        .then((themeBackground) =>
+                          app.updateSettings({ themeBackground }),
+                        )
+                        .catch((error) => app.notify(errorText(error), true))
+                        .finally(() => setBackgroundBusy(false));
+                    }}
+                  />
+                  <Button
+                    disabled={backgroundBusy}
+                    onClick={() => backgroundInput.current?.click()}
+                  >
+                    {t("选择背景图片")}
+                  </Button>
+                  <Button
+                    disabled={backgroundBusy || s.themeBackground === null}
+                    onClick={() => update({ themeBackground: null })}
+                  >
+                    {t("清除背景图片")}
+                  </Button>
+                  <small className="muted">
+                    {s.themeBackground?.kind === "image"
+                      ? t("正在使用自定义背景图片")
+                      : s.themeBackground?.kind === "builtin"
+                        ? t("正在使用内置背景图片")
+                        : t("可选低饱和背景图片，图片只显示在应用底层")}
+                  </small>
                 </div>
                 <ThemePackages
                   data-keywords={[

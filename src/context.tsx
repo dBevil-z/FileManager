@@ -79,6 +79,7 @@ export type AppContextValue = {
     paths: string[],
     destination?: string,
   ) => Promise<OperationResult | null>;
+  trackTagJob: (id: string) => void;
   saveText: (text: string) => Promise<void>;
 };
 export const AppContext = createContext<AppContextValue | null>(null);

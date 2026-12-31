@@ -86,6 +86,16 @@
   display: block;
   overflow: hidden;
 }
+.theme-background-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 18px 18px;
+}
+.theme-background-actions small {
+  flex: 1 1 100%;
+}
 .skin-sample > i {
   position: absolute;
   inset: 0 71% 0 0;

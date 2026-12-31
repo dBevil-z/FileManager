@@ -16,6 +16,7 @@ type Draft = Pick<
   | "skin"
   | "accent"
   | "folderColor"
+  | "themeBackground"
   | "terminal"
   | "editor"
   | "showTray"
@@ -78,6 +79,7 @@ export function Onboarding({
     skin: app.settings.skin,
     accent: app.settings.accent,
     folderColor: app.settings.folderColor,
+    themeBackground: app.settings.themeBackground,
     terminal: app.settings.terminal,
     editor: app.settings.editor,
     showTray: app.settings.showTray,
@@ -99,7 +101,13 @@ export function Onboarding({
             : "light"
           : draft.theme;
       document.documentElement.dataset.theme = mode;
-      applySkin(draft.skin, mode, draft.accent, app.settings.customSkins);
+      applySkin(
+        draft.skin,
+        mode,
+        draft.accent,
+        app.settings.customSkins,
+        draft.themeBackground,
+      );
     };
     applyPreview();
     if (draft.theme === "system")
@@ -119,15 +127,18 @@ export function Onboarding({
         originalMode,
         app.settings.accent,
         app.settings.customSkins,
+        app.settings.themeBackground,
       );
     };
   }, [
     app.settings.accent,
     app.settings.customSkins,
     app.settings.skin,
+    app.settings.themeBackground,
     app.settings.theme,
     draft.accent,
     draft.skin,
+    draft.themeBackground,
     draft.theme,
   ]);
   useEffect(() => {

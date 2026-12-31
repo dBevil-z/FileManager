@@ -22,7 +22,7 @@ describe("theme packages", () => {
   });
   it("rejects unknown fields, versions, CSS values, excessive size and unreadable surfaces", () => {
     for (const value of [
-      { ...pack(), schema_version: 2 },
+      { ...pack(), schema_version: 3 },
       { ...pack(), css: "body{}" },
       { ...pack(), accent: "url(https://example.com)" },
       { ...pack(), dark: ["#ffffff", ...skins[2].dark.slice(1)] },
@@ -30,7 +30,7 @@ describe("theme packages", () => {
       { ...pack(), name: "\u0000test" },
     ])
       expect(() => parseTheme(JSON.stringify(value))).toThrow();
-    expect(() => parseTheme(" ".repeat(16 * 1024 + 1))).toThrow();
+    expect(() => parseTheme(" ".repeat(768 * 1024 + 1))).toThrow();
   });
   it("validates themes restored from storage and excludes built-in ids and duplicates", () => {
     const valid = parseTheme(JSON.stringify(pack()), "custom-test");
@@ -44,5 +44,23 @@ describe("theme packages", () => {
     ).toEqual([valid]);
     expect(customSkins({})).toEqual([]);
     expect(customSkins(null)).toEqual([]);
+  });
+  it("roundtrips a built-in background without accepting unknown assets", () => {
+    const value = {
+      ...pack(),
+      schema_version: 2,
+      background: { kind: "builtin", id: "mist" },
+    };
+    expect(parseTheme(JSON.stringify(value)).background).toEqual(
+      value.background,
+    );
+    expect(() =>
+      parseTheme(
+        JSON.stringify({
+          ...value,
+          background: { kind: "builtin", id: "missing" },
+        }),
+      ),
+    ).toThrow();
   });
 });

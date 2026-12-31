@@ -1,8 +1,29 @@
 .app-shell {
   height: 100%;
   display: flex;
+  position: relative;
   background: var(--bg);
   isolation: isolate;
+}
+.app-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(
+      var(--theme-image-wash, transparent),
+      var(--theme-image-wash, transparent)
+    ),
+    var(--theme-image);
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  opacity: var(--theme-image-opacity, 0);
+}
+.app-shell > * {
+  position: relative;
 }
 .main-shell {
   display: flex;
@@ -203,7 +224,9 @@
   background: var(--selected);
 }
 @media (max-width: 1080px) {
-  .window-drag-space { flex-basis: 34px; }
+  .window-drag-space {
+    flex-basis: 34px;
+  }
   .folder-toolbar {
     gap: 1px;
   }

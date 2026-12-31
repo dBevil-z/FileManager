@@ -5,6 +5,7 @@ export type UndoResult = {
   conflicts: string[];
   count?: number;
   message?: string;
+  completed?: { from: string; to: string }[];
 };
 export function undoMessage({ conflicts, count, message }: UndoResult) {
   if (conflicts.length) return conflicts.map((error) => t(error)).join(" · ");

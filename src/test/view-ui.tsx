@@ -65,6 +65,7 @@ export function appContext(
     open: vi.fn(),
     peek: vi.fn(),
     operate: vi.fn(async () => null),
+    trackTagJob: vi.fn(),
     saveText: vi.fn(async () => {}),
     ...overrides,
   };

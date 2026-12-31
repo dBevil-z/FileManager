@@ -1,5 +1,5 @@
 import { shortcutDefaults } from "../lib/shortcuts";
-import { remapFileTags } from "../lib/file-tags";
+import { applyFileTagChanges, remapFileTags } from "../lib/file-tags";
 import "../styles/file-actions-menu.css";
 import { addFavourites, removeFavourites } from "../lib/favourites";
 import { useViewState } from "../hooks/useViewState";
@@ -835,6 +835,12 @@ export function FileBrowser({
   async function undo() {
     try {
       const result = await request<UndoResult>("undo");
+      if (result.completed?.length) {
+        await app.updateCatalog((catalog) => ({
+          ...catalog,
+          fileTags: applyFileTagChanges(catalog.fileTags, result.completed!),
+        }));
+      }
       app.refreshAll();
       app.notify(undoMessage(result), result.conflicts.length > 0);
     } catch (e) {
@@ -2527,23 +2533,15 @@ function BatchRename({
             onClick={async () => {
               setBusy(true);
               try {
-                await request("rename_apply", { items: rows });
+                const result = await request<{
+                  completed?: { from: string; to: string }[];
+                }>("rename_apply", { items: rows });
+                const completed = Array.isArray(result.completed)
+                  ? result.completed
+                  : [];
                 await app.updateCatalog((catalog) => ({
                   ...catalog,
-                  fileTags: remapFileTags(
-                    catalog.fileTags,
-                    rows.map((item) => {
-                      const parent =
-                        item.path.slice(0, item.path.lastIndexOf("/")) || "/";
-                      return {
-                        from: item.path,
-                        to:
-                          parent === "/"
-                            ? `/${item.name}`
-                            : `${parent}/${item.name}`,
-                      };
-                    }),
-                  ),
+                  fileTags: remapFileTags(catalog.fileTags, completed),
                 }));
                 app.refreshAll();
                 close();
@@ -3070,10 +3068,11 @@ function TidyReview({ plan, close }: { plan: TidyPlan; close: () => void }) {
             onClick={async () => {
               setBusy(true);
               try {
-                await request("job_start", {
+                const started = await request<{ id: string }>("job_start", {
                   op: "tidy_apply",
                   args: { plan: { ...plan, items } },
                 });
+                app.trackTagJob(started.id);
                 close();
               } catch (e) {
                 app.notify(String(e), true);

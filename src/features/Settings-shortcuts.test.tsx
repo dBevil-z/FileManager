@@ -383,7 +383,14 @@ it("limits resets to their group and requires confirmation for history and previ
   await click(button(ui.container, "恢复默认外观"));
   expect(
     Object.keys(vi.mocked(app.updateSettings).mock.calls.at(-1)![0]).sort(),
-  ).toEqual(["accent", "folderColor", "folderStyle", "skin", "theme"]);
+  ).toEqual([
+    "accent",
+    "folderColor",
+    "folderStyle",
+    "skin",
+    "theme",
+    "themeBackground",
+  ]);
   await click(button(ui.container, "浏览与恢复"));
   await click(button(ui.container, "清空访问记录"));
   expect(app.clearVisits).toHaveBeenCalledTimes(1);

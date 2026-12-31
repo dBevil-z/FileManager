@@ -4,13 +4,14 @@ import { useApp } from "../context";
 import { request, errorText } from "../api";
 import { t } from "../i18n";
 import { Button, Modal } from "../components/ui";
-import { skins, type Skin } from "../lib/themes";
+import { builtinBackgrounds, skins, type Skin } from "../lib/themes";
 import {
   customSkins,
   exportTheme,
   MAX_CUSTOM_SKINS,
   parseTheme,
 } from "../lib/theme-packages";
+import { validateThemeBackground } from "../lib/theme-background";
 
 export function ThemePackages() {
   const app = useApp();
@@ -25,7 +26,9 @@ export function ThemePackages() {
       const [path] = await app.pickFiles({ multiple: false, filesOnly: true });
       if (!path) return;
       const result = await request<{ text: string }>("read_text", { path });
-      setPreview(parseTheme(result.text));
+      const skin = parseTheme(result.text);
+      if (skin.background) await validateThemeBackground(skin.background);
+      setPreview(skin);
     } catch (e) {
       app.notify(t(errorText(e)), true);
     } finally {
@@ -41,6 +44,7 @@ export function ThemePackages() {
         skin: preview.id,
         accent: preview.accent,
         folderColor: preview.folder,
+        themeBackground: preview.background ?? null,
       });
       setPreview(null);
       app.notify(t("主题已导入"));
@@ -67,6 +71,10 @@ export function ThemePackages() {
         name,
         text: exportTheme({
           ...active,
+          background:
+            app.settings.themeBackground === null
+              ? undefined
+              : (app.settings.themeBackground ?? active.background),
           accent: /^#[\da-f]{6}$/i.test(app.settings.accent)
             ? app.settings.accent
             : active.accent,
@@ -107,6 +115,7 @@ export function ThemePackages() {
                   skin: skins[1].id,
                   accent: skins[1].accent,
                   folderColor: skins[1].folder,
+                  themeBackground: skins[1].background ?? null,
                 });
               } catch (e) {
                 app.notify(errorText(e), true);
@@ -120,7 +129,7 @@ export function ThemePackages() {
         )}
       </div>
       <p className="muted">
-        {t("支持 JSON 颜色主题包，最多 16 KiB、12 个自定义主题。")}
+        {t("支持 JSON 颜色与图片主题包，最多 768 KiB、12 个自定义主题。")}
       </p>
       {preview && (
         <Modal
@@ -152,6 +161,13 @@ export function ThemePackages() {
                 key={mode}
                 style={{
                   background: preview[mode][0],
+                  backgroundImage:
+                    preview.background?.kind === "image"
+                      ? `linear-gradient(#ffffff22, #ffffff22), url("${preview.background.dataUrl}")`
+                      : preview.background?.kind === "builtin"
+                        ? `linear-gradient(#ffffff22, #ffffff22), url("${builtinBackgrounds[preview.background.id]?.[mode]}")`
+                        : undefined,
+                  backgroundSize: "cover",
                   color: mode === "dark" ? "#ededf0" : "#26262d",
                   borderRadius: 12,
                   padding: 20,

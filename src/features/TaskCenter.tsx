@@ -23,6 +23,7 @@ import { useApp, type AppContextValue } from "../context";
 import { useAsync } from "../hooks/useAsync";
 import { errorText, request } from "../api";
 import { getLocale, t } from "../i18n";
+import { applyFileTagChanges } from "../lib/file-tags";
 import {
   formatBytes,
   shortDate,
@@ -678,6 +679,12 @@ export async function undoOperation(app: AppContextValue, item: HistoryItem) {
       }
     }
     const result = await request<UndoResult>("undo", { id: item.id });
+    if (result.completed?.length) {
+      await app.updateCatalog((catalog) => ({
+        ...catalog,
+        fileTags: applyFileTagChanges(catalog.fileTags, result.completed!),
+      }));
+    }
     app.refreshAll();
     app.notify(undoMessage(result), result.conflicts.length > 0);
   } catch (error) {

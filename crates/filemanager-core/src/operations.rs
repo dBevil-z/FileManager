@@ -487,6 +487,9 @@ pub(crate) fn operate_checked(
             rename_noreplace(&staging, &target).map_err(err)?;
         }
         completed.push(json!({"from":paths::encode(&source),"to":paths::encode(&target)}));
+        crate::jobs::partial_result(
+            &json!({"id":journal.id,"completed":completed.clone(),"count":completed.len()}),
+        );
     }
     journal.finish(steps)?;
     Ok(
@@ -654,6 +657,7 @@ pub fn rename_apply(core: &Core, args: &Value) -> Result<Value> {
     }
     let journal = Journal::begin(core, "批量重命名")?;
     let mut steps = Vec::new();
+    let mut completed = Vec::new();
     for (source, _, stage) in &plan {
         steps.push(UndoStep::Move {
             from: paths::encode(stage),
@@ -671,9 +675,10 @@ pub fn rename_apply(core: &Core, args: &Value) -> Result<Value> {
         }
         journal.record(&steps)?;
         rename_noreplace(stage, target).map_err(err)?;
+        completed.push(json!({"from":paths::encode(&plan[i].0),"to":paths::encode(target)}));
     }
     journal.finish(steps)?;
-    Ok(json!({"id":journal.id,"count":plan.len()}))
+    Ok(json!({"id":journal.id,"completed":completed,"count":completed.len()}))
 }
 
 pub fn write_text(core: &Core, args: &Value) -> Result<Value> {
@@ -986,10 +991,16 @@ pub fn undo(core: &Core, args: &Value) -> Result<Value> {
     }
     let mut remaining = Vec::new();
     let mut conflicts = Vec::new();
+    let mut completed = Vec::new();
     let mut count = 0;
     for step in steps.iter().rev() {
         match apply_undo(core, step) {
-            Ok(()) => count += 1,
+            Ok(()) => {
+                count += 1;
+                if let Some((from, to)) = undo_mapping(step) {
+                    completed.push(json!({"from":from,"to":to}));
+                }
+            }
             Err(e) => {
                 conflicts.push(e);
                 remaining.push(step.clone());
@@ -1010,7 +1021,19 @@ pub fn undo(core: &Core, args: &Value) -> Result<Value> {
         ],
     )
     .map_err(err)?;
-    Ok(json!({"id":id,"label":label,"count":count,"conflicts":conflicts}))
+    Ok(json!({"id":id,"label":label,"count":count,"conflicts":conflicts,"completed":completed}))
+}
+
+fn undo_mapping(step: &UndoStep) -> Option<(String, String)> {
+    match step {
+        UndoStep::Move { from, to, .. } => Some((from.clone(), to.clone())),
+        // Trash keeps catalog tags at the original path for a later restore.
+        UndoStep::Trash { .. } => None,
+        UndoStep::CrossVolumeMove { item, target, .. } => {
+            Some((target.clone(), item.original.clone()))
+        }
+        _ => None,
+    }
 }
 
 /// Stage the whole rename set before restoring names. This also resumes an
@@ -1056,7 +1079,7 @@ fn undo_rename_batch(
         core.connection()?
             .execute("UPDATE journal SET status='partial' WHERE id=?1", [id])
             .map_err(err)?;
-        return Ok(json!({"id":id,"label":label,"count":0,"conflicts":conflicts}));
+        return Ok(json!({"id":id,"label":label,"count":0,"conflicts":conflicts,"completed":[]}));
     }
     let journal = Journal {
         core,
@@ -1088,5 +1111,9 @@ fn undo_rename_batch(
             [id],
         )
         .map_err(err)?;
-    Ok(json!({"id":id,"label":label,"count":steps.len(),"conflicts":[]}))
+    let completed = resolved
+        .into_iter()
+        .map(|(from, to)| json!({"from":paths::encode(&from),"to":paths::encode(&to)}))
+        .collect::<Vec<_>>();
+    Ok(json!({"id":id,"label":label,"count":steps.len(),"conflicts":[],"completed":completed}))
 }

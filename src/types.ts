@@ -126,6 +126,7 @@ export type Catalog = {
 };
 export type Settings = {
   customSkins?: import("./lib/themes").Skin[];
+  themeBackground?: import("./lib/themes").ThemeBackground | null;
   theme: "system" | "light" | "dark";
   skin: string;
   reduceMotion: boolean;

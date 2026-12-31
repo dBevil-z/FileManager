@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { emptyCatalog } from "../types";
-import { normalizeFileTags, remapFileTags, tagsForPath } from "./file-tags";
+import {
+  applyFileTagChanges,
+  normalizeFileTags,
+  remapFileTags,
+  tagsForPath,
+} from "./file-tags";
 
 describe("file tags", () => {
   it("normalizes duplicate, whitespace and empty labels", () => {
@@ -26,5 +31,17 @@ describe("file tags", () => {
   it("reads tags from a catalog without exposing the mutable record", () => {
     const catalog = { ...emptyCatalog, fileTags: { "/a": ["重要", "重要"] } };
     expect(tagsForPath(catalog, "/a")).toEqual(["重要"]);
+  });
+
+  it("applies ordered moves and removes a whole subtree", () => {
+    expect(
+      applyFileTagChanges(
+        { "/old/a": ["a"], "/old/b": ["b"], "/new/a": ["existing"] },
+        [
+          { from: "/old", to: "/new" },
+          { from: "/new/b", remove: true },
+        ],
+      ),
+    ).toEqual({ "/new/a": ["existing", "a"] });
   });
 });

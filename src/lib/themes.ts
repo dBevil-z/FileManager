@@ -1,5 +1,37 @@
 import { customSkins } from "./theme-packages";
 
+export type ThemeBackground =
+  { kind: "builtin"; id: string } | { kind: "image"; dataUrl: string };
+
+function backgroundSvg(colors: [string, string, string]) {
+  const [a, b, c] = colors;
+  return `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${a}"/><stop offset=".55" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient><filter id="b"><feGaussianBlur stdDeviation="42"/></filter></defs><rect width="1200" height="800" fill="url(#g)"/><circle cx="180" cy="160" r="190" fill="#fff" opacity=".18" filter="url(#b)"/><circle cx="1010" cy="620" r="260" fill="#fff" opacity=".13" filter="url(#b)"/></svg>`,
+  )}`;
+}
+
+export const builtinBackgrounds: Record<
+  string,
+  { light: string; dark: string }
+> = {
+  mist: {
+    light: backgroundSvg(["#dcecf2", "#f7fbfc", "#c6dce5"]),
+    dark: backgroundSvg(["#243b46", "#18272f", "#3d5964"]),
+  },
+  paper: {
+    light: backgroundSvg(["#f5e9d7", "#fffaf2", "#ead7bb"]),
+    dark: backgroundSvg(["#493b2d", "#28221d", "#66513b"]),
+  },
+  tundra: {
+    light: backgroundSvg(["#dcebe0", "#f8fcf7", "#c4ddcf"]),
+    dark: backgroundSvg(["#294338", "#1c2b25", "#496655"]),
+  },
+  nightsea: {
+    light: backgroundSvg(["#d9e3f3", "#f8fbff", "#bdcfe9"]),
+    dark: backgroundSvg(["#283b60", "#18243e", "#4a6590"]),
+  },
+};
+
 export type Skin = {
   id: string;
   name: string;
@@ -8,6 +40,7 @@ export type Skin = {
   folder: string;
   dark: string[];
   light: string[];
+  background?: ThemeBackground;
 };
 export const skins: Skin[] = [
   {
@@ -64,6 +97,46 @@ export const skins: Skin[] = [
     dark: ["#271f27", "#322732", "#3b2d39", "#473545", "#554052"],
     light: ["#fffafd", "#f5e9f1", "#fcf0f7", "#f0e0ec", "#e8d4e2"],
   },
+  {
+    id: "mist",
+    name: "晨雾",
+    subtitle: "淡雅 · 宁静",
+    accent: "#6f9db8",
+    folder: "#6d98b2",
+    dark: ["#1e292f", "#26363e", "#2e414a", "#374c56", "#394f58"],
+    light: ["#fbfeff", "#e8f2f5", "#f2f8fa", "#e1edf1", "#d3e3e9"],
+    background: { kind: "builtin", id: "mist" },
+  },
+  {
+    id: "paper",
+    name: "纸页",
+    subtitle: "温和 · 轻盈",
+    accent: "#bc8d62",
+    folder: "#b9875a",
+    dark: ["#29231e", "#352d25", "#3e342b", "#493d31", "#534534"],
+    light: ["#fffdf9", "#f4ecdf", "#fbf5eb", "#eee3d1", "#e5d5bd"],
+    background: { kind: "builtin", id: "paper" },
+  },
+  {
+    id: "tundra",
+    name: "苔原",
+    subtitle: "清新 · 安静",
+    accent: "#71a18a",
+    folder: "#6f9d85",
+    dark: ["#1d2924", "#26372f", "#2e4036", "#374a3f", "#3b5145"],
+    light: ["#fcfffb", "#eaf3eb", "#f2f8f1", "#e2eee2", "#d4e4d4"],
+    background: { kind: "builtin", id: "tundra" },
+  },
+  {
+    id: "nightsea",
+    name: "夜海",
+    subtitle: "深邃 · 柔和",
+    accent: "#809bd3",
+    folder: "#7895ce",
+    dark: ["#1c2437", "#252f47", "#2d3852", "#364362", "#3b4d6b"],
+    light: ["#fbfdff", "#e8eef8", "#f1f5fc", "#e0e8f5", "#d1ddef"],
+    background: { kind: "builtin", id: "nightsea" },
+  },
 ];
 function channel(s: string) {
   const v = parseInt(s, 16) / 255;
@@ -91,6 +164,7 @@ export function applySkin(
   mode: "light" | "dark",
   accent: string,
   custom: unknown = [],
+  background?: ThemeBackground | null,
 ) {
   const skin =
     [...skins, ...customSkins(custom)].find((s) => s.id === skinId) || skins[1];
@@ -109,4 +183,36 @@ export function applySkin(
   document.documentElement.style.setProperty("--accent", safe);
   document.documentElement.style.setProperty("--selected", safe + "20");
   document.documentElement.style.setProperty("--accent-ink", accentInk(safe));
+  applyThemeBackground(
+    background === undefined ? skin.background : background,
+    mode,
+  );
+}
+
+export function applyThemeBackground(
+  background: ThemeBackground | null | undefined,
+  mode: "light" | "dark",
+) {
+  const style = document.documentElement.style;
+  const image =
+    background?.kind === "image"
+      ? background.dataUrl
+      : background?.kind === "builtin"
+        ? builtinBackgrounds[background.id]?.[mode]
+        : undefined;
+  if (image) {
+    style.setProperty("--theme-image", `url("${image}")`);
+    style.setProperty(
+      "--theme-image-opacity",
+      mode === "dark" ? "0.1" : "0.13",
+    );
+    style.setProperty(
+      "--theme-image-wash",
+      mode === "dark" ? "rgb(11 15 22 / 0.42)" : "rgb(255 255 255 / 0.48)",
+    );
+  } else {
+    style.removeProperty("--theme-image");
+    style.removeProperty("--theme-image-opacity");
+    style.removeProperty("--theme-image-wash");
+  }
 }

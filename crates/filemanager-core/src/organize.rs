@@ -171,6 +171,7 @@ pub fn apply(core: &Core, args: &Value) -> Result<Value> {
     }
     let journal = Journal::begin(core, "整理文件")?;
     let mut steps = Vec::new();
+    let mut completed = Vec::new();
     for (index, v) in chosen.iter().enumerate() {
         jobs::checkpoint()?;
         let source = paths::decode(core, str_arg(&v["entry"], "path")?)?;
@@ -185,6 +186,10 @@ pub fn apply(core: &Core, args: &Value) -> Result<Value> {
             steps.push(UndoStep::Trash { item: item.clone() });
             journal.record(&steps)?;
             crate::trash::apply(core, &item)?;
+            completed.push(json!({"from":item.original,"to":null}));
+            jobs::partial_result(
+                &json!({"id":journal.id,"completed":completed.clone(),"count":completed.len()}),
+            );
             continue;
         }
         let dest = if v["rule"] == true {
@@ -215,9 +220,13 @@ pub fn apply(core: &Core, args: &Value) -> Result<Value> {
         }
         let target = paths::unique(&dest.join(source.file_name().ok_or("无效文件名")?));
         operations::move_logged(core, &source, &target, &journal, &mut steps)?;
+        completed.push(json!({"from":paths::encode(&source),"to":paths::encode(&target)}));
+        jobs::partial_result(
+            &json!({"id":journal.id,"completed":completed.clone(),"count":completed.len()}),
+        );
     }
     journal.finish(steps)?;
-    Ok(json!({"id":journal.id,"count":chosen.len()}))
+    Ok(json!({"id":journal.id,"completed":completed,"count":completed.len()}))
 }
 pub fn insights(core: &Core, args: &Value) -> Result<Value> {
     let root = paths::decode(core, str_arg(args, "path")?)?;

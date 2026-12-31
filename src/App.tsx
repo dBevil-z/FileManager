@@ -86,7 +86,7 @@ import { Workspaces, WorkspaceEditor } from "./features/Workspaces";
 import { Bookmarks, BookmarkEditor } from "./features/Bookmarks";
 import { Shelf } from "./features/Shelf";
 import { keyString, shortcutDefaults } from "./lib/shortcuts";
-import { remapFileTags } from "./lib/file-tags";
+import { applyFileTagChanges } from "./lib/file-tags";
 import {
   PluginsPage,
   InstallReview,
@@ -560,6 +560,9 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   }, [settings.shelfShortcut]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const pendingTagMoves = useRef(new Set<string>());
+  const trackTagJob = useCallback((id: string) => {
+    if (id) pendingTagMoves.current.add(id);
+  }, []);
   const [showJobs, setShowJobs] = useState(false);
   const history = useAsync(
     () =>
@@ -938,6 +941,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         document.documentElement.dataset.theme as "light" | "dark",
         settings.accent,
         settings.customSkins,
+        settings.themeBackground,
       );
       document.documentElement.dataset.reduceMotion = String(
         settings.reduceMotion,
@@ -952,6 +956,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     settings.skin,
     settings.reduceMotion,
     settings.customSkins,
+    settings.themeBackground,
   ]);
   useEffect(() => {
     const localValue = window.setTimeout(
@@ -1049,9 +1054,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           )
             continue;
           pendingTagMoves.current.delete(job.id);
-          if (job.status !== "done") continue;
           // Regular job polling intentionally omits result payloads. Fetch this
-          // one completed operation explicitly before applying tag mappings.
+          // terminal operation explicitly before applying tag mappings.
           void request<Job[]>("jobs", { result_id: job.id })
             .then(([detail]) => {
               const completed = (
@@ -1061,6 +1065,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               )?.completed;
               const mappings = Array.isArray(completed)
                 ? completed.filter(
+                    // A null destination is a temporary trash move. Keep its
+                    // tags at the original path so a later restore can move them.
                     (item): item is { from: string; to: string } =>
                       typeof item?.from === "string" &&
                       typeof item?.to === "string",
@@ -1069,7 +1075,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               if (mappings.length) {
                 return updateCatalog((catalog) => ({
                   ...catalog,
-                  fileTags: remapFileTags(catalog.fileTags, mappings),
+                  fileTags: applyFileTagChanges(catalog.fileTags, mappings),
                 }));
               }
             })
@@ -1247,6 +1253,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         else if (action === "undo" && page.type !== "folder") {
           void request<UndoResult>("undo")
             .then(async (result) => {
+              if (result.completed?.length) {
+                await updateCatalog((catalog) => ({
+                  ...catalog,
+                  fileTags: applyFileTagChanges(
+                    catalog.fileTags,
+                    result.completed!,
+                  ),
+                }));
+              }
               const latest = await request<Revision<Catalog>>("catalog_get");
               catalogRef.current = { ...emptyCatalog, ...latest.data };
               catalogRevision.current = latest.revision;
@@ -1722,6 +1737,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     peek: (entry, entries = [entry], scope) =>
       setPeek({ entry, entries, scope }),
     operate,
+    trackTagJob,
     saveText,
   };
   const title =
@@ -1967,6 +1983,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
               onClick={async () => {
                 try {
                   const r = await request<UndoResult>("undo");
+                  if (r.completed?.length) {
+                    await updateCatalog((catalog) => ({
+                      ...catalog,
+                      fileTags: applyFileTagChanges(
+                        catalog.fileTags,
+                        r.completed!,
+                      ),
+                    }));
+                  }
                   const c = await request<Revision<Catalog>>("catalog_get", {
                     namespace: "catalog",
                   });

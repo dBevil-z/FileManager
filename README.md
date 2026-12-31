@@ -75,7 +75,7 @@ Search can use an existing `plocate` index. Press Enter to scan directories even
 | Storage tools | Browse internal drives, removable drives and MTP phones separately. Smart Clean previews large files, old downloads, installers, recordings and known caches before manual review. |
 | Remote storage       | Connect Aliyun Drive through a local CloudDrive2 installation. With an approved developer app, sign in directly to Aliyun Drive or Baidu Netdisk by QR for read-only access. WebDAV supports Nutstore, Nextcloud and OpenList. Browse, preview and transfer files over NAS (SMB), MinIO, S3-compatible storage, Alibaba Cloud OSS, SFTP, FTP, and explicit FTPS. Inspect volumes and manage parity and accounts on the local Docker NAS. See the [connection guide](docs/remote-storage.md). |
 | Developer tools      | Inspect Git status, open terminals and editors, manage local AI project/MCP configuration, review supported usage logs, and inspect local services.                                 |
-| Personalization      | Choose six light/dark skins, folder colours and symbols, a system theme, shortcuts, and reduced motion.                                                                             |
+| Personalization      | Choose ten light/dark skins, four low-saturation built-in backgrounds or a local PNG, JPEG or WebP image, folder colours and symbols, a system theme, shortcuts, and reduced motion. |
 | Desktop integration  | Opt into the GNOME or KDE default file manager and file chooser, tray, login startup, CLI, KRunner and D-Bus. New profiles leave automatic Drop Shelf triggers off.                                                                         |
 | Extensions           | Install, review, enable, update, or remove local plugins. Launch tools from the plugin center or a file's context menu.                                                             |
 
@@ -120,9 +120,9 @@ Use **Settings → Browsing and restore** to disable this behavior or reset menu
 
 Choose **Settings → Appearance → Interface language** to switch between Simplified Chinese, English, Japanese, German, French, Spanish, Russian and Korean. The change takes effect immediately and is saved for the next launch.
 
-Six coordinated skins: **Iris, Graphite, Ocean, Forest, Sand, and Rose**. Each supports light and dark mode, with custom accents and folder styles.
+Ten coordinated skins: **Iris, Graphite, Ocean, Forest, Sand, Rose, Morning Mist, Paper, Tundra, and Night Sea**. Four include low-saturation backgrounds, and local PNG, JPEG or WebP images are supported. Each supports light and dark mode, with custom accents and folder styles.
 
-![Six skins and appearance controls](docs/screenshots/filemanager-settings.png)
+![Appearance controls](docs/screenshots/filemanager-settings.png)
 
 ### Plugins that run when you need them
 
@@ -244,7 +244,7 @@ API v1 provides bounded metadata access, selected-file reads/hashing, directory 
 | Interface     | React 19, TypeScript, Vite   | Browsers, tools, virtualized lists, theme tokens, and plugin result views.        |
 | Persistence   | SQLite                       | Catalogs, settings, sessions, observed files, and undo journals.                  |
 | Plugins       | QuickJS through `rquickjs`   | A fresh, capability-limited JavaScript runtime for each tool invocation.          |
-| Presentation  | CSS variables, Lucide, Inter | Shared visual tokens, icons, typography, and six skins.                           |
+| Presentation  | CSS variables, Lucide, Inter | Shared visual tokens, icons, typography, and ten skins with image backgrounds.    |
 
 ```text
 src/                       React interface, themes, and feature screens

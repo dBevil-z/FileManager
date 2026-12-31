@@ -78,6 +78,30 @@ describe("catalog backups", () => {
       "备份字段格式无效",
     );
   });
+
+  it("round-trips file tags and accepts schema v1 without them", () => {
+    const catalog = { ...fixture(), fileTags: { "/projects/a.md": ["重要"] } };
+    const data = parseBackup(exportBackup(catalog));
+    expect(data.fileTags).toEqual(catalog.fileTags);
+    const legacy = JSON.parse(exportBackup(catalog));
+    legacy.schema_version = 1;
+    delete legacy.data.fileTags;
+    expect(parseBackup(JSON.stringify(legacy)).fileTags).toEqual({});
+    const merged = mergeBackup(emptyCatalog, data);
+    expect(merged.catalog.fileTags).toEqual(catalog.fileTags);
+    expect(merged.added.fileTags).toBe(1);
+  });
+  it("counts new tags on an existing path as an import change", () => {
+    const data = parseBackup(
+      exportBackup({ ...fixture(), fileTags: { "/projects/a.md": ["重要"] } }),
+    );
+    const merged = mergeBackup(
+      { ...emptyCatalog, fileTags: { "/projects/a.md": ["工作"] } },
+      data,
+    );
+    expect(merged.catalog.fileTags["/projects/a.md"]).toEqual(["工作", "重要"]);
+    expect(merged.added.fileTags).toBe(1);
+  });
   it("round-trips linked work data while excluding transient and unrelated catalog data", () => {
     const catalog = {
       ...fixture(),
@@ -102,7 +126,7 @@ describe("catalog backups", () => {
       )?.name,
     ).toBe("参考");
     expect(merged.catalog.searches[0].scope.workspace).toBe(workspace.id);
-    expect(Object.values(merged.added)).toEqual([1, 1, 1, 1, 1]);
+    expect(Object.values(merged.added)).toEqual([1, 1, 1, 1, 1, 0]);
   });
 
   it("merges id collisions without replacing local records, remaps links, and is idempotent", () => {
@@ -152,7 +176,7 @@ describe("catalog backups", () => {
     expect(() => parseBackup(" ".repeat(1024 * 1024 + 1))).toThrow("1 MiB");
     const valid = JSON.parse(exportBackup(fixture()));
     const cases = [
-      { ...valid, schema_version: 2 },
+      { ...valid, schema_version: 3 },
       { ...valid, settings: { password: "never import" } },
       { ...valid, data: { ...valid.data, holding: ["/tmp"] } },
       ...["javascript:alert(1)", "https://user:key@example.com/"].map(
@@ -200,6 +224,15 @@ describe("catalog backups", () => {
               scope: { folder: "/", workspace: "workspace" },
             },
           ],
+        },
+      },
+      {
+        ...valid,
+        data: {
+          ...valid.data,
+          fileTags: {
+            "/projects/a.md": Array.from({ length: 21 }, () => "tag"),
+          },
         },
       },
     ];
