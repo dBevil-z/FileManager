@@ -8,6 +8,7 @@ export type SearchArgs = {
   query: string;
   kind?: string;
   extension?: string;
+  tag?: string;
   min_size?: number;
   max_size?: number;
   modified_days?: number;

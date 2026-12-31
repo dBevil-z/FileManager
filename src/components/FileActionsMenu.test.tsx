@@ -151,6 +151,13 @@ it("uses the current column as the target of blank space actions and a nested it
   );
 });
 
+it("opens file information for the selected target", async () => {
+  const { app, row, menu, choose } = await browser();
+  await click(row("alpha.txt"), "contextmenu");
+  await choose("文件信息");
+  expect(app.showProperties).toHaveBeenCalledWith(["/docs/alpha.txt"]);
+});
+
 it("opens from the keyboard, restores row focus and dismisses stale commands after refresh", async () => {
   const { row, menu, refresh } = await browser();
   const file = row("alpha.txt");

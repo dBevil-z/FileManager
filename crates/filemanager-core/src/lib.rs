@@ -106,7 +106,10 @@ impl Core {
         }
         for job in jobs.values() {
             let state = job.state.lock().map_err(err)?;
-            if matches!(state["status"].as_str(), Some("queued" | "running")) {
+            if matches!(
+                state["status"].as_str(),
+                Some("queued" | "running" | "paused")
+            ) {
                 return Err("请先等待后台任务完成，再重启".into());
             }
         }
@@ -242,6 +245,8 @@ impl Core {
             "job_start" => jobs::start(self, &args),
             "jobs" => jobs::list(self, &args),
             "job_cancel" => jobs::cancel(self, &args),
+            "job_pause" => jobs::pause(self, &args),
+            "job_resume" => jobs::resume(self, &args),
             "tidy_plan" => organize::plan(self, &args),
             "tidy_apply" => organize::apply(self, &args),
             "insights" => organize::insights(self, &args),

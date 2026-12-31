@@ -16,6 +16,38 @@ pub const RUNTIME_DEFAULTS: [(&str, &str); 3] = [
     ("TOKIO_WORKER_THREADS", "4"),
     ("JSC_useJIT", "false"),
 ];
+const TERMINAL_APPS: &[&str] = &[
+    "konsole",
+    "gnome-terminal",
+    "kgx",
+    "gnome-console",
+    "ptyxis",
+    "kitty",
+    "alacritty",
+    "xfce4-terminal",
+    "mate-terminal",
+    "terminator",
+    "tilix",
+    "qterminal",
+    "foot",
+    "xterm",
+    "x-terminal-emulator",
+];
+const EDITOR_APPS: &[&str] = &[
+    "code",
+    "cursor",
+    "zed",
+    "idea",
+    "webstorm",
+    "pycharm",
+    "subl",
+    "kate",
+    "gnome-text-editor",
+    "gedit",
+    "mousepad",
+    "xed",
+    "pluma",
+];
 
 pub fn runtime_overrides() -> impl Iterator<Item = &'static str> {
     let managed = std::env::var(RUNTIME_MARKER).unwrap_or_default();
@@ -42,7 +74,7 @@ pub fn graphics_overrides() -> impl Iterator<Item = &'static str> {
 }
 
 fn external(program: &str) -> Command {
-    let mut cmd = Command::new(program);
+    let mut cmd = Command::new(which(program).unwrap_or_else(|| PathBuf::from(program)));
     for key in graphics_overrides().chain(runtime_overrides()) {
         cmd.env_remove(key);
     }
@@ -50,13 +82,19 @@ fn external(program: &str) -> Command {
 }
 
 pub fn which(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|p| {
-        std::env::split_paths(&p).map(|d| d.join(name)).find(|p| {
-            p.is_file() && {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-            }
-        })
+    let mut path_dirs = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .unwrap_or_default();
+    path_dirs.extend(
+        ["/usr/local/bin", "/usr/bin", "/bin", "/snap/bin"]
+            .into_iter()
+            .map(PathBuf::from),
+    );
+    path_dirs.into_iter().map(|d| d.join(name)).find(|p| {
+        p.is_file() && {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+        }
     })
 }
 pub fn run<I, S>(program: &str, args: I, cwd: Option<&Path>, seconds: u64) -> Result<String>
@@ -133,8 +171,15 @@ where
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 fn launch(program: &str, args: &[OsString]) -> Result<Value> {
-    external(program)
-        .args(args)
+    launch_in(program, args, None)
+}
+fn launch_in(program: &str, args: &[OsString], cwd: Option<&Path>) -> Result<Value> {
+    let mut command = external(program);
+    command.args(args);
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -142,33 +187,40 @@ fn launch(program: &str, args: &[OsString]) -> Result<Value> {
         .map_err(err)?;
     Ok(json!({"ok":true}))
 }
+fn installed_app<'a>(requested: &'a str, candidates: &'a [&str]) -> Option<&'a str> {
+    if !candidates.contains(&requested) {
+        return None;
+    }
+    (which(requested).is_some())
+        .then_some(requested)
+        .or_else(|| {
+            candidates
+                .iter()
+                .copied()
+                .find(|name| which(name).is_some())
+        })
+}
 pub fn desktop(core: &Core, args: &Value) -> Result<Value> {
     let action = str_arg(args, "action")?;
     if action == "apps" {
         return Ok(json!(
-            [
-                "konsole",
-                "gnome-terminal",
-                "kitty",
-                "alacritty",
-                "code",
-                "cursor",
-                "zed",
-                "idea",
-                "webstorm",
-                "pycharm",
-                "kate",
-                "dolphin",
-                "kdeconnect-cli",
-                "claude",
-                "codex",
-                "gemini",
-                "opencode",
-                "copilot"
-            ]
-            .iter()
-            .filter_map(|n| which(n).map(|p| json!({"id":n,"path":p})))
-            .collect::<Vec<_>>()
+            TERMINAL_APPS
+                .iter()
+                .chain(EDITOR_APPS)
+                .chain(
+                    [
+                        "dolphin",
+                        "kdeconnect-cli",
+                        "claude",
+                        "codex",
+                        "gemini",
+                        "opencode",
+                        "copilot",
+                    ]
+                    .iter()
+                )
+                .filter_map(|n| which(n).map(|p| json!({"id":n,"path":p})))
+                .collect::<Vec<_>>()
         ));
     }
     if action == "share_devices" {
@@ -211,15 +263,23 @@ pub fn desktop(core: &Core, args: &Value) -> Result<Value> {
             } else {
                 path.parent().ok_or("找不到上级目录")?.to_owned()
             };
-            let term = args["app"].as_str().unwrap_or("konsole");
-            if !matches!(term, "konsole" | "gnome-terminal" | "kitty" | "alacritty") {
-                return Err("请选择支持的终端".into());
-            }
+            let requested = args["app"].as_str().unwrap_or("konsole");
+            let term = installed_app(requested, TERMINAL_APPS).ok_or_else(|| {
+                if TERMINAL_APPS.contains(&requested) {
+                    "未找到可用的终端"
+                } else {
+                    "请选择支持的终端"
+                }
+            })?;
             let mut argv = match term {
-                "konsole" => vec!["--workdir".into(), dir.into_os_string()],
-                "gnome-terminal" => vec!["--working-directory".into(), dir.into_os_string()],
-                "kitty" => vec!["--directory".into(), dir.into_os_string()],
-                _ => vec!["--working-directory".into(), dir.into_os_string()],
+                "konsole" => vec!["--workdir".into(), dir.as_os_str().to_owned()],
+                "gnome-terminal" | "kgx" | "gnome-console" | "ptyxis" | "xfce4-terminal"
+                | "mate-terminal" | "terminator" | "tilix" | "qterminal" => {
+                    vec!["--working-directory".into(), dir.as_os_str().to_owned()]
+                }
+                "kitty" => vec!["--directory".into(), dir.as_os_str().to_owned()],
+                "xterm" => Vec::new(),
+                _ => vec!["--working-directory".into(), dir.as_os_str().to_owned()],
             };
             if action == "agent" {
                 let agent = str_arg(args, "agent")?;
@@ -230,19 +290,27 @@ pub fn desktop(core: &Core, args: &Value) -> Result<Value> {
                     return Err("不支持的 Agent".into());
                 }
                 let exe = which(agent).ok_or("尚未安装此 Agent")?;
-                argv.push(if term == "gnome-terminal" { "--" } else { "-e" }.into());
+                argv.push(
+                    if matches!(term, "gnome-terminal" | "kgx" | "gnome-console" | "ptyxis") {
+                        "--"
+                    } else {
+                        "-e"
+                    }
+                    .into(),
+                );
                 argv.push(exe.into_os_string());
             }
-            launch(term, &argv)
+            launch_in(term, &argv, Some(&dir))
         }
         "editor" => {
-            let app = args["app"].as_str().unwrap_or("code");
-            if !matches!(
-                app,
-                "code" | "cursor" | "zed" | "idea" | "webstorm" | "pycharm" | "subl" | "kate"
-            ) {
-                return Err("不支持此编辑器".into());
-            }
+            let requested = args["app"].as_str().unwrap_or("code");
+            let app = installed_app(requested, EDITOR_APPS).ok_or_else(|| {
+                if EDITOR_APPS.contains(&requested) {
+                    "未找到可用的编辑器"
+                } else {
+                    "不支持此编辑器"
+                }
+            })?;
             launch(app, &[path.into_os_string()])
         }
         "share" => {
@@ -269,6 +337,19 @@ pub fn desktop(core: &Core, args: &Value) -> Result<Value> {
 }
 pub fn quote(value: &OsStr) -> String {
     format!("'{}'", value.to_string_lossy().replace('\'', "'\\''"))
+}
+#[cfg(test)]
+mod tests {
+    use super::installed_app;
+
+    #[test]
+    fn installed_app_keeps_a_valid_choice_and_falls_back_to_a_detected_one() {
+        assert_eq!(installed_app("sh", &["sh", "false"]), Some("sh"));
+        assert_eq!(
+            installed_app("missing-command", &["missing-command", "sh"]),
+            Some("sh")
+        );
+    }
 }
 pub fn git(core: &Core, args: &Value) -> Result<Value> {
     let path = paths::decode(core, str_arg(args, "path")?)?;

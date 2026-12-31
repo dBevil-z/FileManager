@@ -207,6 +207,7 @@ struct Search<'a> {
     text: bool,
     kind: &'a str,
     extension: String,
+    tag_paths: Option<HashSet<String>>,
     min_size: Option<u64>,
     max_size: Option<u64>,
     since: Option<f64>,
@@ -265,6 +266,13 @@ impl Search<'_> {
     }
 
     fn eligible(&self, path: &Path) -> bool {
+        if self
+            .tag_paths
+            .as_ref()
+            .is_some_and(|paths| !paths.contains(&paths::encode(path)))
+        {
+            return false;
+        }
         self.text || self.exact.as_deref() == Some(path) || {
             let target = if self.path_mode {
                 path.as_os_str()
@@ -727,7 +735,7 @@ pub fn search(core: &Core, args: &Value) -> Result<Value> {
     let input = str_arg(args, "query")?.trim();
     let machine = args["machine"] == true;
     let index_only = args["index_only"] == true;
-    let advanced = ["machine", "index_only", "show_hidden"]
+    let advanced = ["machine", "index_only", "show_hidden", "tag"]
         .iter()
         .any(|key| args.get(key).is_some());
     let text = args["text_mode"] == true;
@@ -738,11 +746,17 @@ pub fn search(core: &Core, args: &Value) -> Result<Value> {
         .trim()
         .trim_start_matches('.')
         .to_lowercase();
+    let tag = args["tag"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
     let min_size = args["min_size"].as_u64();
     let max_size = args["max_size"].as_u64();
     let days = args["modified_days"].as_u64();
     if input.len() > 4096
         || extension.len() > 255
+        || tag.len() > 48
         || input.contains('\0')
         || min_size.zip(max_size).is_some_and(|(a, b)| a > b)
         || (text && (machine || input.is_empty() || index_only))
@@ -768,6 +782,28 @@ pub fn search(core: &Core, args: &Value) -> Result<Value> {
     } else {
         input.trim_end_matches('/').to_lowercase()
     };
+    let tag_paths = if tag.is_empty() {
+        None
+    } else {
+        let catalog = core.get_value("catalog")?;
+        let mut paths = HashSet::new();
+        if let Some(items) = catalog["data"]["fileTags"].as_object() {
+            for (path, values) in items {
+                if values.as_array().is_some_and(|tags| {
+                    tags.iter().any(|value| {
+                        value
+                            .as_str()
+                            .is_some_and(|value| value.trim().to_lowercase() == tag)
+                    })
+                }) {
+                    if let Ok(path) = paths::decode(core, path) {
+                        paths.insert(paths::encode(&path));
+                    }
+                }
+            }
+        }
+        Some(paths)
+    };
     let mut search = Search {
         query,
         exact,
@@ -775,6 +811,7 @@ pub fn search(core: &Core, args: &Value) -> Result<Value> {
         text,
         kind,
         extension,
+        tag_paths,
         min_size,
         max_size,
         since: days.map(|d| chrono::Utc::now().timestamp() as f64 - d as f64 * 86_400.0),
@@ -800,7 +837,8 @@ pub fn search(core: &Core, args: &Value) -> Result<Value> {
     };
     if input.is_empty()
         && (index_only
-            || (kind.is_empty()
+            || (tag.is_empty()
+                && kind.is_empty()
                 && search.extension.is_empty()
                 && min_size.is_none()
                 && max_size.is_none()
@@ -837,6 +875,19 @@ pub fn search(core: &Core, args: &Value) -> Result<Value> {
                 }
             }
         }
+    }
+    if let Some(tagged) = search.tag_paths.clone() {
+        for encoded in tagged {
+            jobs::checkpoint()?;
+            let path = paths::decode(core, &encoded)?;
+            if let Some(root) = scope_for(&path, &roots, &mounts, search.hidden) {
+                search.visited += 1;
+                if !search.examine(&mounts, root.mount, &path) {
+                    return Ok(search.result());
+                }
+            }
+        }
+        return Ok(search.result());
     }
     if input.starts_with("fileos:bytes:") && !text {
         return Ok(search.result());
@@ -962,6 +1013,23 @@ mod tests {
             run(json!({"query":outside.join("复盘.md"),"roots":[home]}))["total"],
             0
         );
+    }
+
+    #[test]
+    fn tag_search_reads_catalog_paths_without_scanning_unrelated_files() {
+        let (_temp, core, home) = setup();
+        let tagged = home.join("tagged.txt");
+        let other = home.join("other.txt");
+        fs::write(&tagged, "tagged").unwrap();
+        fs::write(&other, "other").unwrap();
+        core.catalog_save(&json!({
+            "namespace": "catalog",
+            "data": {"fileTags": {paths::encode(&tagged): ["重要"]}},
+        }))
+        .unwrap();
+        let result = search(&core, &json!({"query":"","tag":"重要","roots":[home]})).unwrap();
+        assert_eq!(result["total"], 1);
+        assert_eq!(result["entries"][0]["path"], paths::encode(&tagged));
     }
 
     #[test]

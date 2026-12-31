@@ -429,6 +429,10 @@ pub async fn action(
                 .lock()
                 .map_err(err)?
                 .is_some()
+                || app
+                    .state::<NativeState>()
+                    .portal_open_shortcut
+                    .load(std::sync::atomic::Ordering::Relaxed)
         )),
         "shelf_shortcut_local" => Ok(json!(
             app.state::<NativeState>()
@@ -436,7 +440,18 @@ pub async fn action(
                 .lock()
                 .map_err(err)?
                 .is_none()
+                && !app
+                    .state::<NativeState>()
+                    .portal_shelf_shortcut
+                    .load(std::sync::atomic::Ordering::Relaxed)
         )),
+        "portal_shortcut_status" => Ok(crate::portal_shortcuts::status(&app)),
+        "shelf_auto_supported" => {
+            Ok(json!(gdk::Display::default().is_some_and(|display| {
+                display.type_().name().contains("X11")
+            })))
+        }
+        "open_system_shortcuts" => open_system_shortcuts(),
         "shelf_toggle" => {
             let handle = app.clone();
             on_main(&app, move || {
@@ -550,9 +565,8 @@ fn configure_shortcut(app: &tauri::AppHandle, settings: &Value, open: bool) -> R
     .lock()
     .map_err(err)?;
     if gdk::Display::default().is_some_and(|display| display.type_().name().contains("Wayland")) {
-        if open {
-            return Err("Wayland 请在系统快捷键中绑定 filemanager".into());
-        }
+        // Wayland uses xdg-desktop-portal GlobalShortcuts.  The portal task is
+        // started separately so a compositor consent dialog never blocks GTK.
         return Ok(());
     }
     let shortcut = shortcut(settings, open);
@@ -652,6 +666,7 @@ pub fn initialize(app: &tauri::AppHandle, settings: Value) -> Vec<String> {
     }
     // Opening is optional; a desktop-owned key is reported in Settings, not on every startup.
     let _ = configure_shortcut(app, &settings, true);
+    crate::portal_shortcuts::configure(app, &settings);
     if let Ok(mut current) = app.state::<NativeState>().settings.lock() {
         *current = settings;
     }
@@ -680,8 +695,32 @@ pub fn configure(app: &tauri::AppHandle, settings: Value) -> Result<()> {
         configure_tray(app, &settings)?;
     }
     *state.settings.lock().map_err(err)? = settings;
+    crate::portal_shortcuts::configure(app, &state.settings.lock().map_err(err)?.clone());
     refresh_tray(app)?;
     Ok(())
+}
+
+fn open_system_shortcuts() -> Result<Value> {
+    // Keep the command list fixed.  No user-provided command or argument is
+    // ever passed to a shell.
+    for (program, args) in [
+        ("gnome-control-center", &["keyboard"][..]),
+        ("systemsettings", &["kcm_keys"][..]),
+        ("mate-keybinding-properties", &[][..]),
+        ("xfce4-keyboard-settings", &[][..]),
+    ] {
+        if let Some(path) = process::which(program) {
+            std::process::Command::new(path)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(err)?;
+            return Ok(json!({"ok":true,"program":program}));
+        }
+    }
+    Err("未找到系统快捷键设置，请在桌面环境设置中添加 filemanager".into())
 }
 pub fn create_tray(app: &tauri::AppHandle) -> Result<()> {
     let mut builder = TrayIconBuilder::with_id("filemanager")

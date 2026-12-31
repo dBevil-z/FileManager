@@ -1746,7 +1746,9 @@
     "传输所选（{0}）": "Transferir selección ({0})",
     "传输所选缺失文件": "Transferir archivos ausentes seleccionados",
     "重试 {0} 个失败文件": "Reintentar archivos fallidos ({0})",
+    "重试 {0} 个可恢复文件": "Reintentar {0} archivos recuperables",
     "重试失败文件": "Reintentar archivos fallidos",
+    "重试可恢复文件": "Reintentar archivos recuperables",
     "远程起始目录": "Carpeta inicial remota",
     "显示 {0} 项差异，省略 {1} 个同尺寸近似时间或两边均为目录的项目。": "Diferencias: {0}. Se omiten {1} elementos con igual tamaño y fecha similar o que son carpetas en ambos lados.",
     "结果已截断，请比较更小的目录。": "Los resultados están incompletos. Compara carpetas más pequeñas.",
@@ -2450,6 +2452,22 @@
     "优先加速": "Proxy primero",
     "检查和下载更新时优先直连 GitHub，失败时使用第三方 gh-proxy.org。安装前验证官方签名。": "Para comprobar y descargar actualizaciones, se usa primero GitHub y, si falla, el proxy de terceros gh-proxy.org. Antes de instalar se verifican las firmas oficiales.",
     "检查和下载更新时优先使用第三方 gh-proxy.org，失败时直连 GitHub。安装前验证官方签名。": "Para comprobar y descargar actualizaciones, se usa primero el proxy de terceros gh-proxy.org y, si falla, GitHub directamente. Antes de instalar se verifican las firmas oficiales.",
-    "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。": "Elige la ruta automática, solo GitHub o el proxy primero para comprobar y descargar actualizaciones."
+    "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。": "Elige la ruta automática, solo GitHub o el proxy primero para comprobar y descargar actualizaciones.",
+    "暂停任务": "Pausar tarea",
+    "继续任务": "Reanudar tarea",
+    "已暂停": "En pausa",
+    "Wayland 下在 FileManager 获得焦点时可用。": "En Wayland funciona cuando FileManager tiene el foco.",
+    "编辑标签…": "Editar etiquetas…",
+    "文件标签": "Etiquetas de archivo",
+    "最多 {0} 个标签": "Hasta {0} etiquetas",
+    "当前标签": "Etiquetas actuales",
+    "移除标签 {0}": "Quitar etiqueta {0}",
+    "尚未添加标签": "Aún no hay etiquetas",
+    "输入标签，使用逗号分隔": "Introduce etiquetas separadas por comas",
+    "添加": "Añadir",
+    "保存后会替换所选项目的标签。": "Guardar reemplaza las etiquetas de los elementos seleccionados.",
+    "标签：{0}": "Etiqueta: {0}",
+    "例如 重要": "p. ej. Importante",
+    "Wayland 下由系统门户管理全局快捷键。": "En Wayland, los atajos globales los gestiona el portal del sistema."
   }
 }

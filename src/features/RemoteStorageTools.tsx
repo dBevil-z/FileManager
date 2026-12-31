@@ -102,7 +102,7 @@ export function TransferReport({
                 }
               }}
             >
-              {t("重试 {0} 个失败文件", data.data.summary.retryable)}
+              {t("重试 {0} 个可恢复文件", data.data.summary.retryable)}
             </Button>
           )}
           <Button onClick={close}>{t("关闭")}</Button>

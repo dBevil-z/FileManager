@@ -1,0 +1,212 @@
+.onboarding {
+  min-width: min(680px, 78vw);
+  max-width: 760px;
+  color: var(--text);
+}
+.onboarding-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 16px;
+}
+.onboarding-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--accent-ink);
+  background: var(--accent);
+  flex: none;
+}
+.onboarding-heading h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.onboarding-heading p,
+.onboarding-muted {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.onboarding-progress {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.onboarding-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.onboarding-steps span {
+  min-width: 0;
+  border-bottom: 2px solid var(--line);
+  padding: 0 2px 7px;
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.onboarding-steps span.active {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.onboarding-steps svg {
+  vertical-align: -2px;
+}
+.onboarding-content {
+  min-height: 294px;
+  max-height: min(48vh, 430px);
+  overflow: auto;
+  padding: 1px 2px 5px;
+}
+.onboarding-section h4 {
+  margin: 0 0 5px;
+  font-size: 13px;
+}
+.onboarding-mode-options {
+  display: flex;
+  gap: 7px;
+  margin: 15px 0;
+}
+.onboarding-mode-options button,
+.onboarding-skins button {
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-2);
+}
+.onboarding-mode-options button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  font-size: 11px;
+}
+.onboarding-mode-options button.selected,
+.onboarding-skins button.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  color: var(--text);
+}
+.onboarding-skins {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.onboarding-skins button {
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+}
+.onboarding-skin-preview {
+  display: block;
+  height: 64px;
+  position: relative;
+  overflow: hidden;
+}
+.onboarding-skin-preview i {
+  position: absolute;
+  inset: 14px 42% 14px 10px;
+  border-radius: 4px;
+}
+.onboarding-skin-preview b {
+  position: absolute;
+  right: 12px;
+  top: 19px;
+  width: 20px;
+  height: 25px;
+  border-radius: 4px;
+}
+.onboarding-skins strong,
+.onboarding-skins small {
+  display: block;
+  padding: 7px 9px 0;
+  font-size: 11px;
+}
+.onboarding-skins small {
+  padding-top: 2px;
+  padding-bottom: 8px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.onboarding-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+.onboarding-fields .field,
+.onboarding-shortcuts .field {
+  min-width: 0;
+}
+.onboarding-fields .select-wrap,
+.onboarding-shortcuts input {
+  width: 100%;
+}
+.onboarding-options {
+  display: grid;
+  gap: 1px;
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.onboarding-toggle {
+  min-height: 48px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.onboarding-toggle:last-child {
+  border-bottom: 0;
+}
+.onboarding-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 15px;
+}
+.onboarding-shortcuts .field small {
+  color: var(--muted);
+  display: block;
+  font-size: 10px;
+  margin-top: 4px;
+}
+.onboarding-error {
+  margin: 10px 0 0;
+  color: var(--danger, #e36b70);
+  font-size: 11px;
+}
+.onboarding-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.onboarding-actions > span {
+  flex: 1;
+}
+@media (max-width: 620px) {
+  .onboarding {
+    min-width: 0;
+  }
+  .onboarding-skins,
+  .onboarding-fields,
+  .onboarding-shortcuts {
+    grid-template-columns: 1fr 1fr;
+  }
+  .onboarding-steps span {
+    font-size: 9px;
+  }
+}

@@ -1667,6 +1667,7 @@ version = "0.3.3"
 dependencies = [
  "cairo-rs",
  "filemanager-core",
+ "futures-lite",
  "gdk",
  "glib",
  "gtk",
@@ -1684,6 +1685,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "tiny_http",
+ "tokio",
  "url",
  "webkit2gtk",
  "zbus",

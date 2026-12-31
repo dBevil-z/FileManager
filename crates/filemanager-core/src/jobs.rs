@@ -4,7 +4,7 @@ use std::{
     cell::RefCell,
     collections::HashMap,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Instant,
@@ -12,6 +12,9 @@ use std::{
 #[derive(Default)]
 pub struct Job {
     pub cancelled: AtomicBool,
+    pub paused: AtomicBool,
+    pause_wait: Mutex<()>,
+    pause_wake: Condvar,
     pub state: Mutex<Value>,
 }
 pub type Jobs = Arc<Mutex<HashMap<String, Arc<Job>>>>;
@@ -34,10 +37,17 @@ pub fn mark_running() {
     CURRENT.with(|j| {
         if let Some(job) = j.borrow().as_ref() {
             if let Ok(mut state) = job.state.lock() {
-                state["status"] = json!("running");
+                state["status"] = json!(if job.paused.load(Ordering::Relaxed) {
+                    "paused"
+                } else {
+                    "running"
+                });
             }
         }
     });
+}
+fn current_job() -> Option<Arc<Job>> {
+    CURRENT.with(|j| j.borrow().as_ref().cloned())
 }
 pub(crate) fn cancelled() -> bool {
     CURRENT.with(|j| {
@@ -69,10 +79,30 @@ pub(crate) fn search_snapshot(make_result: impl FnOnce() -> Value) {
     });
 }
 pub fn checkpoint() -> Result<()> {
-    if cancelled() {
-        Err("操作已取消；已完成部分可撤销，源文件已保留".into())
-    } else {
-        Ok(())
+    let Some(job) = current_job() else {
+        return Ok(());
+    };
+    let mut wait = job.pause_wait.lock().map_err(err)?;
+    loop {
+        if job.cancelled.load(Ordering::Relaxed) {
+            return Err("操作已取消；已完成部分可撤销，源文件已保留".into());
+        }
+        let mut state = job.state.lock().map_err(err)?;
+        if job.paused.load(Ordering::Relaxed) {
+            state["status"] = json!("paused");
+            drop(state);
+            wait = job.pause_wake.wait(wait).map_err(err)?;
+            continue;
+        }
+        // Pause stores the flag before taking the state lock. Recheck while
+        // holding the lock so mark_running cannot erase a concurrent pause.
+        if job.paused.load(Ordering::Relaxed) {
+            continue;
+        }
+        if state["status"] == "paused" {
+            state["status"] = json!("running");
+        }
+        return Ok(());
     }
 }
 pub fn progress(current: &str, bytes: u64, completed: u64, total: u64) {
@@ -171,6 +201,9 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
     let id = uuid::Uuid::new_v4().to_string();
     let job = Arc::new(Job {
         cancelled: AtomicBool::new(false),
+        paused: AtomicBool::new(false),
+        pause_wait: Mutex::new(()),
+        pause_wake: Condvar::new(),
         state: Mutex::new(
             json!({"id":id,"op":op,"created":chrono::Utc::now().timestamp_millis(),"status":"queued","completed":0,"total":0,"bytes":0,"current":"","details":details}),
         ),
@@ -183,9 +216,9 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
         let pending = jobs
             .values()
             .filter(|job| {
-                job.state
-                    .lock()
-                    .is_ok_and(|s| matches!(s["status"].as_str(), Some("queued" | "running")))
+                job.state.lock().is_ok_and(|s| {
+                    matches!(s["status"].as_str(), Some("queued" | "running" | "paused"))
+                })
             })
             .count();
         if pending >= 32 {
@@ -212,6 +245,23 @@ pub fn start(core: &Core, args: &Value) -> Result<Value> {
     let input = json!({"op":op,"args":args["args"]});
     std::thread::spawn(move || {
         CURRENT.with(|c| *c.borrow_mut() = Some(job.clone()));
+        if checkpoint().is_err() {
+            {
+                let mut state = job.state.lock().unwrap();
+                state["status"] = json!("cancelled");
+                state["finished_at"] = json!(chrono::Utc::now().timestamp_millis());
+            }
+            if job
+                .state
+                .lock()
+                .is_ok_and(|state| state["ephemeral"] == true)
+                && let Ok(mut jobs) = core.jobs.lock()
+            {
+                jobs.retain(|_, candidate| !Arc::ptr_eq(candidate, &job));
+            }
+            let _ = prune_results(&core);
+            return;
+        }
         // At most three jobs perform work. The queue is also bounded, and a
         // cancelled queued job never reaches the filesystem operation.
         let (slots, available) = &*core.job_slots;
@@ -434,16 +484,52 @@ pub fn cancel(core: &Core, args: &Value) -> Result<Value> {
     let mut jobs = core.jobs.lock().map_err(err)?;
     let id = str_arg(args, "id")?;
     let j = jobs.get(id).ok_or("任务不存在")?;
+    let _wake = j.pause_wait.lock().map_err(err)?;
     j.cancelled.store(true, Ordering::Relaxed);
+    j.pause_wake.notify_all();
     let mut state = j.state.lock().map_err(err)?;
     let remove = state["ephemeral"] == true && state["finished_at"].is_i64();
     if state["op"] == "search" {
         clear_search_result(&mut state);
     }
     drop(state);
+    drop(_wake);
     if remove {
         jobs.remove(id);
     }
+    Ok(json!({"ok":true}))
+}
+pub fn pause(core: &Core, args: &Value) -> Result<Value> {
+    let jobs = core.jobs.lock().map_err(err)?;
+    let id = str_arg(args, "id")?;
+    let j = jobs.get(id).ok_or("任务不存在")?;
+    if j.cancelled.load(Ordering::Relaxed) {
+        return Err("任务已取消".into());
+    }
+    let _wake = j.pause_wait.lock().map_err(err)?;
+    let mut state = j.state.lock().map_err(err)?;
+    if !matches!(state["status"].as_str(), Some("queued" | "running")) {
+        return Err("任务当前无法暂停".into());
+    }
+    j.paused.store(true, Ordering::Relaxed);
+    state["status"] = json!("paused");
+    Ok(json!({"ok":true}))
+}
+pub fn resume(core: &Core, args: &Value) -> Result<Value> {
+    let jobs = core.jobs.lock().map_err(err)?;
+    let id = str_arg(args, "id")?;
+    let j = jobs.get(id).ok_or("任务不存在")?;
+    if j.cancelled.load(Ordering::Relaxed) {
+        return Err("任务已取消".into());
+    }
+    let _wake = j.pause_wait.lock().map_err(err)?;
+    let mut state = j.state.lock().map_err(err)?;
+    if state["status"] != "paused" {
+        return Err("任务当前没有暂停".into());
+    }
+    j.paused.store(false, Ordering::Relaxed);
+    state["status"] = json!("running");
+    j.pause_wake.notify_all();
     Ok(json!({"ok":true}))
 }
 
@@ -462,6 +548,9 @@ mod tests {
         .unwrap();
         let index = Arc::new(Job {
             cancelled: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            pause_wait: Mutex::new(()),
+            pause_wake: Condvar::new(),
             state: Mutex::new(
                 json!({"id":"index","op":"search","status":"running","ephemeral":true}),
             ),
@@ -472,6 +561,9 @@ mod tests {
             .insert("index".into(), index.clone());
         let report = Arc::new(Job {
             cancelled: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            pause_wait: Mutex::new(()),
+            pause_wake: Condvar::new(),
             state: Mutex::new(
                 json!({"id":"report","op":"clean_scan","status":"done","result":{"total":1},"finished_at":chrono::Utc::now().timestamp_millis()}),
             ),
@@ -554,6 +646,9 @@ mod tests {
         .unwrap();
         let job = Arc::new(Job {
             cancelled: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            pause_wait: Mutex::new(()),
+            pause_wake: Condvar::new(),
             state: Mutex::new(
                 json!({"id":"search","op":"search","status":"running","result":{"total":5}}),
             ),
@@ -567,6 +662,56 @@ mod tests {
         search_snapshot(|| panic!("cancelled search cannot regenerate a snapshot"));
         CURRENT.with(|current| *current.borrow_mut() = None);
         assert!(job.state.lock().unwrap().get("result").is_none());
+    }
+
+    #[test]
+    fn pause_blocks_checkpoint_until_resume() {
+        let temp = tempfile::tempdir().unwrap();
+        let core = Core::with_paths(
+            temp.path().join("state"),
+            temp.path().to_owned(),
+            temp.path().join("Trash"),
+        )
+        .unwrap();
+        let job = Arc::new(Job {
+            cancelled: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            pause_wait: Mutex::new(()),
+            pause_wake: Condvar::new(),
+            state: Mutex::new(json!({"id":"pause","status":"running"})),
+        });
+        core.jobs
+            .lock()
+            .unwrap()
+            .insert("pause".into(), job.clone());
+        pause(&core, &json!({"id":"pause"})).unwrap();
+        let waiting = job.clone();
+        let worker = std::thread::spawn(move || {
+            CURRENT.with(|current| *current.borrow_mut() = Some(waiting));
+            let result = checkpoint();
+            CURRENT.with(|current| *current.borrow_mut() = None);
+            result
+        });
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(job.state.lock().unwrap()["status"], "paused");
+        resume(&core, &json!({"id":"pause"})).unwrap();
+        worker.join().unwrap().unwrap();
+        assert_eq!(job.state.lock().unwrap()["status"], "running");
+    }
+
+    #[test]
+    fn mark_running_preserves_a_pause_requested_before_dispatch() {
+        let job = Arc::new(Job {
+            cancelled: AtomicBool::new(false),
+            paused: AtomicBool::new(true),
+            pause_wait: Mutex::new(()),
+            pause_wake: Condvar::new(),
+            state: Mutex::new(json!({"status":"paused"})),
+        });
+        CURRENT.with(|current| *current.borrow_mut() = Some(job.clone()));
+        mark_running();
+        CURRENT.with(|current| *current.borrow_mut() = None);
+        assert_eq!(job.state.lock().unwrap()["status"], "paused");
     }
 
     #[test]
@@ -598,6 +743,9 @@ mod tests {
         .unwrap();
         let job = Arc::new(Job {
             cancelled: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            pause_wait: Mutex::new(()),
+            pause_wake: Condvar::new(),
             state: Mutex::new(json!({"status":"queued"})),
         });
         core.jobs
@@ -621,7 +769,7 @@ mod tests {
         for i in 0..12 {
             let id = format!("job-{i}");
             let result = json!({"report":"x".repeat(1024*1024)});
-            core.jobs.lock().unwrap().insert(id.clone(),Arc::new(Job { cancelled:AtomicBool::new(false),state:Mutex::new(json!({"id":id,"status":"done","created":i,"finished_at":now+i,"result_bytes":1024*1024+20,"result":result})) }));
+            core.jobs.lock().unwrap().insert(id.clone(),Arc::new(Job { cancelled:AtomicBool::new(false), paused:AtomicBool::new(false), pause_wait:Mutex::new(()), pause_wake:Condvar::new(), state:Mutex::new(json!({"id":id,"status":"done","created":i,"finished_at":now+i,"result_bytes":1024*1024+20,"result":result})) }));
         }
         let summary = list(&core, &json!({})).unwrap();
         assert!(serde_json::to_vec(&summary).unwrap().len() < 12000);
@@ -658,6 +806,9 @@ mod tests {
             "copy".into(),
             Arc::new(Job {
                 cancelled: AtomicBool::new(false),
+                paused: AtomicBool::new(false),
+                pause_wait: Mutex::new(()),
+                pause_wake: Condvar::new(),
                 state: Mutex::new(
                     json!({"id":"copy", "op":"operate","status":"done","finished_at":1,
                 "result":{"requires_confirmation":true,"conflicts":["large report"]}}),

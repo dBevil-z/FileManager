@@ -81,6 +81,7 @@ export type SearchFilters = {
   days: string;
   textMode: boolean;
   showHidden?: boolean;
+  tag?: string;
 };
 export type SavedSearch = {
   id: string;
@@ -117,6 +118,7 @@ export type Catalog = {
   collections: Collection[];
   favourites: Place[];
   folderStyles: Record<string, { color?: string; symbol?: string }>;
+  fileTags: Record<string, string[]>;
   shelf: string[];
   holding: string[];
   quickAccess: string[];
@@ -208,7 +210,7 @@ export type OperationResult = {
 export type Job = {
   id: string;
   op: string;
-  status: "queued" | "running" | "done" | "cancelled" | "failed";
+  status: "queued" | "running" | "paused" | "done" | "cancelled" | "failed";
   completed: number;
   total: number;
   bytes: number;
@@ -270,6 +272,7 @@ export const emptyCatalog: Catalog = {
   collections: [],
   favourites: [],
   folderStyles: {},
+  fileTags: {},
   shelf: [],
   holding: [],
   quickAccess: [],

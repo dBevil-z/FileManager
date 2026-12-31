@@ -61,6 +61,31 @@ it("records a global open shortcut, rejects an in-app collision and keeps the ed
   expect(ui.container.querySelector('[role="dialog"]')).toBeNull();
 });
 
+it("recognizes GNOME terminal and text editor commands", async () => {
+  vi.mocked(desktop).mockImplementation(async (action) =>
+    action === "apps"
+      ? [
+          { id: "kgx", path: "/usr/bin/kgx" },
+          { id: "gnome-text-editor", path: "/usr/bin/gnome-text-editor" },
+        ]
+      : ([] as any),
+  );
+  const app = appContext();
+  const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  await click(button(ui.container, "打开方式"));
+  const [terminal, editor] = [
+    ...ui.container.querySelectorAll<HTMLSelectElement>("select"),
+  ];
+  expect(terminal.value).toBe("kgx");
+  expect(editor.value).toBe("gnome-text-editor");
+  expect(
+    [...terminal.options].find((option) => option.value === "kgx"),
+  ).toMatchObject({ disabled: false });
+  expect(
+    [...editor.options].find((option) => option.value === "gnome-text-editor"),
+  ).toMatchObject({ disabled: false });
+});
+
 it("defaults to office and text types and saves optional code types", async () => {
   const app = appContext();
   const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
@@ -300,6 +325,26 @@ it("keeps automatic Shelf triggers off by default and lets users opt in independ
     expect(app.updateSettings).toHaveBeenLastCalledWith({ [key]: true });
   }
   expect(button(container, app.settings.shelfShortcut)).toBeDefined();
+});
+
+it("disables automatic Shelf triggers on Wayland while keeping the local shortcut", async () => {
+  platform.native = true;
+  vi.mocked(desktop).mockImplementation(async (action) =>
+    action === "shelf_auto_supported" ? false : ([] as any),
+  );
+  const app = appContext();
+  const { container } = await mount(
+    providers(new ViewMemory(), <SettingsPage />, app),
+  );
+  await click(button(container, "桌面与 Drop Shelf"));
+  expect(button(container, "拖动显示 Shelf").disabled).toBe(true);
+  expect(button(container, "顶边触发").disabled).toBe(true);
+  expect(container.textContent).toContain(
+    "Wayland 下在 FileManager 获得焦点时可用。",
+  );
+  expect(button(container, app.settings.shelfShortcut)).toBeDefined();
+  await click(button(container, "拖动显示 Shelf"));
+  expect(app.updateSettings).not.toHaveBeenCalledWith({ shelfOnDrag: true });
 });
 
 it("appends unique Shelf pins, rejects overflow and applies movement to the latest catalog", async () => {

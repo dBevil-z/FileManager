@@ -40,6 +40,7 @@ function fixture(): Catalog {
           query: "notes",
           kind: "markdown",
           extension: "md",
+          tag: "重要",
           min: "",
           max: "",
           days: "",

@@ -1,4 +1,5 @@
 import { shortcutDefaults } from "../lib/shortcuts";
+import { remapFileTags } from "../lib/file-tags";
 import "../styles/file-actions-menu.css";
 import { addFavourites, removeFavourites } from "../lib/favourites";
 import { useViewState } from "../hooks/useViewState";
@@ -51,6 +52,7 @@ import {
   Star,
   RotateCcw,
   Info,
+  Tag,
   ExternalLink,
   Layers,
   Palette,
@@ -90,6 +92,7 @@ import { BatchToolsDialog } from "./BatchToolsDialog";
 import { TidyRules } from "./TidyRules";
 import { NewFileDialog, templates } from "./NewFileDialog";
 import { DirectoryUsage } from "./DirectoryUsage";
+import { FileTagsDialog } from "./FileTagsDialog";
 
 import { ArchiveDialog, canExtract } from "./ArchiveDialog";
 import {
@@ -802,6 +805,15 @@ export function FileBrowser({
           await request("rename_apply", {
             items: [{ path: entry.path, name }],
           });
+          const parent =
+            entry.path.slice(0, entry.path.lastIndexOf("/")) || "/";
+          const nextPath = parent === "/" ? `/${name}` : `${parent}/${name}`;
+          await app.updateCatalog((catalog) => ({
+            ...catalog,
+            fileTags: remapFileTags(catalog.fileTags, [
+              { from: entry.path, to: nextPath },
+            ]),
+          }));
           app.refreshAll();
         } catch (e) {
           app.notify(String(e), true);
@@ -1149,6 +1161,22 @@ export function FileBrowser({
             icon: <Eye size={15} />,
             key: shortcut("peek"),
             action: () => app.peek(target, entriesFor(target.path)),
+          },
+          {
+            label: t("文件信息"),
+            icon: <Info size={15} />,
+            action: () => app.showProperties(paths),
+          },
+          {
+            label: t("编辑标签…"),
+            icon: <Tag size={15} />,
+            action: () =>
+              app.showModal(
+                <FileTagsDialog
+                  entries={items}
+                  close={() => app.showModal(null)}
+                />,
+              ),
           },
           {
             label: t("更多打开方式"),
@@ -2500,6 +2528,23 @@ function BatchRename({
               setBusy(true);
               try {
                 await request("rename_apply", { items: rows });
+                await app.updateCatalog((catalog) => ({
+                  ...catalog,
+                  fileTags: remapFileTags(
+                    catalog.fileTags,
+                    rows.map((item) => {
+                      const parent =
+                        item.path.slice(0, item.path.lastIndexOf("/")) || "/";
+                      return {
+                        from: item.path,
+                        to:
+                          parent === "/"
+                            ? `/${item.name}`
+                            : `${parent}/${item.name}`,
+                      };
+                    }),
+                  ),
+                }));
                 app.refreshAll();
                 close();
               } catch (e) {

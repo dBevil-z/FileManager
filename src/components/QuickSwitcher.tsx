@@ -44,6 +44,7 @@ export function QuickSwitcher({
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("all");
   const { run, reset, busy, error, result } = useSearch();
+  const [taggedEntries, setTaggedEntries] = useState<Entry[]>([]);
   const groups = {
     all: t("全部"),
     folders: t("目录"),
@@ -74,6 +75,39 @@ export function QuickSwitcher({
     }, 300);
     return () => clearTimeout(timer);
   }, [term, searchFiles, roots, folder, boot.home, run, reset]);
+  useEffect(() => {
+    let active = true;
+    setTaggedEntries([]);
+    if (!show("files") || !term || (workspace && !roots?.length))
+      return () => {};
+    const needle = term.toLowerCase();
+    const allowedRoots = (roots ?? [folder || boot.home]).map((root) =>
+      normalizePath(root, boot.home),
+    );
+    const paths = Object.entries(catalog.fileTags)
+      .filter(([path, tags]) => {
+        const full = normalizePath(path, boot.home);
+        return (
+          allowedRoots.some(
+            (root) => full === root || full.startsWith(`${root}/`),
+          ) && tags.some((tag) => tag.toLowerCase().includes(needle))
+        );
+      })
+      .map(([path]) => path)
+      .slice(0, 40);
+    if (!paths.length) return () => {};
+    void Promise.all(
+      paths.map((path) =>
+        request<Entry>("file_info", { path }).catch(() => null),
+      ),
+    ).then((entries) => {
+      if (active)
+        setTaggedEntries(entries.filter((entry): entry is Entry => !!entry));
+    });
+    return () => {
+      active = false;
+    };
+  }, [term, catalog.fileTags, workspace, roots, folder, boot.home]);
   const status =
     error ||
     (searchFiles && (busy || !result)
@@ -143,9 +177,15 @@ export function QuickSwitcher({
         )
         .slice(0, scope === "all" ? 4 : 20)
     : [];
-  const files = (result?.entries ?? []).filter(
-    (e) => !folders.has(e.path) && !recent.some((item) => item.path === e.path),
-  );
+  const files = [...taggedEntries, ...(result?.entries ?? [])]
+    .filter(
+      (entry, index, all) =>
+        all.findIndex((item) => item.path === entry.path) === index,
+    )
+    .filter(
+      (e) =>
+        !folders.has(e.path) && !recent.some((item) => item.path === e.path),
+    );
   return (
     <Modal
       title={t("快速切换")}
@@ -316,7 +356,12 @@ export function QuickSwitcher({
                 >
                   <FileIcon entry={e} />
                   <span>{e.name}</span>
-                  <small>{displayPath(e.path, boot.home)}</small>
+                  <small>
+                    {displayPath(e.path, boot.home)}
+                    {catalog.fileTags[e.path]?.length
+                      ? ` · ${catalog.fileTags[e.path].join(", ")}`
+                      : ""}
+                  </small>
                 </button>
               ))}
               {status && <p role="status">{status}</p>}

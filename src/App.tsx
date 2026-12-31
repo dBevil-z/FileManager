@@ -86,6 +86,7 @@ import { Workspaces, WorkspaceEditor } from "./features/Workspaces";
 import { Bookmarks, BookmarkEditor } from "./features/Bookmarks";
 import { Shelf } from "./features/Shelf";
 import { keyString, shortcutDefaults } from "./lib/shortcuts";
+import { remapFileTags } from "./lib/file-tags";
 import {
   PluginsPage,
   InstallReview,
@@ -102,6 +103,7 @@ import {
 } from "./features/TaskCenter";
 import { DirectoryCompare } from "./features/DirectoryCompare";
 import { StartupUpdatePrompt } from "./features/Updates";
+import { Onboarding } from "./features/Onboarding";
 import { LanTransfer } from "./features/LanTransfer";
 import { tabsReducer, restoreTabs } from "./lib/tabs";
 import { clearPreviewCache } from "./lib/previews";
@@ -491,6 +493,9 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   }, [lanTask]);
   const [modal, setModal] = useState<ReactNode>(null);
   const [auxModal, setAuxModal] = useState<ReactNode>(null);
+  const [showOnboarding, setShowOnboarding] = useState(
+    !standalone && boot.settings.revision === 0 && boot.settings.data == null,
+  );
   const [updateVersion, setUpdateVersion] = useState<string>();
   const [properties, setProperties] = useState<string[]>([]);
   const [toast, setToast] = useState<{
@@ -554,6 +559,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     };
   }, [settings.shelfShortcut]);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const pendingTagMoves = useRef(new Set<string>());
   const [showJobs, setShowJobs] = useState(false);
   const history = useAsync(
     () =>
@@ -867,7 +873,15 @@ function Desktop({ boot }: { boot: Bootstrap }) {
           );
           Object.assign(args, { resolutions, replacement_versions });
         }
-        await request("job_start", { op: "operate", args });
+        const started = await request<{ id: string }>("job_start", {
+          op: "operate",
+          args,
+        });
+        if (kind === "move" && started.id) {
+          // Apply only the moves the worker reports as completed. A filesystem
+          // error or cancellation must not leave catalog tags at a new path.
+          pendingTagMoves.current.add(started.id);
+        }
         setShowJobs(true);
         return { count: paths.length };
       } catch (e) {
@@ -876,7 +890,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         return null;
       }
     },
-    [notify, refreshAll],
+    [notify, refreshAll, updateCatalog],
   );
   function goToLocation(path: string, file?: string) {
     if (page.type === "folder" && dual && activePane === 1) {
@@ -1028,6 +1042,39 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         setJobs((current) =>
           JSON.stringify(current) === JSON.stringify(next) ? current : next,
         );
+        for (const job of next) {
+          if (
+            !pendingTagMoves.current.has(job.id) ||
+            !["done", "failed", "cancelled"].includes(job.status)
+          )
+            continue;
+          pendingTagMoves.current.delete(job.id);
+          if (job.status !== "done") continue;
+          // Regular job polling intentionally omits result payloads. Fetch this
+          // one completed operation explicitly before applying tag mappings.
+          void request<Job[]>("jobs", { result_id: job.id })
+            .then(([detail]) => {
+              const completed = (
+                detail?.result as {
+                  completed?: { from?: string; to?: string | null }[];
+                }
+              )?.completed;
+              const mappings = Array.isArray(completed)
+                ? completed.filter(
+                    (item): item is { from: string; to: string } =>
+                      typeof item?.from === "string" &&
+                      typeof item?.to === "string",
+                  )
+                : [];
+              if (mappings.length) {
+                return updateCatalog((catalog) => ({
+                  ...catalog,
+                  fileTags: remapFileTags(catalog.fileTags, mappings),
+                }));
+              }
+            })
+            .catch(() => {});
+        }
         const ids = new Set(next.map((j) => j.id));
         for (const id of jobsSeen.current)
           if (!ids.has(id)) jobsSeen.current.delete(id);
@@ -1075,7 +1122,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     void poll();
     const localValue = setInterval(() => void poll(), 2000);
     return () => clearInterval(localValue);
-  }, [refreshAll, notify]);
+  }, [refreshAll, notify, updateCatalog]);
   useEffect(() => {
     setGit(null);
     setShowGit(false);
@@ -1350,6 +1397,11 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         }),
         listen("filemanager-data-changed", () => {
           void reload().catch(() => {});
+        }),
+        listen<{ shelf?: boolean }>("portal-shortcut-status", ({ payload }) => {
+          if (payload && typeof payload.shelf === "boolean") {
+            setLocalShelfShortcut(!payload.shelf);
+          }
         }),
         listen<string>("filemanager-files-changed", ({ payload }) =>
           window.dispatchEvent(
@@ -1662,6 +1714,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     prompt,
     confirm,
     pickFiles,
+    showProperties: setProperties,
     showModal: setModal,
     refresh,
     refreshAll,
@@ -2526,6 +2579,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         <StartupUpdatePrompt
           paused={
             !!(
+              showOnboarding ||
               modal ||
               (lan && !lanHidden) ||
               auxModal ||
@@ -2536,6 +2590,18 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             )
           }
         />
+        {showOnboarding && (
+          <Modal
+            wide
+            title={t("设置")}
+            onClose={() => {
+              setShowOnboarding(false);
+              void updateSettings({}).catch(() => {});
+            }}
+          >
+            <Onboarding onComplete={() => setShowOnboarding(false)} />
+          </Modal>
+        )}
         {lan && (
           <LanTransfer
             {...lan}

@@ -11,6 +11,8 @@ import {
   FolderOpen,
   History,
   ListChecks,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   Undo2,
@@ -52,7 +54,7 @@ const operations: Record<string, string> = {
   remote_sync_preview: "目录同步预览",
   remote_sync_apply: "传输所选缺失文件",
   remote_transfer: "批量远程传输",
-  remote_transfer_retry: "重试失败文件",
+  remote_transfer_retry: "重试可恢复文件",
   checksum_verify: "校验清单核对",
   remote_upload: "远程上传",
   remote_download: "远程下载",
@@ -74,6 +76,7 @@ const operations: Record<string, string> = {
 const statuses: Record<Job["status"], string> = {
   queued: "等待中",
   running: "进行中",
+  paused: "已暂停",
   done: "已完成",
   failed: "失败",
   cancelled: "已取消",
@@ -120,7 +123,11 @@ type TaskResult = Partial<TransferSummary> & {
 };
 
 function active(job: Job) {
-  return job.status === "running" || job.status === "queued";
+  return (
+    job.status === "running" ||
+    job.status === "queued" ||
+    job.status === "paused"
+  );
 }
 function needsConfirmation(job: Job) {
   return (job.result as TaskResult | undefined)?.requires_confirmation === true;
@@ -426,20 +433,34 @@ export function TaskRow({
   toggle: () => void;
 }) {
   const app = useApp();
-  const [cancelling, setCancelling] = useState(false);
-  async function cancel() {
-    setCancelling(true);
+  const [command, setCommand] = useState<"cancel" | "pause" | "resume" | null>(
+    null,
+  );
+  useEffect(() => {
+    if (
+      (command === "pause" && job.status === "paused") ||
+      (command === "resume" && job.status === "running") ||
+      (command === "cancel" && !active(job))
+    ) {
+      setCommand(null);
+    }
+  }, [command, job.status]);
+  async function runCommand(op: "job_cancel" | "job_pause" | "job_resume") {
+    setCommand(
+      op === "job_cancel" ? "cancel" : op === "job_pause" ? "pause" : "resume",
+    );
     try {
-      await request("job_cancel", { id: job.id });
+      await request(op, { id: job.id });
     } catch (error) {
-      setCancelling(false);
       app.notify(errorText(error), true);
+      setCommand(null);
     }
   }
   const state = needsConfirmation(job) ? "attention" : job.status;
   const Icon = {
     queued: Clock3,
     running: Activity,
+    paused: CirclePause,
     failed: CircleAlert,
     cancelled: CircleX,
     done: CircleCheck,
@@ -484,11 +505,29 @@ export function TaskRow({
             {state === "attention" ? t("待确认") : t(statuses[job.status])}
           </span>
         </button>
+        {job.status === "running" && (
+          <IconButton
+            label={t("暂停任务")}
+            disabled={command !== null}
+            onClick={() => void runCommand("job_pause")}
+          >
+            <Pause size={14} />
+          </IconButton>
+        )}
+        {job.status === "paused" && (
+          <IconButton
+            label={t("继续任务")}
+            disabled={command !== null}
+            onClick={() => void runCommand("job_resume")}
+          >
+            <Play size={14} />
+          </IconButton>
+        )}
         {active(job) && (
           <IconButton
             label={t("取消任务")}
-            disabled={cancelling}
-            onClick={() => void cancel()}
+            disabled={command !== null}
+            onClick={() => void runCommand("job_cancel")}
           >
             <X size={14} />
           </IconButton>

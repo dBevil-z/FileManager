@@ -59,6 +59,7 @@ export function appContext(
     prompt: vi.fn(async () => null),
     confirm: vi.fn(async () => false),
     pickFiles: vi.fn(async () => []),
+    showProperties: vi.fn(),
     showModal: vi.fn(),
     refreshAll: vi.fn(),
     open: vi.fn(),

@@ -1746,7 +1746,9 @@
     "传输所选（{0}）": "Auswahl übertragen ({0})",
     "传输所选缺失文件": "Ausgewählte fehlende Dateien übertragen",
     "重试 {0} 个失败文件": "{0} fehlgeschlagene Dateien erneut übertragen",
+    "重试 {0} 个可恢复文件": "{0} wiederherstellbare Dateien erneut übertragen",
     "重试失败文件": "Fehlgeschlagene Dateien erneut übertragen",
+    "重试可恢复文件": "Wiederherstellbare Dateien erneut übertragen",
     "远程起始目录": "Startordner auf dem Server",
     "显示 {0} 项差异，省略 {1} 个同尺寸近似时间或两边均为目录的项目。": "{0} Unterschiede sichtbar. Ausgeblendet: {1} Ordnerpaare oder Dateien mit gleicher Größe und ähnlicher Änderungszeit.",
     "结果已截断，请比较更小的目录。": "Ergebnis gekürzt. Vergleichen Sie kleinere Ordner.",
@@ -2450,6 +2452,22 @@
     "优先加速": "Proxy zuerst",
     "检查和下载更新时优先直连 GitHub，失败时使用第三方 gh-proxy.org。安装前验证官方签名。": "Updateprüfungen und Downloads laufen zuerst direkt über GitHub, bei Fehlern über den externen Proxy gh-proxy.org. Vor der Installation werden die offiziellen Signaturen geprüft.",
     "检查和下载更新时优先使用第三方 gh-proxy.org，失败时直连 GitHub。安装前验证官方签名。": "Updateprüfungen und Downloads laufen zuerst über den externen Proxy gh-proxy.org, bei Fehlern direkt über GitHub. Vor der Installation werden die offiziellen Signaturen geprüft.",
-    "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。": "Für Updateprüfungen und Downloads können Sie zwischen automatischer Verbindung, nur GitHub und bevorzugtem Proxy wählen."
+    "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。": "Für Updateprüfungen und Downloads können Sie zwischen automatischer Verbindung, nur GitHub und bevorzugtem Proxy wählen.",
+    "暂停任务": "Aufgabe pausieren",
+    "继续任务": "Aufgabe fortsetzen",
+    "已暂停": "Pausiert",
+    "Wayland 下在 FileManager 获得焦点时可用。": "Unter Wayland funktioniert dies, wenn FileManager aktiv ist.",
+    "编辑标签…": "Tags bearbeiten…",
+    "文件标签": "Datei-Tags",
+    "最多 {0} 个标签": "Bis zu {0} Tags",
+    "当前标签": "Aktuelle Tags",
+    "移除标签 {0}": "Tag {0} entfernen",
+    "尚未添加标签": "Noch keine Tags",
+    "输入标签，使用逗号分隔": "Tags durch Kommas trennen",
+    "添加": "Hinzufügen",
+    "保存后会替换所选项目的标签。": "Beim Speichern werden die Tags der ausgewählten Elemente ersetzt.",
+    "标签：{0}": "Tag: {0}",
+    "例如 重要": "z. B. Wichtig",
+    "Wayland 下由系统门户管理全局快捷键。": "Unter Wayland werden globale Tastenkürzel vom Systemportal verwaltet."
   }
 }

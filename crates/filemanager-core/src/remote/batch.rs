@@ -499,6 +499,32 @@ impl Report {
         json!({"report_id": token, "total": self.total, "completed": completed, "failed": failed, "pending": self.total - completed - failed, "bytes": self.bytes, "retryable": self.retry.len(), "connection_id": self.id, "bucket": self.bucket, "upload": self.upload})
     }
 }
+
+// Convert a plan item into the exact file information needed by a later
+// recovery attempt. Directories are intentionally omitted because retrying a
+// file creates its parent directory when needed.
+fn retry_file(item: &Item, roots: &[PathBuf]) -> Option<(ExactFile, Option<PathBuf>)> {
+    if item.is_dir {
+        return None;
+    }
+    let (relative, expected, root) = if let Some((index, source, snapshot)) = &item.source {
+        (
+            source.clone(),
+            Some(snapshot.clone()),
+            roots.get(*index).cloned(),
+        )
+    } else {
+        (item.relative.clone(), item.remote_expected.clone(), None)
+    };
+    Some((
+        ExactFile {
+            relative,
+            remote: item.remote.clone(),
+            expected,
+        },
+        root,
+    ))
+}
 #[derive(Default)]
 pub(super) struct Reports(HashMap<String, Report>);
 impl Reports {
@@ -716,6 +742,11 @@ fn execute(
                     break;
                 }
                 Err(error) => {
+                    if report.retry.len() < 1000
+                        && let Some(file) = retry_file(item, &root_paths)
+                    {
+                        report.retry.push(file);
+                    }
                     report.items.push(ItemResult {
                         path: item.remote.clone(),
                         is_dir: item.is_dir,
@@ -810,25 +841,10 @@ fn execute(
                     }
                     if item.is_dir {
                         blocked.push(item.remote.clone());
-                    } else if report.retry.len() < 1000 {
-                        let (relative, expected, root) =
-                            if let Some((index, source, snapshot)) = &item.source {
-                                (
-                                    source.clone(),
-                                    Some(snapshot.clone()),
-                                    root_paths.get(*index).cloned(),
-                                )
-                            } else {
-                                (item.relative.clone(), item.remote_expected.clone(), None)
-                            };
-                        report.retry.push((
-                            ExactFile {
-                                relative,
-                                remote: item.remote.clone(),
-                                expected,
-                            },
-                            root,
-                        ));
+                    } else if report.retry.len() < 1000
+                        && let Some(file) = retry_file(item, &root_paths)
+                    {
+                        report.retry.push(file);
                     }
                     report.items.push(ItemResult {
                         path: item.remote.clone(),
@@ -849,6 +865,14 @@ fn execute(
         Ok(())
     })?;
     for item in &plan.items[report.items.len()..] {
+        // A cancellation can happen before the current item starts. Keep every
+        // unprocessed regular file in the report so the user can continue the
+        // batch later. Directory entries are recreated by file retries.
+        if report.retry.len() < 1000
+            && let Some(file) = retry_file(item, &root_paths)
+        {
+            report.retry.push(file);
+        }
         report.items.push(ItemResult {
             path: item.remote.clone(),
             is_dir: item.is_dir,

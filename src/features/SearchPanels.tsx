@@ -43,6 +43,7 @@ export const defaultFilters: SearchFilters = {
   days: "",
   textMode: false,
   showHidden: false,
+  tag: "",
 };
 
 export const hasCriteria = (filters: SearchFilters) =>
@@ -52,7 +53,8 @@ export const hasCriteria = (filters: SearchFilters) =>
     filters.extension.trim().replace(/^\.+/, "") ||
     filters.min ||
     filters.max ||
-    filters.days,
+    filters.days ||
+    filters.tag?.trim(),
   );
 
 export function filterError(filters: SearchFilters) {
@@ -96,6 +98,8 @@ export function filterTags(
   if (filters.min) tags.push(["min", `≥ ${filters.min} MiB`]);
   if (filters.max) tags.push(["max", `≤ ${filters.max} MiB`]);
   if (filters.showHidden) tags.push(["showHidden", t("包含隐藏项")]);
+  if (filters.tag?.trim())
+    tags.push(["tag", t("标签：{0}", filters.tag.trim())]);
   return tags;
 }
 
@@ -194,6 +198,15 @@ export function SearchFilterPanel({
           placeholder={t("例如 pdf")}
           maxLength={32}
           onChange={(event) => update({ extension: event.target.value })}
+        />
+      </label>
+      <label className="search-field">
+        <span>{t("文件标签")}</span>
+        <input
+          value={draft.tag || ""}
+          maxLength={48}
+          placeholder={t("例如 重要")}
+          onChange={(event) => update({ tag: event.target.value })}
         />
       </label>
       <label className="search-field">

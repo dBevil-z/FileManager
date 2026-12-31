@@ -137,6 +137,7 @@ function search(value: unknown) {
     "query",
     "kind",
     "extension",
+    "tag",
     "min",
     "max",
     "days",
@@ -145,6 +146,7 @@ function search(value: unknown) {
   ]);
   check(
     [f.query, f.kind, f.extension].every((value) => string(value, 1024)) &&
+      optional(f.tag, (value) => string(value, 48)) &&
       typeof f.textMode === "boolean" &&
       optional(f.showHidden, (value) => typeof value === "boolean"),
   );
@@ -277,6 +279,7 @@ export function mergeBackup(catalog: Catalog, data: BackupData) {
         row.filters.query,
         row.filters.kind,
         row.filters.extension,
+        row.filters.tag ?? "",
         row.filters.min,
         row.filters.max,
         row.filters.days,

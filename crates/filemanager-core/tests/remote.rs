@@ -1108,6 +1108,7 @@ fn cancelled_batch_retains_completed_files_and_reports_every_unprocessed_item() 
     let profile = request(&app,"remote_save",json!({"config":s3(&format!("http://{}",server.server_addr())),"secret":{"value":"fixture-secret"}})).unwrap();
     let (notify, downloading) = mpsc::channel();
     let (resume, wait) = mpsc::channel();
+    let (retry_start, retry_ready) = mpsc::channel();
     let worker = thread::spawn(move || {
         let first = next_request(&server);
         assert_eq!(
@@ -1146,6 +1147,40 @@ fn cancelled_batch_retains_completed_files_and_reports_every_unprocessed_item() 
             Response::new(StatusCode(200), vec![], body, Some(131_072), None)
                 .with_chunked_threshold(usize::MAX),
         );
+        if retry_ready.recv_timeout(Duration::from_secs(5)).is_ok() {
+            for (path, size, body) in [
+                ("second.bin", 131_072, vec![3; 131_072]),
+                ("third.txt", 5, b"third".to_vec()),
+            ] {
+                let head = next_request(&server);
+                assert_eq!(
+                    (head.method(), head.url()),
+                    (
+                        &Method::Head,
+                        format!("/fixture-bucket/test/{path}").as_str()
+                    )
+                );
+                head.respond(
+                    Response::empty(200)
+                        .with_header(header("Content-Length", &size.to_string()))
+                        .with_chunked_threshold(usize::MAX),
+                )
+                .unwrap();
+                let get = next_request(&server);
+                assert_eq!(
+                    (get.method(), get.url()),
+                    (
+                        &Method::Get,
+                        format!("/fixture-bucket/test/{path}").as_str()
+                    )
+                );
+                get.respond(
+                    Response::new(StatusCode(200), vec![], Cursor::new(body), Some(size), None)
+                        .with_chunked_threshold(usize::MAX),
+                )
+                .unwrap();
+            }
+        }
     });
     let job=request(&app,"job_start",json!({"op":"remote_transfer","args":{"id":profile["id"],"revision":1,"direction":"download","paths":["first.txt","second.bin","third.txt"],"local_dir":output}})).unwrap();
     downloading.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1171,8 +1206,29 @@ fn cancelled_batch_retains_completed_files_and_reports_every_unprocessed_item() 
     assert_eq!(report["count"], 3);
     assert_eq!(report["items"][1]["status"], "unprocessed");
     assert_eq!(report["items"][2]["status"], "unprocessed");
+    assert_eq!(result["retryable"], 2);
     assert_eq!(fs::read(output.join("first.txt")).unwrap(), b"keep");
     assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+    retry_start.send(()).unwrap();
+    let retry_job = request(
+        &app,
+        "job_start",
+        json!({"op":"remote_transfer_retry","args":{"id":profile["id"],"report_id":result["report_id"]}}),
+    )
+    .unwrap();
+    assert_eq!(finish_job(&app, &retry_job["id"])["status"], "done");
+    let retry_results = request(&app, "jobs", json!({"result_id":retry_job["id"]})).unwrap();
+    let retry_result = &retry_results
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["id"] == retry_job["id"])
+        .unwrap()["result"];
+    assert_eq!(retry_result["total"], 2);
+    assert_eq!(retry_result["completed"], 2);
+    assert_eq!(retry_result["failed"], 0);
+    assert_eq!(fs::read(output.join("second.bin")).unwrap().len(), 131_072);
+    assert_eq!(fs::read(output.join("third.txt")).unwrap(), b"third");
     worker.join().unwrap();
 }
 

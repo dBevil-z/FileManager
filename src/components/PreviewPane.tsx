@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Star,
   Terminal,
+  Tag,
   X,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
@@ -43,6 +44,7 @@ import {
   loadPreview,
   type PreviewData,
 } from "./FileIcon";
+import { FileTagsDialog } from "./FileTagsDialog";
 import { Button, Empty, ErrorState, IconButton, Loading, Modal } from "./ui";
 import "../styles/preview-pane.css";
 
@@ -550,6 +552,7 @@ export function FileProperties({
   paths: string[];
   close: () => void;
 }) {
+  const [editingTags, setEditingTags] = useState(false);
   const info = useAsync(
     () =>
       Promise.all(paths.map((path) => request<Entry>("file_info", { path }))),
@@ -565,6 +568,18 @@ export function FileProperties({
           <Properties entry={entry} data={null} />
         </section>
       ))}
+      {info.data && (
+        <Button onClick={() => setEditingTags(true)}>
+          <Tag size={14} />
+          {t("编辑标签…")}
+        </Button>
+      )}
+      {editingTags && info.data && (
+        <FileTagsDialog
+          entries={info.data}
+          close={() => setEditingTags(false)}
+        />
+      )}
     </Modal>
   );
 }
@@ -578,6 +593,7 @@ function Properties({
   data: PreviewData | null;
   autoMeasure?: boolean;
 }) {
+  const app = useApp();
   const date = (stamp: number | null) =>
     stamp == null
       ? t("文件系统未提供")
@@ -586,13 +602,24 @@ function Properties({
           timeStyle: "short",
         });
   const meta = data?.metadata || {};
+  const access = entry.writable ? t("可读写") : t("只读");
+  const mode =
+    entry.mode == null ? "" : ` · ${entry.mode.toString(8).padStart(4, "0")}`;
   const rows: [string, string][] = [
     [t("种类"), kindLabel(entry)],
     [t("修改时间"), date(entry.modified)],
     [t("创建时间"), date(entry.created)],
-    [t("访问权限"), entry.writable ? t("可读写") : t("只读")],
+    [t("访问权限"), access + mode],
   ];
   if (!isFolder(entry)) rows.splice(1, 0, [t("大小"), formatBytes(entry.size)]);
+  if (entry.allocated != null)
+    rows.push([t("占用空间"), formatBytes(entry.allocated)]);
+  if (entry.links != null)
+    rows.push([t("硬链接数"), entry.links.toLocaleString(getLocale())]);
+  const tags = app.catalog.fileTags[entry.path] || [];
+  if (tags.length) rows.push([t("文件标签"), tags.join("、")]);
+  if (entry.inode != null)
+    rows.push([t("Inode"), entry.inode_text || String(entry.inode)]);
   if (meta.width) rows.push([t("尺寸"), `${meta.width} × ${meta.height}`]);
   if (meta.Pages) rows.push([t("页数"), String(meta.Pages)]);
   if (meta.Author) rows.push([t("作者"), String(meta.Author)]);

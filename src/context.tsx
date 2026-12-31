@@ -68,6 +68,7 @@ export type AppContextValue = {
     limit?: number;
     initial?: string;
   }) => Promise<string[]>;
+  showProperties: (paths: string[]) => void;
   showModal: (node: ReactNode | null) => void;
   refresh: number;
   refreshAll: () => void;

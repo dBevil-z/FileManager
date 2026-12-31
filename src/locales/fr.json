@@ -1746,7 +1746,9 @@
     "传输所选（{0}）": "Transférer la sélection ({0})",
     "传输所选缺失文件": "Transférer les fichiers manquants sélectionnés",
     "重试 {0} 个失败文件": "Réessayer les {0} fichiers en échec",
+    "重试 {0} 个可恢复文件": "Réessayer les {0} fichiers récupérables",
     "重试失败文件": "Réessayer les fichiers en échec",
+    "重试可恢复文件": "Réessayer les fichiers récupérables",
     "远程起始目录": "Dossier de départ distant",
     "显示 {0} 项差异，省略 {1} 个同尺寸近似时间或两边均为目录的项目。": "{0} différences affichées. {1} éléments ignorés car de même taille et de dates proches ou tous deux des dossiers.",
     "结果已截断，请比较更小的目录。": "Résultats tronqués. Comparez des dossiers plus petits.",
@@ -2450,6 +2452,22 @@
     "优先加速": "Proxy en priorité",
     "检查和下载更新时优先直连 GitHub，失败时使用第三方 gh-proxy.org。安装前验证官方签名。": "La recherche et le téléchargement des mises à jour passent par GitHub, puis par le proxy tiers gh-proxy.org en cas d’échec. Les signatures officielles sont vérifiées avant l’installation.",
     "检查和下载更新时优先使用第三方 gh-proxy.org，失败时直连 GitHub。安装前验证官方签名。": "La recherche et le téléchargement des mises à jour passent par le proxy tiers gh-proxy.org, puis directement par GitHub en cas d’échec. Les signatures officielles sont vérifiées avant l’installation.",
-    "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。": "Pour rechercher et télécharger les mises à jour, choisissez le mode automatique, GitHub uniquement ou le proxy en priorité."
+    "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。": "Pour rechercher et télécharger les mises à jour, choisissez le mode automatique, GitHub uniquement ou le proxy en priorité.",
+    "暂停任务": "Mettre la tâche en pause",
+    "继续任务": "Reprendre la tâche",
+    "已暂停": "En pause",
+    "Wayland 下在 FileManager 获得焦点时可用。": "Sous Wayland, cela fonctionne lorsque FileManager est actif.",
+    "编辑标签…": "Modifier les étiquettes…",
+    "文件标签": "Étiquettes de fichier",
+    "最多 {0} 个标签": "Jusqu’à {0} étiquettes",
+    "当前标签": "Etiquettes actuelles",
+    "移除标签 {0}": "Supprimer l’étiquette {0}",
+    "尚未添加标签": "Aucune étiquette",
+    "输入标签，使用逗号分隔": "Saisissez des étiquettes séparées par des virgules",
+    "添加": "Ajouter",
+    "保存后会替换所选项目的标签。": "Enregistrer remplace les étiquettes des éléments sélectionnés.",
+    "标签：{0}": "Étiquette : {0}",
+    "例如 重要": "ex. Important",
+    "Wayland 下由系统门户管理全局快捷键。": "Sous Wayland, les raccourcis globaux sont gérés par le portail système."
   }
 }

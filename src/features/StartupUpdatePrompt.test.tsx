@@ -166,12 +166,15 @@ it("allows manual checks for a skipped version and persists the startup preferen
   expect(button(ui.container, "下载并安装")).toBeDefined();
 });
 
-function mockDesktopBoot(checkUpdatesOnStartup = true) {
+function mockDesktopBoot(checkUpdatesOnStartup = true, fresh = false) {
   vi.mocked(request).mockImplementation(async (op, args: any = {}) => {
     if (op === "bootstrap")
       return {
         ...boot,
-        settings: { revision: 0, data: { checkUpdatesOnStartup } },
+        settings: {
+          revision: 0,
+          data: fresh ? null : { checkUpdatesOnStartup },
+        },
         session: { revision: 0, data: { page: { type: "about" } } },
       } as any;
     if (op === "jobs" || op === "mounts") return [] as any;
@@ -187,6 +190,21 @@ function mockDesktopBoot(checkUpdatesOnStartup = true) {
     return null as any;
   });
 }
+
+it("opens onboarding on a fresh install, then presents the detected update", async () => {
+  mockDesktopBoot(true, true);
+  const ui = await mount(<App />);
+  await settle();
+  expect(ui.container.querySelector('[aria-label="设置"]')).not.toBeNull();
+  for (let i = 0; i < 3; i++) await click(button(ui.container, "继续"));
+  await click(button(ui.container, "保存"));
+  await settle();
+  expect(ui.container.querySelector('[aria-label="设置"]')).toBeNull();
+  expect(ui.container.textContent).toContain("9.0.0");
+  expect(
+    rpc.mock.calls.filter(([name]) => name === "update_check"),
+  ).toHaveLength(1);
+});
 
 it("keeps a version above Settings after Later and reopens the dialog without another check", async () => {
   mockDesktopBoot();

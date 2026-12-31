@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PreviewPane } from "./PreviewPane";
+import { FileProperties, PreviewPane } from "./PreviewPane";
 import { request, desktop } from "../api";
 import { ViewMemory } from "../lib/view-memory";
 import {
@@ -192,6 +192,27 @@ it("restores the inspector width after remount and resets it on double click", a
     "dblclick",
   );
   expect(memory.get("preview:width")).toBe(0);
+});
+
+it("shows filesystem metadata in file properties", async () => {
+  vi.mocked(request).mockResolvedValueOnce({
+    ...file,
+    mode: 0o640,
+    allocated: 4096,
+    links: 2,
+    inode: 123,
+  });
+  const ui = await mount(
+    providers(
+      new ViewMemory(),
+      <FileProperties paths={[file.path]} close={vi.fn()} />,
+    ),
+  );
+  await settle();
+  expect(ui.container.textContent).toContain("可读写 · 0640");
+  expect(ui.container.textContent).toContain("4 KB");
+  expect(ui.container.textContent).toContain("2");
+  expect(ui.container.textContent).toContain("123");
 });
 
 it("scans only the folder left selected after rapid navigation", async () => {

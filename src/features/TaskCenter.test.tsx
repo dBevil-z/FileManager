@@ -224,6 +224,17 @@ it("pins active jobs, avoids fetching partial data and cancels just the selected
   expect(button(container, "取消任务").disabled).toBe(true);
 });
 
+it("pauses and resumes a running task", async () => {
+  rpc.mockResolvedValue({ ok: true });
+  const { container, row } = await setup([
+    { ...base, status: "running", total: 8, finished_at: undefined },
+  ]);
+  await click(row(0));
+  await click(button(container, "暂停任务"));
+  expect(rpc).toHaveBeenCalledWith("job_pause", { id: "A" });
+  expect(button(container, "暂停任务").disabled).toBe(true);
+});
+
 it("scopes filters to each tab, checks undo eligibility and reports conflicts", async () => {
   rpc.mockImplementation(async (op) =>
     op === "history"

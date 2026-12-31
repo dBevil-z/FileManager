@@ -62,6 +62,39 @@ const languageKeywords = languages
   })
   .join(" ");
 
+const terminalApps = [
+  "konsole",
+  "gnome-terminal",
+  "kgx",
+  "gnome-console",
+  "ptyxis",
+  "kitty",
+  "alacritty",
+  "xfce4-terminal",
+  "mate-terminal",
+  "terminator",
+  "tilix",
+  "qterminal",
+  "foot",
+  "xterm",
+  "x-terminal-emulator",
+];
+const editorApps = [
+  "code",
+  "cursor",
+  "zed",
+  "idea",
+  "webstorm",
+  "pycharm",
+  "subl",
+  "kate",
+  "gnome-text-editor",
+  "gedit",
+  "mousepad",
+  "xed",
+  "pluma",
+];
+
 export function SettingsPage() {
   const app = useApp();
   const s = app.settings;
@@ -72,10 +105,36 @@ export function SettingsPage() {
         : Promise.resolve(null),
     [s.openShortcut],
   );
+  const shelfAutoSupported = useAsync(
+    () =>
+      native ? desktop<boolean>("shelf_auto_supported") : Promise.resolve(true),
+    [],
+  );
+  const portalShortcut = useAsync(
+    () =>
+      native
+        ? desktop<{ wayland: boolean; open: boolean; error?: string | null }>(
+            "portal_shortcut_status",
+          )
+        : Promise.resolve(null),
+    [s.openShortcut, s.shelfShortcut],
+  );
+  const portalWayland = portalShortcut.data?.wayland === true;
+  const openRegistered =
+    openShortcut.data === true ||
+    (portalWayland && portalShortcut.data?.open === true);
   const apps = useAsync(
     () => desktop<{ id: string; path: string }[]>("apps"),
     [],
   );
+  const terminal =
+    apps.data && !apps.data.some((a) => a.id === s.terminal)
+      ? apps.data.find((a) => terminalApps.includes(a.id))?.id || s.terminal
+      : s.terminal;
+  const editor =
+    apps.data && !apps.data.some((a) => a.id === s.editor)
+      ? apps.data.find((a) => editorApps.includes(a.id))?.id || s.editor
+      : s.editor;
   const [logsOpen, setLogsOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const update = (v: Partial<Settings>) =>
@@ -342,43 +401,33 @@ export function SettingsPage() {
                   description={t("打开当前目录，或在项目中启动 Agent。")}
                 >
                   <Select
-                    value={s.terminal}
+                    value={terminal}
                     onChange={(e) => update({ terminal: e.target.value })}
                   >
-                    {["konsole", "gnome-terminal", "kitty", "alacritty"].map(
-                      (id) => (
-                        <option
-                          key={id}
-                          value={id}
-                          disabled={
-                            apps.data
-                              ? !apps.data.some((a) => a.id === id)
-                              : false
-                          }
-                        >
-                          {id}
-                          {apps.data && !apps.data.some((a) => a.id === id)
-                            ? t(" · 未安装")
-                            : ""}
-                        </option>
-                      ),
-                    )}
+                    {terminalApps.map((id) => (
+                      <option
+                        key={id}
+                        value={id}
+                        disabled={
+                          apps.data
+                            ? !apps.data.some((a) => a.id === id)
+                            : false
+                        }
+                      >
+                        {id}
+                        {apps.data && !apps.data.some((a) => a.id === id)
+                          ? t(" · 未安装")
+                          : ""}
+                      </option>
+                    ))}
                   </Select>
                 </Row>
                 <Row title={t("默认编辑器")}>
                   <Select
-                    value={s.editor}
+                    value={editor}
                     onChange={(e) => update({ editor: e.target.value })}
                   >
-                    {[
-                      "code",
-                      "cursor",
-                      "zed",
-                      "idea",
-                      "webstorm",
-                      "pycharm",
-                      "kate",
-                    ].map((id) => (
+                    {editorApps.map((id) => (
                       <option
                         key={id}
                         value={id}
@@ -590,20 +639,31 @@ export function SettingsPage() {
                 </Row>
                 <Row
                   title={t("拖动文件时显示 Shelf")}
-                  description={t(
-                    "X11 拖动检测；Wayland 采用快捷键与顶边触发。",
-                  )}
+                  description={
+                    shelfAutoSupported.data === false
+                      ? t("Wayland 下在 FileManager 获得焦点时可用。")
+                      : t("X11 拖动检测；Wayland 采用快捷键与顶边触发。")
+                  }
                 >
                   <Toggle
                     label={t("拖动显示 Shelf")}
                     checked={s.shelfOnDrag}
+                    disabled={shelfAutoSupported.data === false}
                     onChange={(v) => update({ shelfOnDrag: v })}
                   />
                 </Row>
-                <Row title={t("顶边悬停触发")}>
+                <Row
+                  title={t("顶边悬停触发")}
+                  description={
+                    shelfAutoSupported.data === false
+                      ? t("Wayland 下在 FileManager 获得焦点时可用。")
+                      : undefined
+                  }
+                >
                   <Toggle
                     label={t("顶边触发")}
                     checked={s.shelfOnHover}
+                    disabled={shelfAutoSupported.data === false}
                     onChange={(v) => update({ shelfOnHover: v })}
                   />
                 </Row>
@@ -734,10 +794,12 @@ export function SettingsPage() {
                   keywords={s.openShortcut + " Wayland Win+E"}
                   description={
                     <>
-                      {t(
-                        "应用需在后台运行；若系统已占用 Win+E，请改用其他组合键。Wayland 请在系统快捷键中绑定 filemanager。",
-                      )}
-                      {openShortcut.data === false && (
+                      {portalWayland
+                        ? t("Wayland 下由系统门户管理全局快捷键。")
+                        : t(
+                            "应用需在后台运行；若系统已占用 Win+E，请改用其他组合键。Wayland 请在系统快捷键中绑定 filemanager。",
+                          )}
+                      {openShortcut.data === false && !portalWayland && (
                         <>
                           <br />
                           <span role="status" className="danger-text">
@@ -750,12 +812,30 @@ export function SettingsPage() {
                     </>
                   }
                 >
-                  <button
-                    className="shortcut-key"
-                    onClick={() => setEditing("open")}
-                  >
-                    {s.openShortcut}
-                  </button>
+                  <>
+                    <button
+                      className="shortcut-key"
+                      onClick={() => setEditing("open")}
+                    >
+                      {s.openShortcut}
+                    </button>
+                    {native &&
+                      shelfAutoSupported.data === false &&
+                      !portalWayland &&
+                      !openRegistered && (
+                        <Button
+                          onClick={async () => {
+                            try {
+                              await desktop("open_system_shortcuts");
+                            } catch (error) {
+                              app.notify(errorText(error), true);
+                            }
+                          }}
+                        >
+                          {t("设置快捷键")}
+                        </Button>
+                      )}
+                  </>
                 </Row>
                 {shortcuts.map(({ id, label, value }) => (
                   <Row key={id} title={label} keywords={value}>

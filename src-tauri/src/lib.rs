@@ -3,6 +3,7 @@ mod diagnostics;
 mod graphics;
 mod integration;
 mod native;
+mod portal_shortcuts;
 mod shelf;
 mod updates;
 use diagnostics::Diagnostics;
@@ -41,6 +42,10 @@ pub struct NativeState {
     pending_route: Mutex<Option<Value>>,
     registered_shortcut: Mutex<Option<String>>,
     registered_open_shortcut: Mutex<Option<String>>,
+    pub(crate) portal_open_shortcut: std::sync::atomic::AtomicBool,
+    pub(crate) portal_shelf_shortcut: std::sync::atomic::AtomicBool,
+    pub(crate) portal_shortcut_error: Mutex<Option<String>>,
+    pub(crate) portal_shortcut_cancel: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     startup_warnings: Mutex<Vec<String>>,
 }
 

@@ -341,6 +341,7 @@ export function AdvancedSearch({
       query: next.query.trim(),
       kind: next.kind,
       extension: next.extension.trim().replace(/^\.+/, ""),
+      tag: next.tag?.trim() || undefined,
       min_size: next.min
         ? Math.round(Number(next.min) * 1024 * 1024)
         : undefined,

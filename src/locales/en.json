@@ -1746,7 +1746,9 @@
     "传输所选（{0}）": "Transfer selected ({0})",
     "传输所选缺失文件": "Transfer selected missing files",
     "重试 {0} 个失败文件": "Retry {0} failed files",
+    "重试 {0} 个可恢复文件": "Retry {0} recoverable files",
     "重试失败文件": "Retry failed files",
+    "重试可恢复文件": "Retry recoverable files",
     "远程起始目录": "Remote starting folder",
     "显示 {0} 项差异，省略 {1} 个同尺寸近似时间或两边均为目录的项目。": "Showing {0} differences. Hidden: {1} directory pairs or files with matching sizes and similar times.",
     "结果已截断，请比较更小的目录。": "Result limit reached. Compare smaller folders.",
@@ -2450,6 +2452,22 @@
     "优先加速": "Proxy first",
     "检查和下载更新时优先直连 GitHub，失败时使用第三方 gh-proxy.org。安装前验证官方签名。": "Update checks and downloads try GitHub first, then the third-party proxy gh-proxy.org if needed. Official signatures are verified before installation.",
     "检查和下载更新时优先使用第三方 gh-proxy.org，失败时直连 GitHub。安装前验证官方签名。": "Update checks and downloads try the third-party proxy gh-proxy.org first, then GitHub directly if needed. Official signatures are verified before installation.",
-    "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。": "Choose automatic routing, GitHub only or proxy first for update checks and downloads."
+    "检查和下载更新时可选择自动切换线路、仅直连 GitHub 或优先加速。": "Choose automatic routing, GitHub only or proxy first for update checks and downloads.",
+    "暂停任务": "Pause task",
+    "继续任务": "Resume task",
+    "已暂停": "Paused",
+    "Wayland 下在 FileManager 获得焦点时可用。": "On Wayland, this works while FileManager has focus.",
+    "编辑标签…": "Edit tags…",
+    "文件标签": "File tags",
+    "最多 {0} 个标签": "Up to {0} tags",
+    "当前标签": "Current tags",
+    "移除标签 {0}": "Remove tag {0}",
+    "尚未添加标签": "No tags yet",
+    "输入标签，使用逗号分隔": "Enter tags, separated by commas",
+    "添加": "Add",
+    "保存后会替换所选项目的标签。": "Saving replaces tags on the selected items.",
+    "标签：{0}": "Tag: {0}",
+    "例如 重要": "e.g. Important",
+    "Wayland 下由系统门户管理全局快捷键。": "On Wayland, global shortcuts are managed by the system portal."
   }
 }
