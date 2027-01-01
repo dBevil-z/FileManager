@@ -13,6 +13,20 @@ describe("theme backgrounds", () => {
     expect(isThemeImageData("data:image/svg+xml;base64,AAAA")).toBe(false);
     expect(isThemeBackground({ kind: "image", dataUrl: data })).toBe(true);
     expect(
+      isThemeBackground({
+        kind: "image",
+        dataUrl: data,
+        opacity: 0.24,
+        blur: 12,
+      }),
+    ).toBe(true);
+    expect(
+      isThemeBackground({ kind: "image", dataUrl: data, opacity: 0.41 }),
+    ).toBe(false);
+    expect(isThemeBackground({ kind: "image", dataUrl: data, blur: 33 })).toBe(
+      false,
+    );
+    expect(
       isThemeBackground({ kind: "image", dataUrl: "file:///tmp/a.png" }),
     ).toBe(false);
     expect(isThemeBackground({ kind: "builtin", id: "mist" })).toBe(true);

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { skins } from "./themes";
-import { exportTheme, parseTheme, customSkins } from "./theme-packages";
+import {
+  customSkins,
+  exportTheme,
+  isSettingsWithinLimit,
+  parseTheme,
+} from "./theme-packages";
 
 const pack = () => ({
   schema_version: 1,
@@ -11,6 +16,14 @@ const pack = () => ({
   light: skins[2].light,
 });
 describe("theme packages", () => {
+  it("keeps settings below the native storage limit", () => {
+    expect(
+      isSettingsWithinLimit({ data: "x".repeat(8 * 1024 * 1024 - 20) }),
+    ).toBe(true);
+    expect(isSettingsWithinLimit({ data: "x".repeat(8 * 1024 * 1024) })).toBe(
+      false,
+    );
+  });
   it("roundtrips supported tokens without persisting an imported id or code", () => {
     const skin = parseTheme(JSON.stringify(pack()), "custom-test");
     expect(skin.name).toBe("My Ocean");
@@ -30,7 +43,7 @@ describe("theme packages", () => {
       { ...pack(), name: "\u0000test" },
     ])
       expect(() => parseTheme(JSON.stringify(value))).toThrow();
-    expect(() => parseTheme(" ".repeat(768 * 1024 + 1))).toThrow();
+    expect(() => parseTheme(" ".repeat(3 * 1024 * 1024 + 1))).toThrow();
   });
   it("validates themes restored from storage and excludes built-in ids and duplicates", () => {
     const valid = parseTheme(JSON.stringify(pack()), "custom-test");

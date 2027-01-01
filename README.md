@@ -14,11 +14,11 @@
 
 Find a recent document, organize files side by side and save the tabs and panes in a workspace. Reopen the project to pick up where you left off.
 
-[**Download 0.3.3**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.3) · [What’s new](docs/releases/v0.3.3.md) · [Changelog](CHANGELOG.md) · [Upgrade guide](docs/releases.md)
+[**Download 0.3.4**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.4) · [What’s new](docs/releases/v0.3.4.md) · [Changelog](CHANGELOG.md) · [Upgrade guide](docs/releases.md)
 
 ![Folder tabs, breadcrumbs, illustrations and a live preview in the file browser](docs/screenshots/filemanager-main.png)
 
-<p align="center"><em>FileManager 0.3.3 main window with sample files and paths.</em></p>
+<p align="center"><em>FileManager 0.3.4 main window with sample files and paths.</em></p>
 
 [File browser](#file-browser) · [File picker](#pick-files-in-other-apps) · [LAN sharing](#share-files-on-your-lan) · [Advanced Search](#advanced-search) · [Features](#features) · [Get started](#get-started) · [Plugins](#plugins) · [Technology](#technology) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [License](LICENSE)
 
@@ -75,7 +75,7 @@ Search can use an existing `plocate` index. Press Enter to scan directories even
 | Storage tools | Browse internal drives, removable drives and MTP phones separately. Smart Clean previews large files, old downloads, installers, recordings and known caches before manual review. |
 | Remote storage       | Connect Aliyun Drive through a local CloudDrive2 installation. With an approved developer app, sign in directly to Aliyun Drive or Baidu Netdisk by QR for read-only access. WebDAV supports Nutstore, Nextcloud and OpenList. Browse, preview and transfer files over NAS (SMB), MinIO, S3-compatible storage, Alibaba Cloud OSS, SFTP, FTP, and explicit FTPS. Inspect volumes and manage parity and accounts on the local Docker NAS. See the [connection guide](docs/remote-storage.md). |
 | Developer tools      | Inspect Git status, open terminals and editors, manage local AI project/MCP configuration, review supported usage logs, and inspect local services.                                 |
-| Personalization      | Choose ten light/dark skins, four low-saturation built-in backgrounds or a local PNG, JPEG or WebP image, folder colours and symbols, a system theme, shortcuts, and reduced motion. |
+| Personalization      | Choose ten light/dark skins, four low-saturation built-in backgrounds or a local PNG, JPEG or WebP image. Apply a background to the current theme or all themes, preview it, adjust blur, and choose from six folder styles alongside folder colours and symbols, a system theme, shortcuts, and reduced motion. |
 | Desktop integration  | Opt into the GNOME or KDE default file manager and file chooser, tray, login startup, CLI, KRunner and D-Bus. New profiles leave automatic Drop Shelf triggers off.                                                                         |
 | Extensions           | Install, review, enable, update, or remove local plugins. Launch tools from the plugin center or a file's context menu.                                                             |
 
@@ -148,8 +148,8 @@ The plugin center ships a local catalog. Script tools run in a fresh QuickJS run
 
 [**Download FileManager for Linux**](https://github.com/dBevil-z/FileManager/releases/latest) · [Release notes](https://github.com/dBevil-z/FileManager/releases) · [Update guide](docs/releases.md)
 
-- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.3.3_amd64.deb`.
-- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.3.3_amd64.AppImage --appimage-extract-and-run`.
+- On **Ubuntu/Debian**, download the `.deb` and install it with `sudo apt install ./FileManager_0.3.4_amd64.deb`.
+- To run the **AppImage**, download it and mark it executable. If FUSE is unavailable, run `./FileManager_0.3.4_amd64.AppImage --appimage-extract-and-run`.
 - Startup checks notify you of newer stable releases, with installation, remind-later and skip-version choices. Disable startup checks or check manually in **Settings / About → Software updates**. Downloads are signed. Installation and restart remain explicit. Versions before 0.2.4 need a one-time manual upgrade.
 - By default, update checks and downloads try GitHub first, then the third-party proxy `gh-proxy.org` if the connection fails. Choose **GitHub only** or **Proxy first** under [**Update route**](docs/releases.md#updating-in-the-app).
 
@@ -181,11 +181,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # Alternatively, install the Debian package:
-sudo apt install ./target/release/bundle/deb/FileManager_0.3.3_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.4_amd64.deb
 
 # Or run the generated AppImage:
-chmod +x target/release/bundle/appimage/FileManager_0.3.3_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.3.3_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.4_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.4_amd64.AppImage
 ```
 
 On [GNOME](docs/file-tools.md#gnome-default-file-manager) or [KDE](docs/file-tools.md#kde-default-file-manager), select **Settings → Default file manager → Use FileManager** after installation. This sets up folders, **Show in folder**, `Win+E` and the portal file chooser for your account. Select **Restore previous settings** before uninstalling.

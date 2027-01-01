@@ -44,8 +44,13 @@ import {
   Select,
   Toggle,
 } from "../components/ui";
-import { builtinBackgrounds, skins } from "../lib/themes";
-import { customSkins } from "../lib/theme-packages";
+import {
+  builtinBackgrounds,
+  resolveThemeBackground,
+  skins,
+  type ThemeBackground,
+} from "../lib/themes";
+import { customSkins, isSettingsWithinLimit } from "../lib/theme-packages";
 import { validateThemeBackground } from "../lib/theme-background";
 import { ThemePackages } from "./ThemePackages";
 import { CatalogBackup } from "./CatalogBackup";
@@ -138,12 +143,20 @@ export function SettingsPage() {
       : s.editor;
   const [logsOpen, setLogsOpen] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const update = (v: Partial<Settings>) =>
-    void app.updateSettings(v).catch(() => {});
+  const update = (
+    v: Partial<Settings> | ((value: Settings) => Partial<Settings>),
+  ) => void app.updateSettings(v).catch(() => {});
   const themes = [...skins, ...customSkins(s.customSkins)];
   const current = themes.find((theme) => theme.id === s.skin) || skins[1];
+  const activeBackground = resolveThemeBackground(
+    current,
+    s.themeBackgrounds,
+    s.themeBackground,
+    s.themeBackgroundScope,
+  );
   const [clearing, setClearing] = useState(false);
   const [backgroundBusy, setBackgroundBusy] = useState(false);
+  const [backgroundPreviewOpen, setBackgroundPreviewOpen] = useState(false);
   const shortcuts = Object.entries(shortcutLabels).map(([id, label]) => ({
     id,
     label: t(label),
@@ -160,7 +173,21 @@ export function SettingsPage() {
       );
       const background = { kind: "image" as const, dataUrl: data_url };
       await validateThemeBackground(background);
-      await app.updateSettings({ themeBackground: background });
+      await app.updateSettings((value) => {
+        const change =
+          value.themeBackgroundScope === "global"
+            ? { themeBackground: background }
+            : {
+                themeBackground: null,
+                themeBackgrounds: {
+                  ...value.themeBackgrounds,
+                  [value.skin]: background,
+                },
+              };
+        if (!isSettingsWithinLimit({ ...value, ...change }))
+          throw new Error("本地设置过大");
+        return change;
+      });
     } catch (error) {
       app.notify(errorText(error), true);
     } finally {
@@ -209,6 +236,8 @@ export function SettingsPage() {
                       folderColor,
                       folderStyle,
                       themeBackground: null,
+                      themeBackgrounds: {},
+                      themeBackgroundScope: "theme",
                     });
                   }
                 }}
@@ -302,11 +331,36 @@ export function SettingsPage() {
                       className={`skin-card ${s.skin === skin.id ? "selected" : ""}`}
                       aria-pressed={s.skin === skin.id}
                       onClick={() =>
-                        update({
-                          skin: skin.id,
-                          accent: skin.accent,
-                          folderColor: skin.folder,
-                          themeBackground: skin.background,
+                        update((value) => {
+                          const previous =
+                            [...skins, ...customSkins(value.customSkins)].find(
+                              (item) => item.id === value.skin,
+                            ) || skins[1];
+                          const themeBackgrounds = {
+                            ...value.themeBackgrounds,
+                          };
+                          if (!Object.hasOwn(themeBackgrounds, value.skin))
+                            themeBackgrounds[value.skin] =
+                              resolveThemeBackground(
+                                previous,
+                                value.themeBackgrounds,
+                                value.themeBackground,
+                                value.themeBackgroundScope,
+                              );
+                          if (!Object.hasOwn(themeBackgrounds, skin.id))
+                            themeBackgrounds[skin.id] = skin.background ?? null;
+                          return {
+                            skin: skin.id,
+                            accent: skin.accent,
+                            folderColor: skin.folder,
+                            themeBackground:
+                              value.themeBackgroundScope === "global"
+                                ? value.themeBackground
+                                : null,
+                            themeBackgrounds,
+                            themeBackgroundScope:
+                              value.themeBackgroundScope || "theme",
+                          };
                         })
                       }
                     >
@@ -314,10 +368,22 @@ export function SettingsPage() {
                         className="skin-sample"
                         style={{
                           background: skin.dark[0],
-                          backgroundImage:
-                            skin.background?.kind === "builtin"
-                              ? `linear-gradient(#0002, #0002), url("${builtinBackgrounds[skin.background.id]?.dark}")`
-                              : undefined,
+                          backgroundImage: (() => {
+                            const background = resolveThemeBackground(
+                              skin,
+                              s.themeBackgrounds,
+                              s.themeBackgroundScope === "global" ||
+                                skin.id === s.skin
+                                ? s.themeBackground
+                                : undefined,
+                              s.themeBackgroundScope,
+                            );
+                            return background?.kind === "image"
+                              ? `linear-gradient(#0002, #0002), url("${background.dataUrl}")`
+                              : background?.kind === "builtin"
+                                ? `linear-gradient(#0002, #0002), url("${builtinBackgrounds[background.id]?.dark}")`
+                                : undefined;
+                          })(),
                           backgroundSize: "cover",
                           color: skin.accent,
                         }}
@@ -347,15 +413,40 @@ export function SettingsPage() {
                     {t("选择背景图片")}
                   </Button>
                   <Button
-                    disabled={backgroundBusy || s.themeBackground === null}
-                    onClick={() => update({ themeBackground: null })}
+                    disabled={backgroundBusy || activeBackground === null}
+                    onClick={() =>
+                      update((value) =>
+                        value.themeBackgroundScope === "global"
+                          ? { themeBackground: null }
+                          : {
+                              themeBackground: null,
+                              themeBackgrounds: {
+                                ...value.themeBackgrounds,
+                                [value.skin]: null,
+                              },
+                            },
+                      )
+                    }
                   >
                     {t("清除背景图片")}
                   </Button>
+                  {activeBackground?.kind === "image" && (
+                    <button
+                      type="button"
+                      className="theme-background-preview"
+                      onClick={() => setBackgroundPreviewOpen(true)}
+                    >
+                      <img
+                        src={activeBackground.dataUrl}
+                        alt={t("已选背景图片")}
+                      />
+                      <span>{t("查看已选图片")}</span>
+                    </button>
+                  )}
                   <small className="muted">
-                    {s.themeBackground?.kind === "image"
+                    {activeBackground?.kind === "image"
                       ? t("正在使用自定义背景图片")
-                      : s.themeBackground?.kind === "builtin"
+                      : activeBackground?.kind === "builtin"
                         ? t("正在使用内置背景图片")
                         : t("可选低饱和背景图片，图片只显示在应用底层")}
                   </small>
@@ -368,6 +459,98 @@ export function SettingsPage() {
                     "JSON",
                   ].join(" ")}
                 />
+                <Row
+                  title={t("背景应用范围")}
+                  description={t("可只应用当前主题，也可应用到所有主题。")}
+                >
+                  <Select
+                    value={s.themeBackgroundScope || "theme"}
+                    onChange={(event) => {
+                      const scope = event.target.value as "theme" | "global";
+                      update((value) => {
+                        const selected =
+                          [...skins, ...customSkins(value.customSkins)].find(
+                            (item) => item.id === value.skin,
+                          ) || skins[1];
+                        const active = resolveThemeBackground(
+                          selected,
+                          value.themeBackgrounds,
+                          value.themeBackground,
+                          value.themeBackgroundScope,
+                        );
+                        if (scope === "global")
+                          return {
+                            themeBackground: active,
+                            themeBackgroundScope: scope,
+                          };
+                        return {
+                          themeBackground: null,
+                          themeBackgroundScope: scope,
+                          themeBackgrounds: {
+                            ...value.themeBackgrounds,
+                            [value.skin]: active,
+                          },
+                        };
+                      });
+                    }}
+                  >
+                    <option value="theme">{t("仅当前主题")}</option>
+                    <option value="global">{t("所有主题")}</option>
+                  </Select>
+                </Row>
+                {activeBackground?.kind === "image" && (
+                  <Row
+                    title={t("背景模糊")}
+                    description={t("调整背景图片的模糊程度。")}
+                  >
+                    <label className="range-setting">
+                      <input
+                        type="range"
+                        min="0"
+                        max="32"
+                        step="1"
+                        aria-label={t("背景模糊")}
+                        value={activeBackground.blur ?? 0}
+                        onChange={(event) => {
+                          const background: ThemeBackground = {
+                            ...activeBackground,
+                            blur: Number(event.target.value),
+                          };
+                          update((value) =>
+                            value.themeBackgroundScope === "global"
+                              ? { themeBackground: background }
+                              : {
+                                  themeBackground: null,
+                                  themeBackgrounds: {
+                                    ...value.themeBackgrounds,
+                                    [value.skin]: background,
+                                  },
+                                },
+                          );
+                        }}
+                      />
+                      <span>{activeBackground.blur ?? 0}px</span>
+                    </label>
+                  </Row>
+                )}
+                {backgroundPreviewOpen &&
+                  activeBackground?.kind === "image" && (
+                    <Modal
+                      title={t("背景图片预览")}
+                      onClose={() => setBackgroundPreviewOpen(false)}
+                      wide
+                    >
+                      <img
+                        className="theme-background-preview-large"
+                        src={activeBackground.dataUrl}
+                        alt={t("已选背景图片")}
+                        style={{
+                          filter: `blur(${activeBackground.blur ?? 0}px)`,
+                          transform: "scale(1.03)",
+                        }}
+                      />
+                    </Modal>
+                  )}
                 {native && (
                   <GraphicsSetting
                     data-keywords={[t("渲染显卡"), "GPU", t("软件渲染")].join(
@@ -413,10 +596,7 @@ export function SettingsPage() {
                     />
                   </div>
                 </Row>
-                <Row
-                  title={t("文件夹样式")}
-                  description={t("玻璃、纯色、扁平与系统蓝色。")}
-                >
+                <Row title={t("文件夹样式")}>
                   <GlassFolder
                     color={s.folderColor}
                     style={s.folderStyle}
@@ -433,6 +613,8 @@ export function SettingsPage() {
                     <option value="glass">{t("玻璃")}</option>
                     <option value="plain">{t("纯色")}</option>
                     <option value="flat">{t("扁平")}</option>
+                    <option value="paper">{t("纸页")}</option>
+                    <option value="card">{t("卡片")}</option>
                     <option value="system">{t("系统")}</option>
                   </Select>
                 </Row>

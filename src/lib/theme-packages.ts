@@ -2,7 +2,14 @@ import { builtinBackgrounds, contrast, type Skin } from "./themes";
 import { isThemeBackground } from "./theme-background";
 
 export const MAX_CUSTOM_SKINS = 12;
-const MAX_THEME_BYTES = 768 * 1024;
+const MAX_THEME_BYTES = 3 * 1024 * 1024;
+export const MAX_SETTINGS_BYTES = 8 * 1024 * 1024;
+
+export function isSettingsWithinLimit(value: unknown): boolean {
+  return (
+    new TextEncoder().encode(JSON.stringify(value)).length <= MAX_SETTINGS_BYTES
+  );
+}
 const fields = [
   "schema_version",
   "name",
@@ -20,7 +27,7 @@ export function parseTheme(
   id = `custom-${crypto.randomUUID()}`,
 ): Skin {
   if (new TextEncoder().encode(text).length > MAX_THEME_BYTES)
-    throw new Error("主题包最多 768 KiB");
+    throw new Error("主题包最多 3 MiB");
   let value: unknown;
   try {
     value = JSON.parse(text);

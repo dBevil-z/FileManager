@@ -297,8 +297,19 @@ export function AboutPage() {
             </>
           ) : notes === "release" ? (
             <div className="release-notes">
-              <h3>0.3.3 · FileManager</h3>
+              <h3>0.3.4 · FileManager</h3>
               <ul>
+                <li>
+                  {t(
+                    "背景图片可只应用于当前主题或全部主题，可查看已选图片并调节 0 到 32 px 的模糊。",
+                  )}
+                </li>
+                <li>{t("增加纸页和卡片两种文件夹样式，并适配明暗主题。")}</li>
+                <li>
+                  {t(
+                    "旧版背景设置会自动迁移到当前主题，主题图片使用 FileManager 内部文件选择器。",
+                  )}
+                </li>
                 <li>
                   {t(
                     "局域网传输现在会在任务中心持续显示，可查看进度、打开传输页或停止会话。",

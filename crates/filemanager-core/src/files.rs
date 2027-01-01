@@ -237,7 +237,7 @@ pub fn read_text(core: &Core, args: &Value) -> Result<Value> {
     )
 }
 pub fn read_theme_image(core: &Core, args: &Value) -> Result<Value> {
-    const MAX_BYTES: u64 = 512 * 1024;
+    const MAX_BYTES: u64 = 2 * 1024 * 1024;
     const MAX_PIXELS: u64 = 16_000_000;
     let path = paths::decode(core, str_arg(args, "path")?)?;
     let mime = match path
@@ -254,7 +254,7 @@ pub fn read_theme_image(core: &Core, args: &Value) -> Result<Value> {
     };
     let metadata = fs::metadata(&path).map_err(err)?;
     if !metadata.is_file() || metadata.len() > MAX_BYTES {
-        return Err("背景图片仅支持 512 KiB 以内的 PNG、JPEG 或 WebP".into());
+        return Err("背景图片仅支持 2 MiB 以内的 PNG、JPEG 或 WebP".into());
     }
     let bytes = fs::read(&path).map_err(err)?;
     let mut reader = image::ImageReader::new(Cursor::new(&bytes))

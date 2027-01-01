@@ -107,7 +107,8 @@ import { Onboarding } from "./features/Onboarding";
 import { LanTransfer } from "./features/LanTransfer";
 import { tabsReducer, restoreTabs } from "./lib/tabs";
 import { clearPreviewCache } from "./lib/previews";
-import { applySkin } from "./lib/themes";
+import { applySkin, resolveThemeBackground, skins } from "./lib/themes";
+import { customSkins } from "./lib/theme-packages";
 import {
   endNativeDrag,
   takeDropKind,
@@ -195,6 +196,23 @@ const FileProperties = lazy(() =>
     default: m.FileProperties,
   })),
 );
+
+function loadSettings(data?: Partial<Settings> | null): Settings {
+  const hasLegacyBackground = data && Object.hasOwn(data, "themeBackground");
+  const scope = data?.themeBackgroundScope ?? "theme";
+  const themeBackgrounds =
+    data?.themeBackgrounds ??
+    (hasLegacyBackground
+      ? { [data?.skin ?? defaultSettings.skin]: data?.themeBackground ?? null }
+      : {});
+  return {
+    ...defaultSettings,
+    ...data,
+    themeBackgrounds,
+    themeBackgroundScope: scope,
+    repositoryUrl: migrateRepositoryUrl(data?.repositoryUrl),
+  };
+}
 
 export default function App() {
   useLanguage();
@@ -414,11 +432,9 @@ function Desktop({ boot }: { boot: Bootstrap }) {
   const catalogRef = useRef(catalog);
   const catalogRevision = useRef(boot.catalog.revision);
   const catalogQueue = useRef(Promise.resolve());
-  const [settings, setSettings] = useState<Settings>({
-    ...defaultSettings,
-    ...boot.settings.data,
-    repositoryUrl: migrateRepositoryUrl(boot.settings.data?.repositoryUrl),
-  });
+  const [settings, setSettings] = useState<Settings>(() =>
+    loadSettings(boot.settings.data),
+  );
   useLayoutEffect(() => {
     void setLanguage(settings.language);
   }, [settings.language]);
@@ -936,12 +952,21 @@ function Desktop({ boot }: { boot: Bootstrap }) {
             ? "dark"
             : "light"
           : settings.theme;
+      const skin =
+        [...skins, ...customSkins(settings.customSkins)].find(
+          (value) => value.id === settings.skin,
+        ) || skins[1];
       applySkin(
         settings.skin,
         document.documentElement.dataset.theme as "light" | "dark",
         settings.accent,
         settings.customSkins,
-        settings.themeBackground,
+        resolveThemeBackground(
+          skin,
+          settings.themeBackgrounds,
+          settings.themeBackground,
+          settings.themeBackgroundScope,
+        ),
       );
       document.documentElement.dataset.reduceMotion = String(
         settings.reduceMotion,
@@ -957,6 +982,8 @@ function Desktop({ boot }: { boot: Bootstrap }) {
     settings.reduceMotion,
     settings.customSkins,
     settings.themeBackground,
+    settings.themeBackgrounds,
+    settings.themeBackgroundScope,
   ]);
   useEffect(() => {
     const localValue = window.setTimeout(
@@ -1338,11 +1365,7 @@ function Desktop({ boot }: { boot: Bootstrap }) {
         setCatalog(catalogRef.current);
       }
       if (s.revision > settingsRevision.current) {
-        settingsRef.current = {
-          ...defaultSettings,
-          ...s.data,
-          repositoryUrl: migrateRepositoryUrl(s.data?.repositoryUrl),
-        };
+        settingsRef.current = loadSettings(s.data);
         settingsRevision.current = s.revision;
         setSettings(settingsRef.current);
       }

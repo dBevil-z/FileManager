@@ -21,6 +21,8 @@
   background-size: cover;
   background-repeat: no-repeat;
   opacity: var(--theme-image-opacity, 0);
+  filter: blur(var(--theme-image-blur, 0px));
+  transform: scale(1.03);
 }
 .app-shell > * {
   position: relative;
@@ -847,6 +849,69 @@
     color-mix(in srgb, var(--folder-color) 80%, white),
     var(--folder-color)
   );
+}
+.glass-folder.style-paper .folder-back {
+  background: color-mix(in srgb, var(--folder-color) 22%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--folder-color) 38%, var(--line-strong));
+  box-shadow: inset 0 1px 0 #ffffff38;
+}
+.glass-folder.style-paper .folder-paper {
+  background: linear-gradient(var(--surface), var(--surface-2));
+  box-shadow: 0 -1px 2px #00000012;
+}
+.glass-folder.style-paper .folder-front {
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--folder-color) 48%, var(--surface)),
+    color-mix(in srgb, var(--folder-color) 78%, var(--surface-2))
+  );
+  border-color: color-mix(in srgb, var(--folder-color) 46%, var(--line-strong));
+  box-shadow:
+    inset 0 1px 0 #ffffff38,
+    0 3px 5px #00000012;
+  transform: perspective(400px) rotateX(-3deg);
+}
+.glass-folder.style-paper .folder-front svg {
+  color: color-mix(in srgb, var(--folder-color) 40%, var(--text));
+}
+.glass-folder.style-card .folder-back {
+  inset: 8px 2px 1px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--folder-color) 26%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--folder-color) 42%, var(--line-strong));
+  transform: rotate(-3deg);
+}
+.glass-folder.style-card .folder-back:before {
+  display: none;
+}
+.glass-folder.style-card .folder-paper {
+  top: 10px;
+  left: 15px;
+  right: 14px;
+  height: 58px;
+  opacity: 0.72;
+  transform: rotate(3deg);
+}
+.glass-folder.style-card .folder-front {
+  inset: 21px 0 -1px;
+  border-radius: 12px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--folder-color) 44%, var(--surface)),
+    color-mix(in srgb, var(--folder-color) 78%, var(--surface-2))
+  );
+  border-color: color-mix(in srgb, var(--folder-color) 55%, var(--line-strong));
+  box-shadow:
+    0 5px 10px #00000018,
+    inset 0 1px 0 #ffffff42;
+  transform: none;
+}
+.glass-folder.style-card .folder-front svg {
+  color: color-mix(in srgb, var(--folder-color) 38%, var(--text));
+}
+.glass-folder.style-card .folder-shine {
+  top: 22px;
+  opacity: 0.55;
 }
 .glass-folder.style-system {
   --folder-color: #7dadd8 !important;
@@ -4381,4 +4446,16 @@ html[data-shelf="true"] .modal.file-picker {
   margin: 0;
   overflow: auto;
   min-height: min(200px, 35vh);
+}
+.glass-folder.small.style-card .folder-back {
+  inset: 4px 0 0;
+  border-radius: 2px;
+  transform: none;
+}
+.glass-folder.small.style-paper .folder-front,
+.glass-folder.small.style-card .folder-front {
+  inset: 8px -1px -1px;
+  border-radius: 2px;
+  padding: 0;
+  transform: none;
 }

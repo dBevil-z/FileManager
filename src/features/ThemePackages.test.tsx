@@ -35,7 +35,9 @@ it("previews before changing settings, cancels without saving, and applies after
   expect(ui.container.textContent).not.toContain("My theme");
   await click(button(ui.container, "导入主题包"));
   await click(button(ui.container, "导入并应用"));
-  expect(app.updateSettings).toHaveBeenCalledWith(
+  const change = vi.mocked(app.updateSettings).mock.calls.at(-1)![0];
+  const saved = typeof change === "function" ? change(app.settings) : change;
+  expect(saved).toEqual(
     expect.objectContaining({
       customSkins: [expect.objectContaining({ name: "My theme" })],
       accent: skins[2].accent,

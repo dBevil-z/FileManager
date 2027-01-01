@@ -4,10 +4,16 @@ import { useApp } from "../context";
 import { request, errorText } from "../api";
 import { t } from "../i18n";
 import { Button, Modal } from "../components/ui";
-import { builtinBackgrounds, skins, type Skin } from "../lib/themes";
+import {
+  builtinBackgrounds,
+  resolveThemeBackground,
+  skins,
+  type Skin,
+} from "../lib/themes";
 import {
   customSkins,
   exportTheme,
+  isSettingsWithinLimit,
   MAX_CUSTOM_SKINS,
   parseTheme,
 } from "../lib/theme-packages";
@@ -39,12 +45,24 @@ export function ThemePackages() {
     if (!preview) return;
     setBusy(true);
     try {
-      await app.updateSettings({
-        customSkins: [...custom, preview],
-        skin: preview.id,
-        accent: preview.accent,
-        folderColor: preview.folder,
-        themeBackground: preview.background ?? null,
+      await app.updateSettings((value) => {
+        const next = {
+          ...value,
+          customSkins: [...custom, preview],
+          skin: preview.id,
+          accent: preview.accent,
+          folderColor: preview.folder,
+          themeBackground:
+            value.themeBackgroundScope === "global"
+              ? (preview.background ?? null)
+              : null,
+          themeBackgrounds: {
+            ...value.themeBackgrounds,
+            [preview.id]: preview.background ?? null,
+          },
+        };
+        if (!isSettingsWithinLimit(next)) throw new Error("本地设置过大");
+        return next;
       });
       setPreview(null);
       app.notify(t("主题已导入"));
@@ -71,10 +89,15 @@ export function ThemePackages() {
         name,
         text: exportTheme({
           ...active,
-          background:
-            app.settings.themeBackground === null
-              ? undefined
-              : (app.settings.themeBackground ?? active.background),
+          background: (() => {
+            const background = resolveThemeBackground(
+              active,
+              app.settings.themeBackgrounds,
+              app.settings.themeBackground,
+              app.settings.themeBackgroundScope,
+            );
+            return background ?? undefined;
+          })(),
           accent: /^#[\da-f]{6}$/i.test(app.settings.accent)
             ? app.settings.accent
             : active.accent,
@@ -110,12 +133,20 @@ export function ThemePackages() {
                 return;
               setBusy(true);
               try {
-                await app.updateSettings({
-                  customSkins: custom.filter((v) => v.id !== active.id),
-                  skin: skins[1].id,
-                  accent: skins[1].accent,
-                  folderColor: skins[1].folder,
-                  themeBackground: skins[1].background ?? null,
+                await app.updateSettings((value) => {
+                  const themeBackgrounds = { ...value.themeBackgrounds };
+                  delete themeBackgrounds[active.id];
+                  return {
+                    customSkins: custom.filter((v) => v.id !== active.id),
+                    skin: skins[1].id,
+                    accent: skins[1].accent,
+                    folderColor: skins[1].folder,
+                    themeBackground:
+                      value.themeBackgroundScope === "global"
+                        ? (skins[1].background ?? null)
+                        : null,
+                    themeBackgrounds,
+                  };
                 });
               } catch (e) {
                 app.notify(errorText(e), true);
@@ -129,7 +160,7 @@ export function ThemePackages() {
         )}
       </div>
       <p className="muted">
-        {t("支持 JSON 颜色与图片主题包，最多 768 KiB、12 个自定义主题。")}
+        {t("支持 JSON 颜色与图片主题包，最多 3 MiB、12 个自定义主题。")}
       </p>
       {preview && (
         <Modal

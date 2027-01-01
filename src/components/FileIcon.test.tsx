@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FileIcon, RemoteFileIcon } from "./FileIcon";
+import { FileIcon, GlassFolder, RemoteFileIcon } from "./FileIcon";
 import { desktop, request } from "../api";
 import { ViewMemory } from "../lib/view-memory";
 import type { Entry } from "../types";
@@ -74,6 +74,18 @@ it("uses local type icons and badges remotely without resolving local paths", as
   expect(desktop).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
 });
+
+it.each(["glass", "plain", "flat", "paper", "card", "system"])(
+  "renders the selectable folder style %s",
+  async (style) => {
+    const { container } = await mount(
+      providers(new ViewMemory(), <GlassFolder style={style} />),
+    );
+    expect(
+      container.querySelector(`.glass-folder.style-${style}`),
+    ).not.toBeNull();
+  },
+);
 it("shows desktop icons even with thumbnails disabled and falls back when loading fails", async () => {
   vi.mocked(desktop).mockResolvedValue("data:image/png;base64,icon");
   const memory = new ViewMemory();

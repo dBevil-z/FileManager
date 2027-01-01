@@ -462,3 +462,44 @@
     max-width: 49cqw;
   }
 }
+.theme-background-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 4px 9px 4px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11px;
+}
+.theme-background-preview:hover {
+  border-color: var(--accent);
+}
+.theme-background-preview img {
+  width: 34px;
+  height: 25px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.theme-background-preview-large {
+  display: block;
+  max-width: 100%;
+  max-height: 62vh;
+  margin: 0 auto;
+  border-radius: 9px;
+  object-fit: contain;
+}
+.range-setting {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 180px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.range-setting input {
+  width: 150px;
+  accent-color: var(--accent);
+}

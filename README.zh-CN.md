@@ -14,11 +14,11 @@
 
 在一个窗口里找回上次打开的文档，对照两个目录整理素材，再把标签页和双栏布局存进工作空间。下次打开项目，就能从上次的位置继续。
 
-[**下载 0.3.3**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.3) · [本版变化](docs/releases/v0.3.3.md) · [更新日志](CHANGELOG.zh-CN.md) · [升级指南](docs/releases.zh-CN.md)
+[**下载 0.3.4**](https://github.com/dBevil-z/FileManager/releases/tag/v0.3.4) · [本版变化](docs/releases/v0.3.4.md) · [更新日志](CHANGELOG.zh-CN.md) · [升级指南](docs/releases.zh-CN.md)
 
 ![文件浏览器中的目录标签、地址栏、插画缩略图与右侧预览](docs/screenshots/filemanager-main.zh-CN.png)
 
-<p align="center"><em>FileManager 0.3.3 · 主窗口使用示例文件与路径。</em></p>
+<p align="center"><em>FileManager 0.3.4 · 主窗口使用示例文件与路径。</em></p>
 
 [文件浏览](#文件浏览) · [系统选择器](#在其他应用中选择文件) · [局域网分享](#在局域网收发文件) · [高级搜索](#高级搜索) · [功能](#功能) · [开始使用](#开始使用) · [插件](#插件) · [技术栈](#技术栈) · [路线图](ROADMAP.zh-CN.md) · [参与开发](CONTRIBUTING.zh-CN.md) · [许可证](LICENSE)
 
@@ -75,7 +75,7 @@
 | 存储工具 | 侧栏和位置页分别列出本机、外接盘和 MTP 手机。智能清理自动列出大文件、旧下载、安装包、录屏和常用缓存，复核后才执行清理。 |
 | 远程存储   | 阿里云盘默认通过本机安装的 CloudDrive2 连接。已有获批开发者应用的用户可扫码直连阿里云盘或百度网盘，只读浏览、预览和下载。通过 WebDAV 连接坚果云、Nextcloud 或 OpenList。另支持 NAS（SMB）、MinIO、S3 兼容存储、阿里云 OSS、SFTP、FTP 和显式 FTPS，可浏览目录、预览文件并在后台上传、下载。可管理本机 Docker NAS 的存储卷、校验和账号。见[接入指南](docs/remote-storage.zh-CN.md)。 |
 | 开发工具   | 只读 Git 状态、终端和编辑器、本地 AI 项目/MCP 配置、受支持日志的用量统计与本机服务。                                                 |
-| 外观定制   | 十套明暗皮肤、四套低饱和内置背景和本机图片、自定义强调色、文件夹颜色与符号、跟随系统、快捷键和减少动态效果。 |
+| 外观定制   | 十套明暗皮肤、四套低饱和内置背景和本机图片，可按当前主题或全部主题应用、预览并调节模糊；另有六种文件夹样式、自定义强调色、文件夹颜色与符号、跟随系统、快捷键和减少动态效果。 |
 | 桌面集成   | 可选 GNOME 或 KDE 默认文件管理器和系统选择器、托盘、登录启动、CLI、KRunner 和 D-Bus。新配置默认关闭拖动和顶边悬停唤起 Drop Shelf。                                                               |
 | 扩展能力   | 插件安装审核、启停、更新、卸载；从插件中心或文件右键菜单运行工具。                                                                   |
 
@@ -122,7 +122,7 @@
 
 在 **设置 → 外观 → 界面语言** 中可选择简体中文、英语、日语、德语、法语、西班牙语、俄语和韩语。切换后立即生效，重启后保留选择。
 
-十套协调的皮肤：**鸢尾紫、石墨、深海蓝、林间、暖砂、暮樱、晨雾、纸页、苔原、夜海**。其中四套提供低饱和背景，也可以选择本机 PNG、JPEG 或 WebP 图片。每套均支持明暗主题，并可调整强调色与文件夹样式。
+十套协调的皮肤：**鸢尾紫、石墨、深海蓝、林间、暖砂、暮樱、晨雾、纸页、苔原、夜海**。其中四套提供低饱和背景，也可以选择本机 PNG、JPEG 或 WebP 图片。背景可以只应用于当前主题或全部主题，可查看已选图片并调节模糊。每套均支持明暗主题，并可调整强调色与六种文件夹样式。
 
 ![外观设置](docs/screenshots/filemanager-settings.zh-CN.png)
 
@@ -150,8 +150,8 @@
 
 [**下载 Linux 版 FileManager**](https://github.com/dBevil-z/FileManager/releases/latest) · [版本说明](https://github.com/dBevil-z/FileManager/releases) · [更新指南](docs/releases.zh-CN.md)
 
-- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.3.3_amd64.deb`。
-- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.3.3_amd64.AppImage --appimage-extract-and-run`。
+- **Ubuntu/Debian** 下载 `.deb` 后执行 `sudo apt install ./FileManager_0.3.4_amd64.deb`。
+- **AppImage** 下载后赋予执行权限并运行。FUSE 不可用时，执行 `./FileManager_0.3.4_amd64.AppImage --appimage-extract-and-run`。
 - 启动时后台检查稳定版本，发现更新后可选择安装、稍后提醒或跳过此版本。可在 **设置 / 关于 → 软件更新** 关闭启动检查或手动检查，验证签名后由你选择安装、重启。0.2.4 以前的版本需要先手动升级一次。
 - 检查更新和下载安装包默认先直连 GitHub，连接失败后通过第三方 `gh-proxy.org` 重试。可在 [**更新线路**](docs/releases.zh-CN.md#在应用中更新) 选择 **仅 GitHub 直连** 或 **优先加速**。
 
@@ -183,11 +183,11 @@ pnpm tauri build --no-sign
 ./scripts/install-user.sh
 
 # 也可安装生成的 Debian 软件包：
-sudo apt install ./target/release/bundle/deb/FileManager_0.3.3_amd64.deb
+sudo apt install ./target/release/bundle/deb/FileManager_0.3.4_amd64.deb
 
 # 或运行生成的 AppImage：
-chmod +x target/release/bundle/appimage/FileManager_0.3.3_amd64.AppImage
-./target/release/bundle/appimage/FileManager_0.3.3_amd64.AppImage
+chmod +x target/release/bundle/appimage/FileManager_0.3.4_amd64.AppImage
+./target/release/bundle/appimage/FileManager_0.3.4_amd64.AppImage
 ```
 
 [GNOME](docs/file-tools.zh-CN.md#gnome-默认文件管理器) 或 [KDE](docs/file-tools.zh-CN.md#kde-默认文件管理器) 用户安装后，可在 **设置 → 默认文件管理器** 点击 **一键替换**，为当前用户设置打开文件夹、在文件夹中显示、`Win+E` 和系统文件选择器。卸载前请先点击 **恢复原设置**。

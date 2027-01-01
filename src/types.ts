@@ -127,6 +127,11 @@ export type Catalog = {
 export type Settings = {
   customSkins?: import("./lib/themes").Skin[];
   themeBackground?: import("./lib/themes").ThemeBackground | null;
+  themeBackgrounds?: Record<
+    string,
+    import("./lib/themes").ThemeBackground | null
+  >;
+  themeBackgroundScope?: "theme" | "global";
   theme: "system" | "light" | "dark";
   skin: string;
   reduceMotion: boolean;
@@ -141,7 +146,7 @@ export type Settings = {
   skippedUpdateVersion?: string;
   repositoryUrl: string;
   accent: string;
-  folderStyle: "glass" | "plain" | "flat" | "system";
+  folderStyle: "glass" | "plain" | "flat" | "paper" | "card" | "system";
   folderColor: string;
   language: string;
   terminal: string;
@@ -281,6 +286,8 @@ export const emptyCatalog: Catalog = {
 };
 export const defaultSettings: Settings = {
   theme: "system",
+  themeBackgrounds: {},
+  themeBackgroundScope: "theme",
   skin: "graphite",
   reduceMotion: false,
   graphicsDevice: "auto",

@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.md) · [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.3.4 — theme backgrounds and folder styles · 2027-01-01
+
+- Apply a selected background to one theme or all themes, preview it, and adjust blur from 0 to 32 px. Legacy background settings migrate to the current theme automatically.
+- Raise validated image backgrounds to 2 MiB and theme packages to 3 MiB, while preventing oversized settings from being saved.
+- Add Paper and Card folder styles with light and dark theme variables.
+- Use FileManager's internal picker for theme images to avoid the portal chooser loop.
+
 ## 0.3.3 — LAN task center, browser previews and desktop fixes · 2026-12-31
 
 - Keep LAN sharing sessions visible in Task Center with progress, details, an open action and a stop action.

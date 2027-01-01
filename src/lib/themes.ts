@@ -1,7 +1,20 @@
 import { customSkins } from "./theme-packages";
 
 export type ThemeBackground =
-  { kind: "builtin"; id: string } | { kind: "image"; dataUrl: string };
+  | { kind: "builtin"; id: string }
+  | { kind: "image"; dataUrl: string; opacity?: number; blur?: number };
+
+export function resolveThemeBackground(
+  skin: Skin,
+  overrides?: Record<string, ThemeBackground | null>,
+  legacy?: ThemeBackground | null,
+  scope: "theme" | "global" = "theme",
+): ThemeBackground | null {
+  if (scope === "global") return legacy ?? null;
+  if (overrides && Object.hasOwn(overrides, skin.id))
+    return overrides[skin.id] ?? null;
+  return legacy === undefined ? (skin.background ?? null) : legacy;
+}
 
 function backgroundSvg(colors: [string, string, string]) {
   const [a, b, c] = colors;
@@ -201,11 +214,19 @@ export function applyThemeBackground(
         ? builtinBackgrounds[background.id]?.[mode]
         : undefined;
   if (image) {
+    const opacity =
+      background?.kind === "image" && typeof background.opacity === "number"
+        ? Math.min(0.4, Math.max(0, background.opacity))
+        : mode === "dark"
+          ? 0.1
+          : 0.13;
+    const blur =
+      background?.kind === "image" && typeof background.blur === "number"
+        ? Math.min(32, Math.max(0, background.blur))
+        : 0;
     style.setProperty("--theme-image", `url("${image}")`);
-    style.setProperty(
-      "--theme-image-opacity",
-      mode === "dark" ? "0.1" : "0.13",
-    );
+    style.setProperty("--theme-image-opacity", String(opacity));
+    style.setProperty("--theme-image-blur", `${blur}px`);
     style.setProperty(
       "--theme-image-wash",
       mode === "dark" ? "rgb(11 15 22 / 0.42)" : "rgb(255 255 255 / 0.48)",
@@ -213,6 +234,7 @@ export function applyThemeBackground(
   } else {
     style.removeProperty("--theme-image");
     style.removeProperty("--theme-image-opacity");
+    style.removeProperty("--theme-image-blur");
     style.removeProperty("--theme-image-wash");
   }
 }

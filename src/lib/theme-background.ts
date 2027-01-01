@@ -1,7 +1,7 @@
 import type { ThemeBackground } from "./themes";
 
-const MAX_IMAGE_BYTES = 512 * 1024;
-const MAX_DATA_URL = 700 * 1024;
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_DATA_URL = 3 * 1024 * 1024;
 const MAX_PIXELS = 16_000_000;
 
 export function isThemeImageData(value: unknown): value is string {
@@ -25,7 +25,20 @@ export function isThemeBackground(value: unknown): value is ThemeBackground {
       typeof background.id === "string" &&
       /^[a-z0-9-]{1,48}$/.test(background.id)
     );
-  return background.kind === "image" && isThemeImageData(background.dataUrl);
+  if (background.kind !== "image" || !isThemeImageData(background.dataUrl))
+    return false;
+  return (
+    (background.opacity === undefined ||
+      (typeof background.opacity === "number" &&
+        Number.isFinite(background.opacity) &&
+        background.opacity >= 0 &&
+        background.opacity <= 0.4)) &&
+    (background.blur === undefined ||
+      (typeof background.blur === "number" &&
+        Number.isFinite(background.blur) &&
+        background.blur >= 0 &&
+        background.blur <= 32))
+  );
 }
 
 async function validateThemeImageData(dataUrl: string) {

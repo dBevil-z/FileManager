@@ -390,6 +390,8 @@ it("limits resets to their group and requires confirmation for history and previ
     "skin",
     "theme",
     "themeBackground",
+    "themeBackgroundScope",
+    "themeBackgrounds",
   ]);
   await click(button(ui.container, "浏览与恢复"));
   await click(button(ui.container, "清空访问记录"));
@@ -404,4 +406,19 @@ it("limits resets to their group and requires confirmation for history and previ
   expect(app.notify).toHaveBeenCalledWith("disk busy", true);
   await click(button(ui.container, "清空"));
   expect(app.refreshAll).toHaveBeenCalledTimes(1);
+});
+
+it("shows the selected background image in a preview dialog", async () => {
+  const app = appContext({
+    settings: {
+      ...appContext().settings,
+      themeBackground: { kind: "image", dataUrl: "data:image/png;base64,AAAA" },
+      themeBackgroundScope: "global",
+    },
+  });
+  const ui = await mount(providers(new ViewMemory(), <SettingsPage />, app));
+  await click(button(ui.container, "查看已选图片"));
+  expect(
+    ui.container.querySelector(".theme-background-preview-large"),
+  ).not.toBeNull();
 });

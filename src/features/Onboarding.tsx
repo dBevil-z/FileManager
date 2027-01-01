@@ -4,7 +4,8 @@ import { desktop, errorText, native } from "../api";
 import { useApp } from "../context";
 import { Button, Field, Select, Toggle } from "../components/ui";
 import { t } from "../i18n";
-import { applySkin, skins } from "../lib/themes";
+import { applySkin, resolveThemeBackground, skins } from "../lib/themes";
+import { customSkins } from "../lib/theme-packages";
 import { keyString, shortcutDefaults, shortcutLabels } from "../lib/shortcuts";
 import type { Settings } from "../types";
 import "../styles/onboarding.css";
@@ -17,6 +18,8 @@ type Draft = Pick<
   | "accent"
   | "folderColor"
   | "themeBackground"
+  | "themeBackgrounds"
+  | "themeBackgroundScope"
   | "terminal"
   | "editor"
   | "showTray"
@@ -80,6 +83,8 @@ export function Onboarding({
     accent: app.settings.accent,
     folderColor: app.settings.folderColor,
     themeBackground: app.settings.themeBackground,
+    themeBackgrounds: app.settings.themeBackgrounds,
+    themeBackgroundScope: app.settings.themeBackgroundScope,
     terminal: app.settings.terminal,
     editor: app.settings.editor,
     showTray: app.settings.showTray,
@@ -101,12 +106,21 @@ export function Onboarding({
             : "light"
           : draft.theme;
       document.documentElement.dataset.theme = mode;
+      const skin =
+        [...skins, ...customSkins(app.settings.customSkins)].find(
+          (value) => value.id === draft.skin,
+        ) || skins[1];
       applySkin(
         draft.skin,
         mode,
         draft.accent,
         app.settings.customSkins,
-        draft.themeBackground,
+        resolveThemeBackground(
+          skin,
+          draft.themeBackgrounds,
+          draft.themeBackground,
+          draft.themeBackgroundScope,
+        ),
       );
     };
     applyPreview();
@@ -122,12 +136,21 @@ export function Onboarding({
             : "light"
           : app.settings.theme;
       document.documentElement.dataset.theme = originalMode;
+      const skin =
+        [...skins, ...customSkins(app.settings.customSkins)].find(
+          (value) => value.id === app.settings.skin,
+        ) || skins[1];
       applySkin(
         app.settings.skin,
         originalMode,
         app.settings.accent,
         app.settings.customSkins,
-        app.settings.themeBackground,
+        resolveThemeBackground(
+          skin,
+          app.settings.themeBackgrounds,
+          app.settings.themeBackground,
+          app.settings.themeBackgroundScope,
+        ),
       );
     };
   }, [
@@ -135,10 +158,14 @@ export function Onboarding({
     app.settings.customSkins,
     app.settings.skin,
     app.settings.themeBackground,
+    app.settings.themeBackgrounds,
+    app.settings.themeBackgroundScope,
     app.settings.theme,
     draft.accent,
     draft.skin,
     draft.themeBackground,
+    draft.themeBackgrounds,
+    draft.themeBackgroundScope,
     draft.theme,
   ]);
   useEffect(() => {
